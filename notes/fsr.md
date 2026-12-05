@@ -124,9 +124,23 @@ intermédiaires à la taille de rendu rendus au jeu par `GetBuffer`, upscaling F
 Limite : l'interface est alors dans l'image agrandie (à vérifier) ; sinon il faudra trouver où le jeu
 la dessine. Cette swap chain servira aussi à la phase 4.
 
-## Phase 3 : agrandissement (code du 2026-12-05, pas encore essayé en jeu)
+## Phase 3 : agrandissement (essayé en jeu le 2026-12-05)
 
-`src/present/proxy.cpp` : actif quand le jeu demande une image plus petite que sa fenêtre. `fsr::prepare`
-pendant la scène, `fsr::upscale` juste avant `Present`, étirement bilinéaire sinon. Test : `proxy_test`.
-Pas installé. Retour arrière en jeu : `render_scale = 1.0`.
-À vérifier : démarrage, interface, jitter, redimensionnement, FSR 3.1 et 4, coût et FPS.
+`src/present/proxy.cpp` : si le jeu demande une image plus petite que l'écran, il reçoit une swap chain
+enveloppe ; la vraie suit la taille de la fenêtre (1600x900 à la création, 2560x1440 ensuite). `fsr::prepare`
+pendant la scène, `fsr::upscale` juste avant `Present`, étirement sinon.
+Un premier essai qui interceptait la vraie swap chain plantait dans `gameoverlayrenderer64.dll`.
+
+Grotte, 960p vers 1440p (`render_scale = 0.6667`), cadrages proches mais pas identiques :
+
+| Réglage | Coût FSR | FPS | Image |
+|---|---|---|---|
+| FSR 4 | 2,03 ms | ~168 | correcte, fixe et en rotation |
+| FSR 3.1 | 0,76 ms | ~177 | **personnage noir, eau aplatie** |
+| FSR coupé (étirement) | - | ~184 | correcte |
+
+Défaut FSR 3.1 : non reproduit hors jeu (carré en mouvement sans vecteurs d'objets, drapeaux de contexte
+32, 256, 288, 0 et d'envoi 0, 2). Pistes : vecteurs d'objets absents, exposition, profondeur de la vraie scène.
+
+À vérifier : interface en combat, redimensionnement en jeu, changement de `render_scale` en cours de partie
+(passer de 1.0 à moins de 1.0 demande un redémarrage pour que FSR agrandisse).
