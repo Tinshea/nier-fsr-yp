@@ -40,7 +40,7 @@ user32.ReleaseDC.argtypes = [wt.HWND, wt.HDC]
 
 SCAN = {'w': 0x11, 'a': 0x1E, 's': 0x1F, 'd': 0x20, 'e': 0x12, 'q': 0x10, 'f': 0x21, 'enter': 0x1C, 'esc': 0x01,
         'space': 0x39, 'tab': 0x0F, 'backspace': 0x0E, 'up': 0x148, 'down': 0x150, 'left': 0x14B, 'right': 0x14D,
-        'alt': 0x38}
+        'alt': 0x38, 'home': 0x147}
 
 
 class MouseInput(ctypes.Structure):
@@ -115,7 +115,20 @@ def require_focus():
         raise SystemExit('ARRÊT : le jeu n\'est plus au premier plan')
 
 
+def restore_minimized():
+    """Un jeu en plein écran se réduit en perdant le premier plan."""
+    @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    def visit(window, _):
+        if window_pid(window) == PID and user32.IsWindowVisible(window) and user32.IsIconic(window):
+            user32.ShowWindow(window, 9)
+            time.sleep(1.0)
+        return True
+
+    user32.EnumWindows(visit, 0)
+
+
 def focus():
+    restore_minimized()
     window = game_window()
     if window_pid(user32.GetForegroundWindow()) != PID:
         # Windows n'autorise le changement de premier plan qu'après une entrée du processus appelant.

@@ -96,3 +96,13 @@ vue x projection. Profondeur utilisable telle quelle comme `z` normalisé.
 À résoudre pour l'usage en direct : plusieurs matrices candidates coexistent dans les blocs relevés
 (les autres prédisent 46 à 51 px, probablement des images plus anciennes). L'outil retient la bonne en
 comparant les images ; le plugin devra identifier l'emplacement exact sans cette comparaison.
+
+## Caméra en direct et vue de contrôle
+
+- Bloc caméra : constantes liées au paramètre racine 0 du calcul pendant la pré-passe de profondeur ;
+  vue (octet 0), projection (64), produit (128). Un seul par image sur les relevés. `src/camera/`.
+- Vue de contrôle, touche Origine : rien, profondeur, mouvements reconstruits depuis la caméra
+  (gris = immobile). Dessinée dans notre command list avant `Present`. `src/view/`.
+- Vérifiée en jeu le 2026-12-05 (grotte) : profondeur correcte ; mouvements gris uniforme à l'arrêt et
+  colorés quand la caméra tourne ; caméra connue sur 1500 images sur 1500 en jeu ; environ 160 FPS avec
+  ou sans vue ; aucun plantage. Les objets animés n'ont que le mouvement dû à la caméra.

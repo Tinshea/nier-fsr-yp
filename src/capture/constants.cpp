@@ -57,6 +57,17 @@ void track(D3D12_GPU_VIRTUAL_ADDRESS address, UINT64 size, const void* data) {
     g_buffers[address] = {size, static_cast<const unsigned char*>(data)};
 }
 
+bool read(D3D12_GPU_VIRTUAL_ADDRESS address, void* out, size_t size) {
+    const std::lock_guard lock(g_mutex);
+    auto found = g_buffers.upper_bound(address);
+    if (found == g_buffers.begin()) {
+        return false;
+    }
+    --found;
+    const UINT64 offset = address - found->first;
+    return offset + size <= found->second.size && safe_copy(out, found->second.data + offset, size);
+}
+
 void begin() {
     const std::lock_guard lock(g_mutex);
     g_seen.clear();

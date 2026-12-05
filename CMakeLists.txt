@@ -19,7 +19,10 @@ add_library(nier_fsr SHARED
     src/hooks/slots_check.cpp
     src/capture/frame_graph.cpp
     src/capture/dump.cpp
-    src/capture/constants.cpp)
+    src/capture/constants.cpp
+    src/camera/camera.cpp
+    src/view/debug_view.cpp)
+target_link_libraries(nier_fsr PRIVATE d3dcompiler d3d12)
 target_include_directories(nier_fsr PRIVATE src)
 target_compile_definitions(nier_fsr PRIVATE NIER_FSR_VERSION="${PROJECT_VERSION}")
 
@@ -40,3 +43,13 @@ add_executable(constants_test tests/constants_test.cpp src/capture/constants.cpp
 target_include_directories(constants_test PRIVATE src)
 add_test(NAME constants COMMAND constants_test)
 set_tests_properties(constants PROPERTIES RESOURCE_LOCK log)
+
+add_executable(camera_test tests/camera_test.cpp src/camera/camera.cpp)
+target_include_directories(camera_test PRIVATE src)
+add_test(NAME camera COMMAND camera_test)
+
+add_executable(view_test tests/view_test.cpp src/view/debug_view.cpp src/diag/log.cpp)
+target_include_directories(view_test PRIVATE src)
+target_link_libraries(view_test PRIVATE d3d12 dxgi d3dcompiler user32)
+add_test(NAME view COMMAND view_test)
+set_tests_properties(view PROPERTIES RESOURCE_LOCK log)

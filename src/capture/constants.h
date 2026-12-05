@@ -14,6 +14,9 @@ void track(D3D12_GPU_VIRTUAL_ADDRESS address, UINT64 size, const void* data);
 // Suit les tampons lisibles par le processeur (adresse GPU -> adresse CPU).
 void on_buffer(ID3D12Resource* buffer, const D3D12_RESOURCE_DESC& desc);
 
+// Copie `size` octets à cette adresse GPU. Faux si le tampon est inconnu ou libéré.
+bool read(D3D12_GPU_VIRTUAL_ADDRESS address, void* out, size_t size);
+
 void begin();
 
 // `context` décrit la passe en cours, `frame` l'image relevée.

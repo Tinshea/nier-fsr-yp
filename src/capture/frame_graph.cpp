@@ -1,7 +1,9 @@
 #include "capture/frame_graph.h"
 
+#include "camera/camera.h"
 #include "capture/constants.h"
 #include "capture/dump.h"
+#include "view/debug_view.h"
 
 #include <windows.h>
 
@@ -39,6 +41,9 @@ struct Texture {
 std::shared_mutex g_registry_mutex;
 std::unordered_map<const void*, Texture> g_resources;
 ID3D12Device* g_device = nullptr;
+ID3D12CommandQueue* g_queue = nullptr;  // celle de la swap chain
+// Command list de ce thread dont les cibles sont la pré-passe de profondeur.
+thread_local const void* t_prepass_list = nullptr;
 UINT g_width = 0;  // taille de la swap chain
 UINT g_height = 0;
 int g_readback_wait = 0;
@@ -177,6 +182,13 @@ void classify_targets(const void* color, const void* depth) {
         const std::unique_lock lock(g_registry_mutex);
         g_resources[color].paired_depth = static_cast<ID3D12Resource*>(const_cast<void*>(depth));
     }
+}
+
+bool is_prepass(const void* color, const void* depth) {
+    const std::shared_lock lock(g_registry_mutex);
+    const auto found = g_resources.find(color);
+    return depth && found != g_resources.end() && found->second.role == dump::Role::LinearDepth &&
+           found->second.paired_depth == depth;
 }
 
 bool recording() { return g_state.load(std::memory_order_relaxed) != State::Idle; }
@@ -338,6 +350,30 @@ void copy_finished_targets(ID3D12GraphicsCommandList* self, UINT count, const D3
     }
 }
 
+// Copie la profondeur pour la vue de contrôle quand la pré-passe se termine.
+void copy_for_view(ID3D12GraphicsCommandList* self, UINT count, const D3D12_RESOURCE_BARRIER* barriers) {
+    for (UINT i = 0; i < count; ++i) {
+        const D3D12_RESOURCE_BARRIER& b = barriers[i];
+        if (b.Type != D3D12_RESOURCE_BARRIER_TYPE_TRANSITION || b.Flags != D3D12_RESOURCE_BARRIER_FLAG_NONE ||
+            b.Transition.StateBefore != D3D12_RESOURCE_STATE_RENDER_TARGET) {
+            continue;
+        }
+        ID3D12Resource* depth = nullptr;
+        {
+            const std::shared_lock lock(g_registry_mutex);
+            const auto found = g_resources.find(b.Transition.pResource);
+            if (found != g_resources.end() && found->second.role == dump::Role::LinearDepth) {
+                depth = found->second.paired_depth;
+            }
+        }
+        if (depth) {
+            const dump::Calls calls{ORIGINAL(BarrierFn, slot::kListResourceBarrier),
+                                    ORIGINAL(CopyTextureFn, slot::kListCopyTextureRegion)};
+            view::copy_depth(self, calls, depth, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        }
+    }
+}
+
 void STDMETHODCALLTYPE barrier_hook(ID3D12GraphicsCommandList* self, UINT count,
                                     const D3D12_RESOURCE_BARRIER* barriers) {
     if (recording() && barriers) {
@@ -357,13 +393,25 @@ void STDMETHODCALLTYPE barrier_hook(ID3D12GraphicsCommandList* self, UINT count,
     if (recording() && barriers) {
         copy_finished_targets(self, count, barriers);
     }
+    if (barriers && view::mode() != view::Mode::Off) {
+        copy_for_view(self, count, barriers);
+    }
 }
 
 void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT count,
                                         const D3D12_CPU_DESCRIPTOR_HANDLE* targets, BOOL contiguous,
                                         const D3D12_CPU_DESCRIPTOR_HANDLE* depth) {
+    bool prepass = false;
     if (count == 1 && targets && depth) {
-        classify_targets(view_resource(targets[0]), view_resource(*depth));
+        const void* color = view_resource(targets[0]);
+        const void* depth_resource = view_resource(*depth);
+        classify_targets(color, depth_resource);
+        prepass = is_prepass(color, depth_resource);
+    }
+    if (prepass) {
+        t_prepass_list = self;
+    } else if (t_prepass_list == self) {
+        t_prepass_list = nullptr;
     }
     if (recording()) {
         std::string line = "    cibles :";
@@ -435,6 +483,14 @@ void STDMETHODCALLTYPE graphics_cbv_hook(ID3D12GraphicsCommandList* self, UINT r
 
 void STDMETHODCALLTYPE compute_cbv_hook(ID3D12GraphicsCommandList* self, UINT root,
                                         D3D12_GPU_VIRTUAL_ADDRESS address) {
+    // La caméra de la scène : paramètre 0 du calcul pendant la pré-passe de profondeur.
+    if (root == 0 && t_prepass_list == self) {
+        unsigned char bytes[sizeof(camera::Block)];
+        camera::Block block;
+        if (constants::read(address, bytes, sizeof(bytes)) && camera::parse(bytes, sizeof(bytes), block)) {
+            camera::submit(block);
+        }
+    }
     if (recording()) {
         record_constants(self, "compute", root, address);
     }
@@ -544,6 +600,29 @@ void STDMETHODCALLTYPE execute_hook(ID3D12CommandQueue* self, UINT count, ID3D12
 
 // ---------------------------------------------------------------- déclenchement
 
+// Touche Origine (jeu au premier plan) : rien -> profondeur -> mouvements.
+void check_view_key() {
+    static bool was_down = false;
+    DWORD foreground = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &foreground);
+    const bool down = foreground == GetCurrentProcessId() && (GetAsyncKeyState(VK_HOME) & 0x8000) != 0;
+    if (down && !was_down) {
+        view::cycle();
+    }
+    was_down = down;
+}
+
+// Toutes les 1500 images : sur combien la caméra de deux images successives était connue.
+void report_camera(bool known) {
+    static unsigned frames = 0;
+    static unsigned found = 0;
+    found += known ? 1 : 0;
+    if (++frames == 1500) {
+        diag::log("caméra : connue sur %u images sur %u", found, frames);
+        frames = found = 0;
+    }
+}
+
 bool capture_requested() {
     static bool key_was_down = false;
     static ULONGLONG last_flag_check = 0;
@@ -593,6 +672,13 @@ void on_device(ID3D12Device* device) {
 }
 
 void on_queue(ID3D12CommandQueue* queue) {
+    if (g_queue != queue) {
+        queue->AddRef();
+        if (g_queue) {
+            g_queue->Release();
+        }
+        g_queue = queue;
+    }
     hooks::patch_vtable(queue, slot::kQueueExecuteCommandLists, reinterpret_cast<void*>(&execute_hook));
 }
 
@@ -622,6 +708,14 @@ void on_texture(ID3D12Resource* resource, const D3D12_RESOURCE_DESC& desc) {
 void on_buffer(ID3D12Resource* resource, const D3D12_RESOURCE_DESC& desc) { constants::on_buffer(resource, desc); }
 
 void on_present(IDXGISwapChain* chain) {
+    check_view_key();
+    camera::end_frame();
+    float reprojection[16];
+    const bool known = camera::frame_reprojection(reprojection);
+    report_camera(known);
+    if (view::mode() != view::Mode::Off) {
+        view::render(chain, g_queue, known ? reprojection : nullptr);
+    }
     if (g_readback_wait > 0 && --g_readback_wait == 0) {
         dump::write(g_capture_index);
         constants::write(g_capture_index);
