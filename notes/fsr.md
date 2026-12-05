@@ -163,3 +163,8 @@ FXAA coupé dans `lodmod.toml` à la demande de l'utilisateur.
 `src/fsr/mip_bias` : en agrandissement, samplers de textures répétées décalés de log2(rendu/affichage) - 1.
 Renforcement FSR à 0,5 par défaut (Native AA compris), réglable en cours de partie : `nier_fsr_nettete.txt`.
 À vérifier : nombre de samplers touchés (journal), scintillement des textures, intérêt à l'oeil.
+
+Vérifié en jeu (grotte, 0,75x, FSR 4) : 10 samplers décalés ; netteté 0 % : 156 FPS, 2,22 ms ; 50 % : ~141 FPS,
+2,50 ms, détails visiblement plus nets (images fixes) ; 12 images sans noir ni scintillement. Combat et
+mouvement non testés. Changer `render_scale` en jeu masque la fenêtre, même sans le plugin (NAMS) : le plugin la
+réaffiche. L'agrandissement et le décalage de textures demandent un redémarrage après un changement depuis 1x.
