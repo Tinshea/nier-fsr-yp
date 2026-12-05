@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <set>
 #include <shared_mutex>
 #include <string>
 #include <unordered_map>
@@ -54,6 +55,10 @@ thread_local const void* t_prepass_list = nullptr;
 std::atomic<unsigned> g_camera_reads{0};
 std::atomic<unsigned> g_camera_unreadable{0};
 std::atomic<unsigned> g_camera_rejected{0};
+// Aucune pré-passe reconnue sur toute une période : on note ce que le jeu branche avec une profondeur.
+std::atomic<bool> g_search{false};
+std::mutex g_search_mutex;
+std::set<std::string> g_search_found;
 UINT g_width = 0;  // taille de la swap chain
 UINT g_height = 0;
 int g_readback_wait = 0;
@@ -457,11 +462,33 @@ void STDMETHODCALLTYPE barrier_hook(ID3D12GraphicsCommandList* self, UINT count,
     }
 }
 
+void note_binding(UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE* targets, D3D12_CPU_DESCRIPTOR_HANDLE depth) {
+    const void* color = count && targets ? view_resource(targets[0]) : nullptr;
+    std::string role = "-";
+    {
+        const std::shared_lock lock(g_registry_mutex);
+        const auto found = g_resources.find(color);
+        if (found != g_resources.end()) {
+            role = dump::role_name(found->second.role);
+        }
+    }
+    const std::string line = text("%u cible(s), %s (rôle %s), profondeur %s", count,
+                                  count && targets ? view_name(targets[0]).c_str() : "-", role.c_str(),
+                                  view_name(depth).c_str());
+    const std::lock_guard lock(g_search_mutex);
+    if (g_search_found.size() < 24) {
+        g_search_found.insert(line);
+    }
+}
+
 void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT count,
                                         const D3D12_CPU_DESCRIPTOR_HANDLE* targets, BOOL contiguous,
                                         const D3D12_CPU_DESCRIPTOR_HANDLE* depth) {
     bool prepass = false;
     bool scene = false;
+    if (depth && g_search.load(std::memory_order_relaxed)) {
+        note_binding(count, targets, *depth);
+    }
     if (count == 1 && targets && depth) {
         const void* color = view_resource(targets[0]);
         const void* depth_resource = view_resource(*depth);
@@ -741,16 +768,32 @@ void check_view_key() {
     was_down = down;
 }
 
+// Écrit le relevé de la période écoulée s'il a changé, et décide s'il faut en faire un autre.
+void report_search(bool search) {
+    static std::set<std::string> written;
+    const std::lock_guard lock(g_search_mutex);
+    if (!g_search_found.empty() && g_search_found != written) {
+        for (const std::string& line : g_search_found) {
+            diag::log("sans pré-passe : %s", line.c_str());
+        }
+        written = g_search_found;
+    }
+    g_search_found.clear();
+    g_search = search;
+}
+
 // Toutes les 1500 images : sur combien la caméra de deux images successives était connue.
 void report_camera(bool known) {
     static unsigned frames = 0;
     static unsigned found = 0;
     found += known ? 1 : 0;
     if (++frames == 1500) {
+        const unsigned reads = g_camera_reads.exchange(0);
         diag::log("caméra : connue sur %u images sur %u (lectures %u, mémoire introuvable %u, contenu refusé %u)",
-                  found, frames, g_camera_reads.exchange(0), g_camera_unreadable.exchange(0),
+                  found, frames, reads, g_camera_unreadable.exchange(0),
                   g_camera_rejected.exchange(0));
         frames = found = 0;
+        report_search(reads == 0);
     }
 }
 

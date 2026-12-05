@@ -98,3 +98,15 @@ Le `saturate` coupe les composantes négatives (les anciens relevés le montrent
 déplacement est négatif en y), sauf si `g_BlurParam.w` est négatif, ce que je n'ai pas vérifié.
 Piste pour des mouvements d'objets corrects : remplacer ce vertex shader et écrire le delta signé
 dans une cible à nous.
+
+## Arrêt de FSR : essais du 2026-12-05 (non reproduit)
+
+Dans la partie de 21:00, le jeu a recréé toutes ses cibles puis le rôle `depth_r32f` n'a plus
+jamais été attribué : pas de pré-passe reconnue, donc pas de caméra ni de FSR.
+
+Réduire puis rouvrir la fenêtre produit exactement la même recréation. Huit recréations et un
+rechargement de sauvegarde : le rôle est réattribué à chaque fois, FSR continue. Cause inconnue.
+
+Corrigé au passage (défaut réel, mais probablement pas la cause) : les anciens tampons de constantes
+recouverts par un nouveau restaient dans la table. Désormais, après 1500 images sans pré-passe, le
+journal liste ce que le jeu branche avec une profondeur (lignes « sans pré-passe : »).
