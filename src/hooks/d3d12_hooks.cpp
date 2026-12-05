@@ -249,7 +249,7 @@ HRESULT STDMETHODCALLTYPE create_swap_chain_for_hwnd_hook(IDXGIFactory2* factory
     bool generating = false;
     if (queue && desc && chain && !output && (!fullscreen || fullscreen->Windowed) &&
         desc->Format == DXGI_FORMAT_R8G8B8A8_UNORM && menu::frame_generation_enabled()) {
-        framegen::set_library(diag::directory() + L"nier_fsr_ffx\amd_fidelityfx_dx12.dll");
+        framegen::set_library(diag::directory() + L"nier_fsr_ffx\\amd_fidelityfx_dx12.dll");
         generating = framegen::create_swap_chain(factory, queue, window, *desc, fullscreen, chain);
     }
     const HRESULT result = generating ? S_OK : create(factory, device, window, desc, fullscreen, output, chain);
