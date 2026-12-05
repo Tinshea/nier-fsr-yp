@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "diag/log.h"
 #include "fsr/upscaler.h"
 #include "present/proxy.h"
 
@@ -289,6 +290,30 @@ int main(int argc, char** argv) {
         DXGI_SWAP_CHAIN_DESC1 now{};
         CHECK(SUCCEEDED(chain->GetDesc1(&now)) && now.Width == 640);
         CHECK(SUCCEEDED(real_chain->GetDesc1(&now)) && now.Width == kDisplayWidth);
+    }
+
+    // Relevé d'images : demandé par un fichier, écrit après 12 images.
+    const std::wstring folder = diag::directory();
+    const HANDLE flag = CreateFileW((folder + L"nier_fsr_dump.flag").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                                    0, nullptr);
+    CHECK(flag != INVALID_HANDLE_VALUE);
+    CloseHandle(flag);
+    for (int i = 0; i < 45; ++i) {
+        CHECK(frame(gpu, chain.Get(), 640, 360, nullptr, false, i, index) == 0);
+        CHECK(SUCCEEDED(chain->Present(0, 0)));
+    }
+    const auto size_of = [&](const wchar_t* name) -> unsigned long long {
+        WIN32_FILE_ATTRIBUTE_DATA data{};
+        return GetFileAttributesExW((folder + name).c_str(), GetFileExInfoStandard, &data) ? data.nFileSizeLow : 0;
+    };
+    CHECK(size_of(L"nier_fsr_dump_00_entree.bmp") == 54 + 640 * 3 * 360);
+    CHECK(size_of(L"nier_fsr_dump_11_sortie.bmp") == 54 + kDisplayWidth * 3 * kDisplayHeight);
+    for (unsigned i = 0; i < 12; ++i) {
+        for (const wchar_t* kind : {L"entree", L"sortie"}) {
+            wchar_t name[64];
+            swprintf_s(name, L"nier_fsr_dump_%02u_%s.bmp", i, kind);
+            CHECK(DeleteFileW((folder + name).c_str()));
+        }
     }
 
     fsr::set_library(std::wstring(argv[1], argv[1] + std::strlen(argv[1])));

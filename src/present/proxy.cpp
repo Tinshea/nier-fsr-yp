@@ -11,6 +11,7 @@
 #include "diag/log.h"
 #include "fsr/list_state.h"
 #include "fsr/upscaler.h"
+#include "present/frame_dump.h"
 
 namespace proxy {
 namespace {
@@ -236,7 +237,7 @@ D3D12_RESOURCE_BARRIER transition(ID3D12Resource* resource, D3D12_RESOURCE_STATE
     return barrier;
 }
 
-void record(UINT index, ID3D12Resource* real) {
+void record(UINT index, ID3D12Resource* real, bool dump) {
     ID3D12Resource* source = g_proxies[index];
     if (!g_active) {  // même taille : simple copie
         const D3D12_RESOURCE_BARRIER before[] = {
@@ -270,6 +271,14 @@ void record(UINT index, ID3D12Resource* real) {
     };
     g_list->ResourceBarrier(2, to_copy);
     g_list->CopyResource(real, g_output);
+    if (dump) {
+        D3D12_RESOURCE_BARRIER state = transition(source, kRead, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        g_list->ResourceBarrier(1, &state);
+        frame_dump::record(g_device, g_list, source, "entree");
+        frame_dump::record(g_device, g_list, g_output, "sortie");
+        state = transition(source, D3D12_RESOURCE_STATE_COPY_SOURCE, kRead);
+        g_list->ResourceBarrier(1, &state);
+    }
     const D3D12_RESOURCE_BARRIER back[] = {
         transition(g_output, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
         transition(real, D3D12_RESOURCE_STATE_COPY_DEST, kPresent),
@@ -337,7 +346,8 @@ void upscale_current(IDXGISwapChain4* real_chain) {
         const list_state::Ours ours;
         wait_for(g_submitted[index]);
         if (SUCCEEDED(g_allocators[index]->Reset()) && SUCCEEDED(g_list->Reset(g_allocators[index], nullptr))) {
-            record(index, real);
+            const bool dump = g_active && frame_dump::begin_frame();
+            record(index, real, dump);
             if (SUCCEEDED(g_list->Close())) {
                 ID3D12CommandList* lists[] = {g_list};
                 g_queue->ExecuteCommandLists(1, lists);
@@ -348,6 +358,10 @@ void upscale_current(IDXGISwapChain4* real_chain) {
         }
     }
     real->Release();
+    if (g_active && frame_dump::end_frame()) {
+        wait_idle();
+        frame_dump::write();
+    }
 }
 
 // La swap chain que voit le jeu. La vraie reste intacte : les surcouches (Steam, pilote) qui s'y

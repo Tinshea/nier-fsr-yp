@@ -144,3 +144,10 @@ Défaut FSR 3.1 : non reproduit hors jeu (carré en mouvement sans vecteurs d'ob
 
 À vérifier : interface en combat, redimensionnement en jeu, changement de `render_scale` en cours de partie
 (passer de 1.0 à moins de 1.0 demande un redémarrage pour que FSR agrandisse).
+
+## Clignotement noir en agrandissement (ouvert)
+
+Vu par l'utilisateur avec FSR 4 le 2026-12-05 ; cause inconnue. Outils : `nier_fsr_dump.flag` (12 images avant
+et après FSR), `nier_fsr_nojitter.flag` (jitter coupé tant que le fichier existe), à côté du plugin.
+À distinguer : défaut déjà dans l'image du jeu (passes décalées différemment par le jitter ?) ou ajouté par FSR.
+FXAA coupé dans `lodmod.toml` à sa demande (copie dans `backup/`).

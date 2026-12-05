@@ -184,7 +184,18 @@ void on_present(ID3D12CommandQueue* queue) {
         diag::log("FSR : %s", active ? "activé" : "coupé");
     }
     // Sans FSR, le jitter ferait trembler l'image : il ne s'active que si FSR vient réellement de tourner.
-    jitter::set_enabled(active && ran);
+    // Diagnostic : le fichier nier_fsr_nojitter.flag coupe le jitter tant qu'il existe.
+    static bool still = false;
+    static unsigned polls = 0;
+    if (polls++ % 30 == 0) {
+        const bool found = GetFileAttributesW((diag::directory() + L"nier_fsr_nojitter.flag").c_str()) !=
+                           INVALID_FILE_ATTRIBUTES;
+        if (found != still) {
+            still = found;
+            diag::log("jitter : %s", still ? "coupé pour diagnostic" : "rétabli");
+        }
+    }
+    jitter::set_enabled(active && ran && !still);
 }
 
 }  // namespace fsr_control
