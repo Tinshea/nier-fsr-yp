@@ -11,6 +11,7 @@ void on_device(ID3D12Device* device);
 void on_queue(ID3D12CommandQueue* queue);
 void on_swap_chain(IDXGISwapChain* chain);
 void on_texture(ID3D12Resource* resource, const D3D12_RESOURCE_DESC& desc);
+void on_buffer(ID3D12Resource* resource, const D3D12_RESOURCE_DESC& desc);
 void on_present(IDXGISwapChain* chain);
 
 }  // namespace capture

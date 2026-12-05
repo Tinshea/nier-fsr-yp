@@ -32,6 +32,8 @@ CHECK_SLOT(ID3D12GraphicsCommandList, CopyResource, kListCopyResource);
 CHECK_SLOT(ID3D12GraphicsCommandList, ResolveSubresource, kListResolveSubresource);
 CHECK_SLOT(ID3D12GraphicsCommandList, RSSetViewports, kListRSSetViewports);
 CHECK_SLOT(ID3D12GraphicsCommandList, ResourceBarrier, kListResourceBarrier);
+CHECK_SLOT(ID3D12GraphicsCommandList, SetComputeRootConstantBufferView, kListSetComputeRootCbv);
+CHECK_SLOT(ID3D12GraphicsCommandList, SetGraphicsRootConstantBufferView, kListSetGraphicsRootCbv);
 CHECK_SLOT(ID3D12GraphicsCommandList, OMSetRenderTargets, kListOMSetRenderTargets);
 CHECK_SLOT(ID3D12GraphicsCommandList, ClearDepthStencilView, kListClearDepthStencilView);
 CHECK_SLOT(ID3D12GraphicsCommandList, ClearRenderTargetView, kListClearRenderTargetView);

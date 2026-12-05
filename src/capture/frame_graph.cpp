@@ -1,5 +1,6 @@
 #include "capture/frame_graph.h"
 
+#include "capture/constants.h"
 #include "capture/dump.h"
 
 #include <windows.h>
@@ -47,6 +48,7 @@ UINT g_rtv_increment = 0;
 
 enum class State { Idle, Armed, Writing };
 std::atomic<State> g_state{State::Idle};
+std::atomic<int> g_frame_number{0};  // image relevée en cours d'enregistrement
 
 // Contenu d'une command list pendant une capture.
 struct ListLog {
@@ -202,6 +204,7 @@ void add_line(const void* object, std::string line) {
 
 // ---------------------------------------------------------------- command list
 
+using RootCbvFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, UINT, D3D12_GPU_VIRTUAL_ADDRESS);
 using ResetFn = HRESULT(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, ID3D12CommandAllocator*,
                                             ID3D12PipelineState*);
 using DrawFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, UINT, UINT, UINT, UINT);
@@ -371,6 +374,7 @@ void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT co
             line += text(" [%u] ", i) + view_name(handle);
         }
         line += " | profondeur " + (depth ? view_name(*depth) : std::string("-"));
+        with_list(self, [&](ListLog& list) { list.pass = line.substr(4); });
         add_line(self, std::move(line));
     }
     ORIGINAL(SetTargetsFn, slot::kListOMSetRenderTargets)(self, count, targets, contiguous, depth);
@@ -413,6 +417,29 @@ void STDMETHODCALLTYPE begin_event_hook(ID3D12GraphicsCommandList* self, UINT me
     ORIGINAL(BeginEventFn, slot::kListBeginEvent)(self, metadata, data, size);
 }
 
+void record_constants(ID3D12GraphicsCommandList* self, const char* kind, UINT root,
+                      D3D12_GPU_VIRTUAL_ADDRESS address) {
+    std::string pass;
+    with_list(self, [&](ListLog& list) { pass = list.pass; });
+    constants::record(g_frame_number.load(), pass, kind, root, address);
+}
+
+void STDMETHODCALLTYPE graphics_cbv_hook(ID3D12GraphicsCommandList* self, UINT root,
+                                         D3D12_GPU_VIRTUAL_ADDRESS address) {
+    if (recording()) {
+        record_constants(self, "graphics", root, address);
+    }
+    ORIGINAL(RootCbvFn, slot::kListSetGraphicsRootCbv)(self, root, address);
+}
+
+void STDMETHODCALLTYPE compute_cbv_hook(ID3D12GraphicsCommandList* self, UINT root,
+                                        D3D12_GPU_VIRTUAL_ADDRESS address) {
+    if (recording()) {
+        record_constants(self, "compute", root, address);
+    }
+    ORIGINAL(RootCbvFn, slot::kListSetComputeRootCbv)(self, root, address);
+}
+
 void patch_list(void* list) {
     const auto patch = [list](unsigned index, auto* detour) {
         hooks::patch_vtable(list, index, reinterpret_cast<void*>(detour));
@@ -427,6 +454,8 @@ void patch_list(void* list) {
     patch(slot::kListResolveSubresource, &resolve_hook);
     patch(slot::kListRSSetViewports, &viewports_hook);
     patch(slot::kListResourceBarrier, &barrier_hook);
+    patch(slot::kListSetGraphicsRootCbv, &graphics_cbv_hook);
+    patch(slot::kListSetComputeRootCbv, &compute_cbv_hook);
     patch(slot::kListOMSetRenderTargets, &set_targets_hook);
     patch(slot::kListClearDepthStencilView, &clear_depth_hook);
     patch(slot::kListClearRenderTargetView, &clear_target_hook);
@@ -589,14 +618,19 @@ void on_texture(ID3D12Resource* resource, const D3D12_RESOURCE_DESC& desc) {
     g_resources[resource] = Texture{text("T%03d %s", g_next_resource++, describe_desc(desc).c_str()), desc};
 }
 
+void on_buffer(ID3D12Resource* resource, const D3D12_RESOURCE_DESC& desc) { constants::on_buffer(resource, desc); }
+
 void on_present(IDXGISwapChain* chain) {
     if (g_readback_wait > 0 && --g_readback_wait == 0) {
         dump::write(g_capture_index);
+        constants::write(g_capture_index);
     }
     switch (g_state.load()) {
         case State::Idle:
             if (g_readback_wait == 0 && g_device && capture_requested()) {
                 dump::begin(g_device);
+                constants::begin();
+                g_frame_number = 0;
                 const std::lock_guard lock(g_lists_mutex);
                 g_lists.clear();
                 g_report.clear();
@@ -616,6 +650,7 @@ void on_present(IDXGISwapChain* chain) {
         case State::Writing: {
             const std::lock_guard lock(g_lists_mutex);
             g_report += "==== Present ====\n";
+            ++g_frame_number;
             if (--g_frames_left == 0) {
                 g_state = State::Idle;
                 write_report();

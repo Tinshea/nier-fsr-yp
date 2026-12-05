@@ -18,7 +18,8 @@ add_library(nier_fsr SHARED
     src/hooks/d3d12_hooks.cpp
     src/hooks/slots_check.cpp
     src/capture/frame_graph.cpp
-    src/capture/dump.cpp)
+    src/capture/dump.cpp
+    src/capture/constants.cpp)
 target_include_directories(nier_fsr PRIVATE src)
 target_compile_definitions(nier_fsr PRIVATE NIER_FSR_VERSION="${PROJECT_VERSION}")
 
@@ -34,3 +35,8 @@ target_link_libraries(hooks_test PRIVATE d3d12 dxgi user32)
 add_test(NAME hooks COMMAND hooks_test $<TARGET_FILE:nier_fsr>)
 # Les deux tests écrivent le même journal.
 set_tests_properties(entry hooks PROPERTIES RESOURCE_LOCK log)
+
+add_executable(constants_test tests/constants_test.cpp src/capture/constants.cpp src/diag/log.cpp)
+target_include_directories(constants_test PRIVATE src)
+add_test(NAME constants COMMAND constants_test)
+set_tests_properties(constants PROPERTIES RESOURCE_LOCK log)

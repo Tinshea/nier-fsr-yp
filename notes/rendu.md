@@ -53,3 +53,26 @@ d'un lancement à l'autre : le plugin les reconnaît à leur usage.
 - `tools/gamectl.py` : clavier, souris et capture de la fenêtre du jeu (seulement au premier plan).
 - `nier_fsr_capture.flag` dans `bins\plugins\` déclenche un relevé sans la touche Fin.
 - Clavier AZERTY : les codes envoyés sont des positions (`w` = touche Z, `a` = touche Q).
+
+## Caméra (relevés des constantes, 2026-12-05)
+
+Méthode : `nier_fsr_cb_N.bin` (constantes liées pendant un relevé), puis `tools/find_camera.py`.
+
+- Projection de la scène 3D : `m00 = 1.20630`, `m11 = 2.14453` (champ vertical 50°), `m10 = -1.000010`,
+  terme de translation en profondeur `-0.1`, soit plan proche 0,1 et lointain environ 10000.
+  Profondeur non inversée.
+- Vue x projection : rangée par lignes, vecteur colonne (`clip = M * monde`). Elle change quand la
+  caméra tourne, et légèrement d'une image à l'autre même sans action.
+- Aucun jitter : les lignes 0 et 1 sont orthogonales à la direction de visée.
+- Les autres matrices (champ `1.24870 / 2.21992`, identiques quand la caméra tourne) ne sont pas la
+  caméra de la scène.
+
+Reste à faire : vérifier la matrice par reprojection avec la profondeur ; savoir quel emplacement fait
+foi (les blocs de 4 Kio relevés débordent sur des constantes voisines) ; trouver comment injecter le
+jitter dans toutes les passes de la scène.
+
+## Piège : NAMS et les violations d'accès
+
+NAMS intercepte toute violation d'accès avant les `__try/__except` du plugin, écrit un crashdump puis
+fige le jeu ("Heartbeat Flatline"). Lire la mémoire du jeu avec `ReadProcessMemory`, jamais en direct
+sous `__try`. Couvert par `tests/constants_test.cpp`.

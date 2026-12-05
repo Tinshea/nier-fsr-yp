@@ -7,6 +7,7 @@
 #include <wrl/client.h>
 
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -125,6 +126,35 @@ int main(int argc, char** argv) {
     device->CreateRenderTargetView(texture.Get(), nullptr, rtv);
     device->CreateDepthStencilView(placed.Get(), nullptr, dsv);
 
+    D3D12_HEAP_PROPERTIES upload{};
+    upload.Type = D3D12_HEAP_TYPE_UPLOAD;
+    D3D12_RESOURCE_DESC buffer_desc{};
+    buffer_desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    buffer_desc.Width = 65536;
+    buffer_desc.Height = 1;
+    buffer_desc.DepthOrArraySize = 1;
+    buffer_desc.MipLevels = 1;
+    buffer_desc.SampleDesc.Count = 1;
+    buffer_desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    ComPtr<ID3D12Resource> constants_buffer;
+    CHECK(SUCCEEDED(device->CreateCommittedResource(&upload, D3D12_HEAP_FLAG_NONE, &buffer_desc,
+                                                    D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                                                    IID_PPV_ARGS(&constants_buffer))));
+    char* mapped = nullptr;
+    CHECK(SUCCEEDED(constants_buffer->Map(0, nullptr, reinterpret_cast<void**>(&mapped))));
+    std::memcpy(mapped + 256, "CAMERA-TEST", 11);
+    D3D12_ROOT_PARAMETER parameter{};
+    parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+    D3D12_ROOT_SIGNATURE_DESC root_desc{};
+    root_desc.NumParameters = 1;
+    root_desc.pParameters = &parameter;
+    ComPtr<ID3DBlob> blob;
+    CHECK(SUCCEEDED(D3D12SerializeRootSignature(&root_desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, nullptr)));
+    ComPtr<ID3D12RootSignature> root_signature;
+    CHECK(SUCCEEDED(device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(),
+                                                IID_PPV_ARGS(&root_signature))));
+    DeleteFileA((folder + "nier_fsr_cb_1.bin").c_str());
+
     ComPtr<ID3D12CommandAllocator> allocator;
     CHECK(SUCCEEDED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator))));
     ComPtr<ID3D12GraphicsCommandList> list;
@@ -146,6 +176,8 @@ int main(int argc, char** argv) {
         barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COMMON;
         barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
         list->ResourceBarrier(1, &barrier);
+        list->SetGraphicsRootSignature(root_signature.Get());
+        list->SetGraphicsRootConstantBufferView(0, constants_buffer->GetGPUVirtualAddress() + 256);
         const D3D12_VIEWPORT viewport{0, 0, 320, 200, 0, 1};
         list->RSSetViewports(1, &viewport);
         list->OMSetRenderTargets(1, &rtv, FALSE, &dsv);
@@ -185,6 +217,11 @@ int main(int argc, char** argv) {
     CHECK((pixel[0] == 127 || pixel[0] == 128) && (pixel[1] == 127 || pixel[1] == 128) && pixel[2] == 0 &&
           pixel[3] == 0);
     CHECK(SUCCEEDED(device->GetDeviceRemovedReason()));
+    std::ifstream cb_file(folder + "nier_fsr_cb_1.bin", std::ios::binary);
+    std::stringstream cb_content;
+    cb_content << cb_file.rdbuf();
+    CHECK(cb_content.str().find("CAMERA-TEST") != std::string::npos);
+    CHECK(cb_content.str().find("graphics") != std::string::npos);
     std::ifstream report_file(folder + "nier_fsr_frame_1.txt", std::ios::binary);
     std::stringstream report_content;
     report_content << report_file.rdbuf();

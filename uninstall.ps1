@@ -16,3 +16,4 @@ foreach ($name in 'nier_fsr.dll', 'nier_fsr.config.json', 'nier_fsr.log') {
 # Relevés d'image produits par le plugin.
 Get-ChildItem -LiteralPath $plugins -Filter 'nier_fsr_frame_*.txt' | ForEach-Object { Remove-Item -LiteralPath $_.FullName }
 Get-ChildItem -LiteralPath $plugins -Filter 'nier_fsr_dump_*.raw' | ForEach-Object { Remove-Item -LiteralPath $_.FullName }
+Get-ChildItem -LiteralPath $plugins -Filter 'nier_fsr_cb_*.bin' | ForEach-Object { Remove-Item -LiteralPath $_.FullName }

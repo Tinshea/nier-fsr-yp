@@ -61,6 +61,10 @@ void record_resource(const char* kind, const D3D12_RESOURCE_DESC* desc, void** r
     }
     constexpr auto kWritable = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL |
                                D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    if (desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER) {
+        capture::on_buffer(static_cast<ID3D12Resource*>(*resource), *desc);
+        return;
+    }
     if (desc->Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || (desc->Flags & kWritable) == 0) {
         return;
     }
