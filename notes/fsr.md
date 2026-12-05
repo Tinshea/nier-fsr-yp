@@ -110,3 +110,16 @@ rechargement de sauvegarde : le rôle est réattribué à chaque fois, FSR conti
 Corrigé au passage (défaut réel, mais probablement pas la cause) : les anciens tampons de constantes
 recouverts par un nouveau restaient dans la table. Désormais, après 1500 images sans pré-passe, le
 journal liste ce que le jeu branche avec une profondeur (lignes « sans pré-passe : »).
+
+## Phase 3 : essai de `lodmod.render_scale = 0.6667` (2026-12-05)
+
+- NAMS réduit toutes les cibles **et le back buffer** (swap chain 1706x960) ; DXGI étire à la
+  présentation. Il n'y a pas de passe `UpscaleToBackBuffer` à remplacer, contrairement à SPEC § 5.4.
+- Le plugin suit sans changement : pré-passe, caméra et bloom reconnus, FSR sur 1500/1500 images.
+- Grotte, FSR 4.1.2 en Native AA à 960p : 1,14 ms, 178 FPS (pleine résolution : 2,41 ms, 125 FPS ;
+  sans FSR en pleine résolution : environ 175). L'image est ensuite étirée par DXGI, pas par FSR.
+
+Conception envisagée pour un vrai upscaling : swap chain réelle à la taille de la fenêtre, tampons
+intermédiaires à la taille de rendu rendus au jeu par `GetBuffer`, upscaling FSR à `Present`.
+Limite : l'interface est alors dans l'image agrandie (à vérifier) ; sinon il faudra trouver où le jeu
+la dessine. Cette swap chain servira aussi à la phase 4.
