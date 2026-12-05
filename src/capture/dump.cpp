@@ -20,7 +20,7 @@ struct Slot {
 
 std::mutex g_mutex;
 ID3D12Device* g_device = nullptr;
-Slot g_slots[static_cast<int>(Role::Count)];
+Slot g_slots[kFrames][static_cast<int>(Role::Count)];
 
 bool prepare(Slot& slot, const D3D12_RESOURCE_DESC& desc) {
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
@@ -78,19 +78,22 @@ const char* role_name(Role role) {
 void begin(ID3D12Device* device) {
     const std::lock_guard lock(g_mutex);
     g_device = device;
-    for (Slot& slot : g_slots) {
-        slot.filled = false;
+    for (auto& frame : g_slots) {
+        for (Slot& slot : frame) {
+            slot.filled = false;
+        }
     }
 }
 
 void copy_texture(ID3D12GraphicsCommandList* list, const Calls& calls, Role role, ID3D12Resource* resource,
-                  D3D12_RESOURCE_STATES state) {
+                  D3D12_RESOURCE_STATES state, int frame) {
     const std::lock_guard lock(g_mutex);
-    if (g_device == nullptr || role == Role::None) {
+    const int index = frame - kFirstFrame;
+    if (g_device == nullptr || role == Role::None || index < 0 || index >= kFrames) {
         return;
     }
     const D3D12_RESOURCE_DESC desc = resource->GetDesc();
-    Slot& slot = g_slots[static_cast<int>(role)];
+    Slot& slot = g_slots[index][static_cast<int>(role)];
     if (desc.SampleDesc.Count != 1 || !prepare(slot, desc)) {
         return;
     }
@@ -125,20 +128,22 @@ void copy_texture(ID3D12GraphicsCommandList* list, const Calls& calls, Role role
 
 void write(int capture_index) {
     const std::lock_guard lock(g_mutex);
-    for (int i = 0; i < static_cast<int>(Role::Count); ++i) {
-        Slot& slot = g_slots[i];
+    for (int i = 0; i < kFrames * static_cast<int>(Role::Count); ++i) {
+        const int frame = kFirstFrame + i / static_cast<int>(Role::Count);
+        const int role = i % static_cast<int>(Role::Count);
+        Slot& slot = g_slots[frame - kFirstFrame][role];
         if (!slot.filled) {
             continue;
         }
-        const char* name = role_name(static_cast<Role>(i));
+        const char* name = role_name(static_cast<Role>(role));
         void* data = nullptr;
         const D3D12_RANGE read{0, static_cast<SIZE_T>(slot.size)};
         if (FAILED(slot.buffer->Map(0, &read, &data))) {
             diag::log("copie %s : lecture impossible", name);
             continue;
         }
-        const std::wstring path = diag::directory() + L"nier_fsr_dump_" + std::to_wstring(capture_index) + L"_" +
-                                  std::wstring(name, name + strlen(name)) + L".raw";
+        const std::wstring path = diag::directory() + L"nier_fsr_dump_" + std::to_wstring(capture_index) + L"_f" +
+                                  std::to_wstring(frame) + L"_" + std::wstring(name, name + strlen(name)) + L".raw";
         FILE* file = nullptr;
         if (_wfopen_s(&file, path.c_str(), L"wb") == 0 && file != nullptr) {
             const D3D12_SUBRESOURCE_FOOTPRINT& f = slot.footprint.Footprint;

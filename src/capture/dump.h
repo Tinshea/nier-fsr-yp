@@ -1,4 +1,4 @@
-// Copie du contenu de textures du jeu vers le disque (nier_fsr_dump_N_<rôle>.raw).
+// Copie du contenu de textures du jeu vers le disque (nier_fsr_dump_N_f<image>_<rôle>.raw).
 // La copie est ajoutée à la command list du jeu juste après que la texture cesse d'être une cible.
 #pragma once
 
@@ -7,6 +7,10 @@
 namespace capture::dump {
 
 enum class Role { None, Scene, LinearDepth, Depth, Velocity, Count };
+
+// Images conservées : les numéros 1 et 2 du relevé, qui sont complètes et successives.
+constexpr int kFirstFrame = 1;
+constexpr int kFrames = 2;
 
 const char* role_name(Role role);
 
@@ -21,7 +25,7 @@ void begin(ID3D12Device* device);
 
 // `state` est l'état courant de la texture ; il est rétabli après la copie.
 void copy_texture(ID3D12GraphicsCommandList* list, const Calls& calls, Role role, ID3D12Resource* resource,
-                  D3D12_RESOURCE_STATES state);
+                  D3D12_RESOURCE_STATES state, int frame);
 
 // Écrit les fichiers. À appeler quand la carte graphique a fini les images capturées.
 void write(int capture_index);

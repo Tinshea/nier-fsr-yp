@@ -76,3 +76,23 @@ jitter dans toutes les passes de la scène.
 NAMS intercepte toute violation d'accès avant les `__try/__except` du plugin, écrit un crashdump puis
 fige le jeu ("Heartbeat Flatline"). Lire la mémoire du jeu avec `ReadProcessMemory`, jamais en direct
 sous `__try`. Couvert par `tests/constants_test.cpp`.
+
+## Vérification de la caméra par reprojection (2026-12-05)
+
+Outil : `tools/check_reprojection.py`, sur deux images successives (`nier_fsr_dump_N_f1_*` et `f2_*`).
+`transform = VP(image 1) * inverse(VP(image 2))`, appliquée à `(2u-1, 1-2v, profondeur D24, 1)`.
+
+| Relevé (grotte, 55000 points) | Écart médian sans correction | Écart médian avec la caméra |
+|---|---|---|
+| Caméra en rotation (39 px de déplacement) | 3,51 | 0,21 |
+| Caméra immobile (0,2 px) | 0,30 | 0,21 |
+
+Écarts sur le canal vert, échelle 0..255. Décaler la prédiction de 0,5 px dans n'importe quelle
+direction fait passer la médiane de 0,21 à environ 0,55 : le minimum est net et centré.
+
+Conclusion : les mouvements de caméra se reconstruisent depuis la profondeur D24S8 et la matrice
+vue x projection. Profondeur utilisable telle quelle comme `z` normalisé.
+
+À résoudre pour l'usage en direct : plusieurs matrices candidates coexistent dans les blocs relevés
+(les autres prédisent 46 à 51 px, probablement des images plus anciennes). L'outil retient la bonne en
+comparant les images ; le plugin devra identifier l'emplacement exact sans cette comparaison.

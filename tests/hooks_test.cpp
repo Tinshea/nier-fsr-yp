@@ -96,7 +96,8 @@ int main(int argc, char** argv) {
     std::string folder = argv[1];
     folder = folder.substr(0, folder.find_last_of("/\\") + 1);
     DeleteFileA((folder + "nier_fsr_frame_1.txt").c_str());
-    DeleteFileA((folder + "nier_fsr_dump_1_velocity.raw").c_str());
+    DeleteFileA((folder + "nier_fsr_dump_1_f1_velocity.raw").c_str());
+    DeleteFileA((folder + "nier_fsr_dump_1_f2_velocity.raw").c_str());
 
     // Une texture qui se comporte comme la vitesse de NieR.
     desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -208,7 +209,9 @@ int main(int argc, char** argv) {
         CHECK(SUCCEEDED(fence->SetEventOnCompletion(fence_value, nullptr)));
         CHECK(SUCCEEDED(chain->Present(0, 0)));
     }
-    std::ifstream dump_file(folder + "nier_fsr_dump_1_velocity.raw", std::ios::binary);
+    // Deux images successives complètes, chacune avec sa copie.
+    CHECK(std::ifstream(folder + "nier_fsr_dump_1_f2_velocity.raw").good());
+    std::ifstream dump_file(folder + "nier_fsr_dump_1_f1_velocity.raw", std::ios::binary);
     std::string header;
     CHECK(std::getline(dump_file, header));
     CHECK(header == "NFSR 28 320 200 1280");

@@ -23,8 +23,8 @@ namespace {
 
 namespace slot = hooks::slot;
 
-// Nombre d'images relevées par déclenchement.
-constexpr int kCapturedFrames = 2;
+// Présentations suivies après le début de l'écriture : les images 1 et 2 sont complètes.
+constexpr int kCapturedFrames = 3;
 
 // Images attendues avant de lire les copies : la carte graphique a alors terminé.
 constexpr int kReadbackDelay = 20;
@@ -329,10 +329,11 @@ void copy_finished_targets(ID3D12GraphicsCommandList* self, UINT count, const D3
             continue;
         }
         add_line(self, std::string("    copie vers le disque : ") + dump::role_name(role));
-        dump::copy_texture(self, calls, role, b.Transition.pResource, b.Transition.StateAfter);
+        const int frame = g_frame_number.load();
+        dump::copy_texture(self, calls, role, b.Transition.pResource, b.Transition.StateAfter, frame);
         // Sur les relevés, la profondeur D24S8 n'a aucune transition : elle reste en DEPTH_WRITE.
         if (role == dump::Role::LinearDepth && depth) {
-            dump::copy_texture(self, calls, dump::Role::Depth, depth, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+            dump::copy_texture(self, calls, dump::Role::Depth, depth, D3D12_RESOURCE_STATE_DEPTH_WRITE, frame);
         }
     }
 }
@@ -644,6 +645,7 @@ void on_present(IDXGISwapChain* chain) {
             on_swap_chain(chain);
             const std::lock_guard lock(g_lists_mutex);
             g_report += "==== image ====\n";
+            ++g_frame_number;  // à partir d'ici les listes appartiennent à des images entières
             g_state = State::Writing;
             break;
         }
