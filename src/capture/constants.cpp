@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <iterator>
 #include <string_view>
 #include <map>
 #include <mutex>
@@ -54,6 +55,16 @@ void on_buffer(ID3D12Resource* buffer, const D3D12_RESOURCE_DESC& desc) {
 
 void track(D3D12_GPU_VIRTUAL_ADDRESS address, UINT64 size, const void* data) {
     const std::lock_guard lock(g_mutex);
+    // Les libérations ne nous sont pas signalées : un nouveau tampon remplace tout ce qu'il recouvre,
+    // sinon un ancien placé à une adresse plus haute serait choisi à sa place.
+    auto first = g_buffers.lower_bound(address);
+    if (first != g_buffers.begin()) {
+        const auto before = std::prev(first);
+        if (before->first + before->second.size > address) {
+            first = before;
+        }
+    }
+    g_buffers.erase(first, g_buffers.lower_bound(address + size));
     g_buffers[address] = {size, static_cast<const unsigned char*>(data)};
 }
 

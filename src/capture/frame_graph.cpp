@@ -50,6 +50,10 @@ ID3D12CommandQueue* g_queue = nullptr;  // celle de la swap chain
 std::atomic<const void*> g_main_depth{nullptr};  // profondeur de la pré-passe de la scène
 // Command list de ce thread dont les cibles sont la pré-passe de profondeur.
 thread_local const void* t_prepass_list = nullptr;
+// Lecture de la caméra pendant la pré-passe : tentatives, mémoire introuvable, contenu refusé.
+std::atomic<unsigned> g_camera_reads{0};
+std::atomic<unsigned> g_camera_unreadable{0};
+std::atomic<unsigned> g_camera_rejected{0};
 UINT g_width = 0;  // taille de la swap chain
 UINT g_height = 0;
 int g_readback_wait = 0;
@@ -592,7 +596,12 @@ void STDMETHODCALLTYPE compute_cbv_hook(ID3D12GraphicsCommandList* self, UINT ro
     if (root == 0 && t_prepass_list == self) {
         unsigned char bytes[sizeof(camera::Block)];
         camera::Block block;
-        if (constants::read(address, bytes, sizeof(bytes)) && camera::parse(bytes, sizeof(bytes), block)) {
+        ++g_camera_reads;
+        if (!constants::read(address, bytes, sizeof(bytes))) {
+            ++g_camera_unreadable;
+        } else if (!camera::parse(bytes, sizeof(bytes), block)) {
+            ++g_camera_rejected;
+        } else {
             camera::submit(block);
         }
     }
@@ -738,7 +747,9 @@ void report_camera(bool known) {
     static unsigned found = 0;
     found += known ? 1 : 0;
     if (++frames == 1500) {
-        diag::log("caméra : connue sur %u images sur %u", found, frames);
+        diag::log("caméra : connue sur %u images sur %u (lectures %u, mémoire introuvable %u, contenu refusé %u)",
+                  found, frames, g_camera_reads.exchange(0), g_camera_unreadable.exchange(0),
+                  g_camera_rejected.exchange(0));
         frames = found = 0;
     }
 }
