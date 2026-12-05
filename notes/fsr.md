@@ -168,3 +168,18 @@ Vérifié en jeu (grotte, 0,75x, FSR 4) : 10 samplers décalés ; netteté 0 % :
 2,50 ms, détails visiblement plus nets (images fixes) ; 12 images sans noir ni scintillement. Combat et
 mouvement non testés. Changer `render_scale` en jeu masque la fenêtre, même sans le plugin (NAMS) : le plugin la
 réaffiche. L'agrandissement et le décalage de textures demandent un redémarrage après un changement depuis 1x.
+
+## Phase 4 : génération d'images (2026-12-05)
+
+`src/fsr/framegen` : swap chain FidelityFX créée à la place de l'ordinaire (réglage « Frame Generation » lu au
+démarrage, Off par défaut), toujours derrière l'enveloppe ; préparation avec la profondeur et les mouvements de
+caméra ; coupée sur les images sans scène. Pas d'image sans interface (HUD) : l'interface est interpolée aussi.
+Les mouvements d'objets ne sont pas fournis (seul le flux optique de FidelityFX les suit).
+
+Vérifié en jeu (grotte, images fixes et une rotation de caméra) : 2K natif ~95 images calculées, ~190 affichées
+(123 sans) ; 0,75x ~120 calculées, 240 affichées (limite du jeu) ; aucun plantage, fermeture propre.
+Non testé : combat, HUD, cinématiques, piratage, Alt+Tab, latence ressentie, changement d'échelle en jeu avec
+la génération active.
+
+Piège : la swap chain FidelityFX ne crée ses tampons qu'à GetBuffer ; présenter sans l'avoir appelé fait
+perdre le device.
