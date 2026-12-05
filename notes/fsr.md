@@ -29,3 +29,21 @@ La scène est aussi copiée au milieu de son dessin (`CopyTextureRegion` vers un
 - Vecteurs de mouvement : reprojection caméra (vérifiée) + mouvement des objets de la texture `RGBA8`
   1280x720 (flou de mouvement activé ; échelle et signe encore inconnus).
 - Désactiver `fxaa` quand FSR est actif.
+
+## Jitter (fait, vérifié en jeu le 2026-12-05)
+
+`src/fsr/jitter` : Halton (2, 3) sur 8 images. Le décalage en pixels, à droite et en bas, est celui à
+donner à FSR (`jitterOffset`).
+
+- Décalées : la pré-passe de profondeur et les passes « scène + sa profondeur ».
+- Exception : au milieu de la scène, le jeu la copie (`CopyTextureRegion`) puis la relit avec un dessin
+  plein écran, profondeur encore branchée. Décalé, ce dessin déplaçait l'image une seconde fois (couleur
+  décalée de 2 fois la valeur, profondeur de 1 fois). Le décalage est donc retiré après cette copie,
+  jusqu'au prochain changement de cibles.
+- Mesure après correction : couleur et profondeur suivent la valeur demandée à une fraction de pixel près.
+  Cadence inchangée (environ 170 images/s dans la grotte).
+- Vérifié dans la grotte seulement. D'autres effets de ce type peuvent exister ailleurs.
+
+Essai avant le branchement de FSR : le jitter est actif tant que `plugins
+ier_fsr_jitter.on` existe.
+Sans FSR, l'image tremble : ne pas le laisser.

@@ -22,7 +22,8 @@ add_library(nier_fsr SHARED
     src/capture/constants.cpp
     src/camera/camera.cpp
     src/view/debug_view.cpp
-    src/menu/menu.cpp)
+    src/menu/menu.cpp
+    src/fsr/jitter.cpp)
 target_link_libraries(nier_fsr PRIVATE d3dcompiler d3d12)
 target_include_directories(nier_fsr PRIVATE src)
 target_compile_definitions(nier_fsr PRIVATE NIER_FSR_VERSION="${PROJECT_VERSION}")
@@ -61,3 +62,7 @@ add_executable(menu_test tests/menu_test.cpp src/menu/menu.cpp src/diag/log.cpp)
 target_include_directories(menu_test PRIVATE src)
 add_test(NAME menu COMMAND menu_test ${NAMS_EXE})
 set_tests_properties(menu PROPERTIES RESOURCE_LOCK log)
+
+add_executable(jitter_test tests/jitter_test.cpp src/fsr/jitter.cpp)
+target_include_directories(jitter_test PRIVATE src)
+add_test(NAME jitter COMMAND jitter_test)

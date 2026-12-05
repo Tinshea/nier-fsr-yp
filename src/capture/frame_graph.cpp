@@ -3,6 +3,7 @@
 #include "camera/camera.h"
 #include "capture/constants.h"
 #include "capture/dump.h"
+#include "fsr/jitter.h"
 #include "view/debug_view.h"
 
 #include <windows.h>
@@ -10,6 +11,7 @@
 #include <atomic>
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
 #include <mutex>
 #include <shared_mutex>
 #include <string>
@@ -42,6 +44,7 @@ std::shared_mutex g_registry_mutex;
 std::unordered_map<const void*, Texture> g_resources;
 ID3D12Device* g_device = nullptr;
 ID3D12CommandQueue* g_queue = nullptr;  // celle de la swap chain
+std::atomic<const void*> g_main_depth{nullptr};  // profondeur de la pré-passe de la scène
 // Command list de ce thread dont les cibles sont la pré-passe de profondeur.
 thread_local const void* t_prepass_list = nullptr;
 UINT g_width = 0;  // taille de la swap chain
@@ -191,6 +194,22 @@ bool is_prepass(const void* color, const void* depth) {
            found->second.paired_depth == depth;
 }
 
+// Passe de géométrie de la scène : la couleur de scène avec la profondeur de la pré-passe.
+bool is_scene(const void* color, const void* depth) {
+    if (depth == nullptr || depth != g_main_depth.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    const std::shared_lock lock(g_registry_mutex);
+    const auto found = g_resources.find(color);
+    return found != g_resources.end() && found->second.role == dump::Role::Scene;
+}
+
+bool is_scene_color(const void* color) {
+    const std::shared_lock lock(g_registry_mutex);
+    const auto found = g_resources.find(color);
+    return found != g_resources.end() && found->second.role == dump::Role::Scene;
+}
+
 bool recording() { return g_state.load(std::memory_order_relaxed) != State::Idle; }
 
 void flush_pass(ListLog& list) {
@@ -246,6 +265,7 @@ HRESULT STDMETHODCALLTYPE reset_hook(ID3D12GraphicsCommandList* self, ID3D12Comm
     if (recording()) {
         with_list(self, [](ListLog& list) { list = ListLog{}; });
     }
+    jitter::on_reset(self);
     return ORIGINAL(ResetFn, slot::kListReset)(self, allocator, state);
 }
 
@@ -292,6 +312,16 @@ void STDMETHODCALLTYPE copy_texture_hook(ID3D12GraphicsCommandList* self, const 
         }
     }
     ORIGINAL(CopyTextureFn, slot::kListCopyTextureRegion)(self, target, x, y, z, source, box);
+    if (source && is_scene_color(source->pResource)) {
+        D3D12_VIEWPORT adjusted[D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
+        if (const UINT count = jitter::on_scene_copied(self, adjusted)) {
+            ORIGINAL(ViewportsFn, slot::kListRSSetViewports)(self, count, adjusted);
+            if (recording()) {
+                add_line(self, text("      redéfini %.4f,%.4f après copie de la scène", adjusted[0].TopLeftX,
+                                    adjusted[0].TopLeftY));
+            }
+        }
+    }
 }
 
 void STDMETHODCALLTYPE copy_resource_hook(ID3D12GraphicsCommandList* self, ID3D12Resource* target,
@@ -314,6 +344,14 @@ void STDMETHODCALLTYPE viewports_hook(ID3D12GraphicsCommandList* self, UINT coun
     if (recording() && count && viewports) {
         const D3D12_VIEWPORT& v = viewports[0];
         add_line(self, text("      viewport %.2f,%.2f %.2fx%.2f", v.TopLeftX, v.TopLeftY, v.Width, v.Height));
+    }
+    D3D12_VIEWPORT adjusted[D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
+    if (viewports && count && count <= D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE) {
+        jitter::on_viewports(self, count, viewports, adjusted);
+        viewports = adjusted;
+        if (recording()) {
+            add_line(self, text("      envoyé %.4f,%.4f", adjusted[0].TopLeftX, adjusted[0].TopLeftY));
+        }
     }
     ORIGINAL(ViewportsFn, slot::kListRSSetViewports)(self, count, viewports);
 }
@@ -402,11 +440,17 @@ void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT co
                                         const D3D12_CPU_DESCRIPTOR_HANDLE* targets, BOOL contiguous,
                                         const D3D12_CPU_DESCRIPTOR_HANDLE* depth) {
     bool prepass = false;
+    bool scene = false;
     if (count == 1 && targets && depth) {
         const void* color = view_resource(targets[0]);
         const void* depth_resource = view_resource(*depth);
         classify_targets(color, depth_resource);
         prepass = is_prepass(color, depth_resource);
+        if (prepass) {
+            g_main_depth = depth_resource;
+        } else {
+            scene = is_scene(color, depth_resource);
+        }
     }
     if (prepass) {
         t_prepass_list = self;
@@ -427,6 +471,20 @@ void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT co
         add_line(self, std::move(line));
     }
     ORIGINAL(SetTargetsFn, slot::kListOMSetRenderTargets)(self, count, targets, contiguous, depth);
+
+    D3D12_VIEWPORT adjusted[D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
+    const UINT viewports = jitter::on_targets(self, prepass || scene, prepass, adjusted);
+    if (viewports) {
+        ORIGINAL(ViewportsFn, slot::kListRSSetViewports)(self, viewports, adjusted);
+        if (recording()) {
+            add_line(self, text("      redéfini %.4f,%.4f %.0fx%.0f", adjusted[0].TopLeftX, adjusted[0].TopLeftY,
+                                adjusted[0].Width, adjusted[0].Height));
+        }
+    }
+    if (prepass && recording()) {
+        const jitter::Offset offset = jitter::current(self);
+        add_line(self, text("    jitter image %d : %.6f %.6f", g_frame_number.load(), offset.x, offset.y));
+    }
 }
 
 void STDMETHODCALLTYPE clear_depth_hook(ID3D12GraphicsCommandList* self, D3D12_CPU_DESCRIPTOR_HANDLE view,
@@ -612,6 +670,21 @@ void check_view_key() {
     was_down = down;
 }
 
+// Essai du jitter avant que FSR ne soit branché : actif tant que nier_fsr_jitter.on existe.
+void check_jitter_file() {
+    static ULONGLONG last_check = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (now - last_check < 500) {
+        return;
+    }
+    last_check = now;
+    const bool wanted = GetFileAttributesW((diag::directory() + L"nier_fsr_jitter.on").c_str()) != INVALID_FILE_ATTRIBUTES;
+    if (wanted != jitter::enabled()) {
+        jitter::set_enabled(wanted);
+        diag::log("jitter : %s", wanted ? "actif (essai)" : "coupé");
+    }
+}
+
 // Toutes les 1500 images : sur combien la caméra de deux images successives était connue.
 void report_camera(bool known) {
     static unsigned frames = 0;
@@ -709,6 +782,7 @@ void on_buffer(ID3D12Resource* resource, const D3D12_RESOURCE_DESC& desc) { cons
 
 void on_present(IDXGISwapChain* chain) {
     check_view_key();
+    check_jitter_file();
     camera::end_frame();
     float reprojection[16];
     const bool known = camera::frame_reprojection(reprojection);
