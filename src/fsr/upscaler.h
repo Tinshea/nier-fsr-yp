@@ -26,6 +26,23 @@ struct Inputs {
     bool reset;  // oublier les images précédentes
 };
 
+// Profondeur et vecteurs de mouvement préparés pour l'image en cours, en lecture pour un shader de calcul.
+struct Prepared {
+    ID3D12GraphicsCommandList* list;
+    ID3D12Resource* depth;   // R32F
+    ID3D12Resource* motion;  // RG16F, en pixels
+    UINT width;
+    UINT height;
+    float jitter_x;
+    float jitter_y;
+    camera::Motion camera;
+    float frame_ms;
+    bool reset;
+};
+
+// Appelé par dispatch() et prepare() après cette préparation, dans la même command list. Nul : personne.
+void set_prepared_callback(void (*callback)(const Prepared&));
+
 // Chemin complet de amd_fidelityfx_dx12.dll.
 void set_library(const std::wstring& path);
 

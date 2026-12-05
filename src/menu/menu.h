@@ -14,5 +14,6 @@ bool install(std::uint8_t* base);
 bool fsr_enabled();
 bool fsr4_enabled();  // version 4 plutôt que 3.1
 float sharpness();    // 0 à 1
+bool frame_generation_enabled();  // Off par défaut
 
 }  // namespace menu

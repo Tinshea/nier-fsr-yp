@@ -133,10 +133,12 @@ int wmain(int argc, wchar_t** argv) {
     const std::uint16_t ids_before = *reinterpret_cast<const std::uint16_t*>(base + 0x930b60);
 
     CHECK(menu::install(base));
-    CHECK(*reinterpret_cast<const std::uint16_t*>(base + 0x930b60) == ids_before + 3);
+    CHECK(*reinterpret_cast<const std::uint16_t*>(base + 0x930b60) == ids_before + 4);
     CHECK(find_text(base, "nier_fsr") != nullptr);
     CHECK(find_text(base, "nier_fsr4") != nullptr);
     CHECK(find_text(base, "nier_sharpness") != nullptr);
+    CHECK(find_text(base, "nier_fg") != nullptr);
+    CHECK(!menu::frame_generation_enabled());
     CHECK(find_text(base, "fxaa") != nullptr);
     CHECK(*reinterpret_cast<std::uint32_t*>(base + 0x808648) == 0);
     CHECK(*reinterpret_cast<void**>(base + 0x808590) != page_before);
@@ -166,9 +168,9 @@ int wmain(int argc, wchar_t** argv) {
         std::size_t count;
     } list{};
     (*reinterpret_cast<void* (**)(RowList*)>(base + 0x808590))(&list);
-    CHECK(list.count == 8);
+    CHECK(list.count == 9);
     CHECK(list.items[0].row == base + 0x804be8);
-    CHECK(list.items[7].row == base + 0x8048d0);
+    CHECK(list.items[8].row == base + 0x8048d0);
     // La ligne de netteté est une liste de 5 choix, à 50 % par défaut.
     const std::uint8_t* sharp = list.items[6].row;
     CHECK(*reinterpret_cast<const std::uint64_t*>(sharp) == 1);

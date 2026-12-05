@@ -8,6 +8,7 @@
 
 #include "camera/camera.h"
 #include "diag/log.h"
+#include "fsr/framegen.h"
 #include "fsr/jitter.h"
 #include "fsr/list_hooks.h"
 #include "fsr/upscaler.h"
@@ -137,6 +138,7 @@ void on_present(ID3D12CommandQueue* queue) {
             diag::log("FSR indisponible : nier_fsr_ffx\\amd_fidelityfx_dx12.dll absent (relancer install.ps1)");
         } else {
             fsr::set_library(library);
+            fsr::set_prepared_callback(&framegen::prepare);
         }
         UINT64 frequency = 0;
         if (queue && SUCCEEDED(queue->GetTimestampFrequency(&frequency))) {
@@ -160,6 +162,10 @@ void on_present(ID3D12CommandQueue* queue) {
         diag::log("FSR : sur %u images, pré-passe vue %u fois, bloom reconnu %u fois, lancé %u fois", presents,
                   g_prepasses.exchange(0), g_blooms.exchange(0), launched);
         presents = launched = 0;
+        const unsigned generated = framegen::take_generated();
+        if (generated) {
+            diag::log("génération d'images : %u images intercalées sur les 1500 dernières", generated);
+        }
         const mip_bias::Counts textures = mip_bias::counts();
         if (textures.samplers || textures.static_samplers) {
             diag::log("textures : %u samplers et %u samplers fixes plus nets", textures.samplers,
@@ -205,6 +211,7 @@ void on_present(ID3D12CommandQueue* queue) {
         }
     }
     jitter::set_enabled(active && ran && !still);
+    framegen::set_enabled(menu::frame_generation_enabled() && active && ran);
 }
 
 }  // namespace fsr_control

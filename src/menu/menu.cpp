@@ -45,7 +45,7 @@ struct Setting {
     std::uint32_t standard;   // choix par défaut (On/Off : 0 = On)
 };
 
-constexpr std::size_t kOurRows = 3;
+constexpr std::size_t kOurRows = 4;
 constexpr Setting kSettings[kOurRows] = {
     {"nier_fsr", "FSR", "AMD FSR anti-aliasing and upscaling from the nier_fsr plugin.",
      "Anticrénelage et agrandissement AMD FSR du plugin nier_fsr.", nullptr, 2, 0},
@@ -53,6 +53,9 @@ constexpr Setting kSettings[kOurRows] = {
      nullptr, 2, 0},
     {"nier_sharpness", "FSR Sharpness", "Detail sharpening applied by FSR.",
      "Renforcement des détails appliqué par FSR.", R"(["0%", "25%", "50%", "75%", "100%"])", 5, 2},
+    {"nier_fg", "Frame Generation",
+     "FSR frame generation (experimental). Turning it on needs a restart. Keep AFMF off.",
+     "Génération d'images FSR (expérimental). L'activer demande un redémarrage. Laisser AFMF coupé.", nullptr, 2, 1},
 };
 // Dernière ligne de la page : l'« Échelle de rendu » de NAMS elle-même (qualité de l'agrandissement FSR).
 constexpr std::size_t kRenderScaleRow = 0x8048d0;
@@ -96,7 +99,8 @@ std::uint8_t* g_base = nullptr;
 alignas(8) std::uint8_t g_rows[kPageRows][kRowSize];
 const void* g_vtable[kOurRows][kVtableSize];
 // Numéro du choix de chaque ligne.
-std::atomic<std::uint32_t> g_values[kOurRows] = {kSettings[0].standard, kSettings[1].standard, kSettings[2].standard};
+std::atomic<std::uint32_t> g_values[kOurRows] = {kSettings[0].standard, kSettings[1].standard, kSettings[2].standard,
+                                               kSettings[3].standard};
 
 std::wstring settings_path() {
     return diag::directory() + L"nier_fsr.settings.json";
@@ -133,8 +137,9 @@ void save_value() {
         diag::log("menu : impossible d'écrire nier_fsr.settings.json");
         return;
     }
-    std::fprintf(file, "{\"fsr\": %s, \"fsr4\": %s, \"sharpness\": %u}\n", g_values[0] == 0 ? "true" : "false",
-                 g_values[1] == 0 ? "true" : "false", g_values[2].load());
+    std::fprintf(file, "{\"fsr\": %s, \"fsr4\": %s, \"sharpness\": %u, \"fg\": %s}\n",
+                 g_values[0] == 0 ? "true" : "false", g_values[1] == 0 ? "true" : "false", g_values[2].load(),
+                 g_values[3] == 0 ? "true" : "false");
     std::fclose(file);
 }
 
@@ -336,8 +341,8 @@ bool install(std::uint8_t* base) {
     }
     using Get = std::uint32_t (*)(const void*);
     using Set = void (*)(const void*, std::uint32_t);
-    const Get gets[kOurRows] = {&row_get<0>, &row_get<1>, &row_get<2>};
-    const Set sets[kOurRows] = {&row_set<0>, &row_set<1>, &row_set<2>};
+    const Get gets[kOurRows] = {&row_get<0>, &row_get<1>, &row_get<2>, &row_get<3>};
+    const Set sets[kOurRows] = {&row_set<0>, &row_set<1>, &row_set<2>, &row_set<3>};
     for (std::size_t i = 0; i < kOurRows; ++i) {
         std::uint8_t* ours = g_rows[kOriginalRows + i];
         std::memcpy(ours, base + kRows, kRowSize);
@@ -391,6 +396,10 @@ bool fsr_enabled() {
 
 bool fsr4_enabled() {
     return g_values[1] == 0;
+}
+
+bool frame_generation_enabled() {
+    return g_values[3] == 0;
 }
 
 float sharpness() {

@@ -417,6 +417,8 @@ D3D12_RESOURCE_BARRIER transition(ID3D12Resource* resource, D3D12_RESOURCE_STATE
     return barrier;
 }
 
+void (*g_prepared_callback)(const Prepared&) = nullptr;
+
 void prepare_inputs(const Inputs& in, const Sized& sized) {
     ID3D12GraphicsCommandList* list = in.list;
     // Plan 0 (profondeur) seul : le stencil ne sert pas.
@@ -462,9 +464,15 @@ void prepare_inputs(const Inputs& in, const Sized& sized) {
         transition(sized.motion, kUav, kRead),
     };
     list->ResourceBarrier(3, after);
+    if (g_prepared_callback) {
+        g_prepared_callback({list, sized.depth, sized.motion, sized.width, sized.height, in.jitter_x, in.jitter_y,
+                             in.camera, in.frame_ms, in.reset});
+    }
 }
 
 }  // namespace
+
+void set_prepared_callback(void (*callback)(const Prepared&)) { g_prepared_callback = callback; }
 
 void set_library(const std::wstring& path) {
     const std::lock_guard lock(g_mutex);

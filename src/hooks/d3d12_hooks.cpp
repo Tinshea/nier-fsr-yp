@@ -9,7 +9,9 @@
 
 #include "capture/frame_graph.h"
 #include "diag/log.h"
+#include "fsr/framegen.h"
 #include "fsr/mip_bias.h"
+#include "menu/menu.h"
 #include "hooks/patch.h"
 #include "hooks/slots.h"
 #include "present/proxy.h"
@@ -163,6 +165,7 @@ HRESULT STDMETHODCALLTYPE present_hook(IDXGISwapChain* chain, UINT interval, UIN
     if ((flags & DXGI_PRESENT_TEST) == 0) {
         count_frame(chain);
         capture::on_present(chain);
+        framegen::present();
         keep_window_visible(chain);
     }
     return original_of<PresentFn>(chain, slot::kSwapChainPresent)(chain, interval, flags);
@@ -173,6 +176,7 @@ HRESULT STDMETHODCALLTYPE present1_hook(IDXGISwapChain1* chain, UINT interval, U
     if ((flags & DXGI_PRESENT_TEST) == 0) {
         count_frame(chain);
         capture::on_present(chain);
+        framegen::present();
         keep_window_visible(chain);
     }
     return original_of<Present1Fn>(chain, slot::kSwapChainPresent1)(chain, interval, flags, parameters);
@@ -216,6 +220,10 @@ HRESULT STDMETHODCALLTYPE create_swap_chain_for_hwnd_hook(IDXGIFactory2* factory
                                                           const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* fullscreen,
                                                           IDXGIOutput* output, IDXGISwapChain1** chain) {
     const auto create = original_of<CreateSwapChainForHwndFn>(factory, slot::kFactoryCreateSwapChainForHwnd);
+    // La swap chain interne de la génération d'images passe aussi par ici : on la laisse telle quelle.
+    if (framegen::creating()) {
+        return create(factory, device, window, desc, fullscreen, output, chain);
+    }
     ID3D12CommandQueue* queue = nullptr;
     if (device) {
         device->QueryInterface(__uuidof(ID3D12CommandQueue), reinterpret_cast<void**>(&queue));
@@ -237,8 +245,15 @@ HRESULT STDMETHODCALLTYPE create_swap_chain_for_hwnd_hook(IDXGIFactory2* factory
         mip_bias::set(bias);
         diag::log("textures : décalage de mipmap %.2f", bias);
     }
-    const HRESULT result = create(factory, device, window, desc, fullscreen, output, chain);
-    if (wrapped && SUCCEEDED(result) && chain != nullptr && *chain != nullptr) {
+    // Génération d'images : la swap chain de FidelityFX, toujours derrière l'enveloppe.
+    bool generating = false;
+    if (queue && desc && chain && !output && (!fullscreen || fullscreen->Windowed) &&
+        desc->Format == DXGI_FORMAT_R8G8B8A8_UNORM && menu::frame_generation_enabled()) {
+        framegen::set_library(diag::directory() + L"nier_fsr_ffx\amd_fidelityfx_dx12.dll");
+        generating = framegen::create_swap_chain(factory, queue, window, *desc, fullscreen, chain);
+    }
+    const HRESULT result = generating ? S_OK : create(factory, device, window, desc, fullscreen, output, chain);
+    if ((wrapped || generating) && SUCCEEDED(result) && chain != nullptr && *chain != nullptr) {
         proxy::wrap(chain, queue);
     }
     if (queue) {
