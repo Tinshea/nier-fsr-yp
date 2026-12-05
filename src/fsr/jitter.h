@@ -20,6 +20,10 @@ Offset sequence(unsigned index);  // suite de Halton (2, 3), dans [-0,5 ; 0,5]
 // Longueur du cycle : kPhases multiplié par le carré du facteur d'agrandissement.
 void set_phases(unsigned count);
 
+// Une image est présentée : la suivante aura le décalage suivant. Toutes les passes d'une même image
+// doivent partager le même, sinon la profondeur d'un objet et ses couleurs ne coïncident plus (noir).
+void next_frame();
+
 void set_enabled(bool enabled);
 bool enabled();
 
@@ -29,9 +33,9 @@ void on_reset(const void* list);
 // Le jeu définit ses viewports. `out` reçoit ceux à transmettre réellement.
 void on_viewports(const void* list, UINT count, const D3D12_VIEWPORT* viewports, D3D12_VIEWPORT* out);
 
-// Le jeu change de cibles. `scene` : passe de géométrie de la scène ; `frame_start` : pré-passe de
-// profondeur, première passe d'une image. Renvoie le nombre de viewports à redéfinir (0 : rien à faire).
-UINT on_targets(const void* list, bool scene, bool frame_start, D3D12_VIEWPORT* out);
+// Le jeu change de cibles. `scene` : passe de géométrie de la scène, pré-passe de profondeur comprise.
+// Renvoie le nombre de viewports à redéfinir (0 : rien à faire).
+UINT on_targets(const void* list, bool scene, D3D12_VIEWPORT* out);
 
 // La scène est copiée au milieu de son dessin, puis relue par un dessin plein écran, profondeur encore
 // branchée. Décaler ce dessin-là déplacerait une seconde fois une image déjà décalée : plus de décalage

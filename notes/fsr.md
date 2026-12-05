@@ -145,9 +145,15 @@ Défaut FSR 3.1 : non reproduit hors jeu (carré en mouvement sans vecteurs d'ob
 À vérifier : interface en combat, redimensionnement en jeu, changement de `render_scale` en cours de partie
 (passer de 1.0 à moins de 1.0 demande un redémarrage pour que FSR agrandisse).
 
-## Clignotement noir en agrandissement (ouvert)
+## Clignotement noir (corrigé le 2026-12-05)
 
-Vu par l'utilisateur avec FSR 4 le 2026-12-05 ; cause inconnue. Outils : `nier_fsr_dump.flag` (12 images avant
-et après FSR), `nier_fsr_nojitter.flag` (jitter coupé tant que le fichier existe), à côté du plugin.
-À distinguer : défaut déjà dans l'image du jeu (passes décalées différemment par le jitter ?) ou ajouté par FSR.
-FXAA coupé dans `lodmod.toml` à sa demande (copie dans `backup/`).
+Cause : le jeu lie la cible de pré-passe de profondeur plusieurs fois par image (59 puis 356 dessins, dans deux
+command lists) et le jitter avançait à chaque fois. Profondeur et couleurs décalées différemment : objets noirs,
+dès l'image du jeu, avant FSR. Correction : un décalage par image (`jitter::next_frame` à la présentation).
+Cela explique aussi le « personnage noir » attribué à FSR 3.1 ; le même code servait en Native AA.
+
+Vérifié dans la grotte : 12 images consécutives sans noir (FSR 4, 960p vers 1440p), FSR 3.1 normal.
+Agrandi FSR 4 ~161 FPS, agrandi FSR 3.1 ~179 FPS, natif FSR 4 ~127 FPS.
+Reste : textures un peu moins nettes qu'en natif (biais de mip, netteté), vecteurs d'objets, combat non testé.
+Outils de diagnostic : `nier_fsr_dump.flag`, `nier_fsr_nojitter.flag` à côté du plugin.
+FXAA coupé dans `lodmod.toml` à la demande de l'utilisateur.

@@ -550,7 +550,7 @@ void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT co
     }
 
     D3D12_VIEWPORT adjusted[D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
-    const UINT viewports = jitter::on_targets(self, prepass || scene, prepass, adjusted);
+    const UINT viewports = jitter::on_targets(self, prepass || scene, adjusted);
     if (viewports) {
         ORIGINAL(ViewportsFn, slot::kListRSSetViewports)(self, viewports, adjusted);
         if (recording()) {

@@ -67,16 +67,21 @@ void on_viewports(const void* list, UINT count, const D3D12_VIEWPORT* viewports,
     apply(state, state.shifted, out);
 }
 
-UINT on_targets(const void* list, bool scene, bool frame_start, D3D12_VIEWPORT* out) {
+void next_frame() { g_frame.fetch_add(1); }
+
+UINT on_targets(const void* list, bool scene, D3D12_VIEWPORT* out) {
     List& state = t_lists[list];
     state.scene = scene;
-    if (frame_start && g_enabled.load()) {
-        state.offset = sequence(g_frame.fetch_add(1));
+    bool moved = false;
+    if (scene && g_enabled.load()) {
+        const Offset offset = sequence(g_frame.load());
+        moved = !state.has_offset || offset.x != state.offset.x || offset.y != state.offset.y;
+        state.offset = offset;
         state.has_offset = true;
     }
     const bool shift = wants_shift(state);
     // Le jeu ne redéfinit pas toujours son viewport en changeant de cibles.
-    if (state.count == 0 || (shift == state.shifted && !(shift && frame_start))) {
+    if (state.count == 0 || (shift == state.shifted && !(shift && moved))) {
         return 0;
     }
     state.shifted = shift;

@@ -169,6 +169,7 @@ void on_present(ID3D12CommandQueue* queue) {
         phases = static_cast<unsigned>(std::lround(jitter::kPhases * ratio * ratio));
     }
     jitter::set_phases(phases);
+    jitter::next_frame();
 
     // Changement de version : nouveau contexte, sans images accumulées.
     static int version = 0;
