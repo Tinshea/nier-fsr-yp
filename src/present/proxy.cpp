@@ -11,13 +11,9 @@
 #include "diag/log.h"
 #include "fsr/list_state.h"
 #include "fsr/upscaler.h"
-#include "hooks/patch.h"
-#include "hooks/slots.h"
 
 namespace proxy {
 namespace {
-
-namespace slot = hooks::slot;
 
 constexpr UINT kMaxBuffers = 8;
 constexpr auto kFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -38,15 +34,8 @@ void main(uint3 id : SV_DispatchThreadID) {
 }
 )";
 
-using GetBufferFn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, REFIID, void**);
-using GetDescFn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, DXGI_SWAP_CHAIN_DESC*);
-using GetDesc1Fn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain1*, DXGI_SWAP_CHAIN_DESC1*);
-using ResizeFn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT);
-using Resize1Fn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain3*, UINT, UINT, UINT, DXGI_FORMAT, UINT, const UINT*,
-                                              IUnknown* const*);
-
 std::recursive_mutex g_mutex;
-IUnknown* g_identity = nullptr;  // swap chain suivie ; aucune référence gardée
+const void* g_owner = nullptr;   // l'enveloppe qui utilise l'état ci-dessous
 ID3D12CommandQueue* g_queue = nullptr;
 ID3D12Device* g_device = nullptr;
 UINT g_render_width = 0;
@@ -55,6 +44,10 @@ UINT g_display_width = 0;
 UINT g_display_height = 0;
 std::atomic<bool> g_active{false};
 UINT g_count = 0;
+UINT g_index = 0;  // tampon intermédiaire en cours ; indépendant de celui de la vraie swap chain
+UINT g_flags = 0;
+UINT g_refused_width = 0;  // taille que la vraie swap chain a refusée : on n'insiste pas
+UINT g_refused_height = 0;
 ID3D12Resource* g_proxies[kMaxBuffers]{};  // au repos en PRESENT, comme les vrais tampons
 ID3D12Resource* g_output = nullptr;        // taille d'affichage, au repos en UAV
 ID3D12DescriptorHeap* g_heap = nullptr;    // par tampon : une SRV (intermédiaire) et une UAV (sortie)
@@ -67,25 +60,22 @@ ID3D12Fence* g_fence = nullptr;
 UINT64 g_value = 0;
 void (*g_resized)(IDXGISwapChain*) = nullptr;
 
+// Vrai si l'image demandée est nettement plus petite que cette surface, aux mêmes proportions.
+bool smaller(const DXGI_SWAP_CHAIN_DESC1& wanted, UINT width, UINT height) {
+    if (wanted.Format != kFormat || wanted.SampleDesc.Count != 1 || !wanted.Width || !wanted.Height) {
+        return false;
+    }
+    const float stretch_x = static_cast<float>(width) / static_cast<float>(wanted.Width);
+    const float stretch_y = static_cast<float>(height) / static_cast<float>(wanted.Height);
+    return stretch_x > 1.05f && stretch_y > 1.05f && std::fabs(stretch_x - stretch_y) < 0.02f * stretch_x;
+}
+
 template <typename T>
 void release(T*& object) {
     if (object) {
         object->Release();
         object = nullptr;
     }
-}
-
-bool is_ours(IUnknown* chain) {
-    if (!g_identity || !chain) {
-        return false;
-    }
-    IUnknown* identity = nullptr;
-    if (FAILED(chain->QueryInterface(__uuidof(IUnknown), reinterpret_cast<void**>(&identity)))) {
-        return false;
-    }
-    const bool same = identity == g_identity;
-    identity->Release();
-    return same;
 }
 
 void wait_for(UINT64 value) {
@@ -106,6 +96,7 @@ void release_textures() {
         release(buffer);
     }
     release(g_output);
+    g_active = false;
 }
 
 ID3D12Resource* create_texture(UINT width, UINT height, D3D12_RESOURCE_FLAGS flags, D3D12_RESOURCE_STATES state) {
@@ -125,30 +116,46 @@ ID3D12Resource* create_texture(UINT width, UINT height, D3D12_RESOURCE_FLAGS fla
     return resource;
 }
 
-bool create_textures() {
-    release_textures();
-    for (UINT i = 0; i < g_count; ++i) {
-        g_proxies[i] = create_texture(g_render_width, g_render_height, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, kPresent);
+// La sortie à la taille d'affichage ; inutile tant que celle-ci est la taille de rendu.
+bool create_output() {
+    release(g_output);
+    g_active = false;
+    if (g_display_width == g_render_width && g_display_height == g_render_height) {
+        return true;
     }
     g_output = create_texture(g_display_width, g_display_height, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
                               D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    bool ok = g_output != nullptr;
-    for (UINT i = 0; i < g_count; ++i) {
-        ok = ok && g_proxies[i] != nullptr;
-    }
-    if (!ok) {
-        release_textures();
+    if (!g_output) {
         return false;
     }
     const UINT step = g_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     D3D12_CPU_DESCRIPTOR_HANDLE handle = g_heap->GetCPUDescriptorHandleForHeapStart();
     for (UINT i = 0; i < g_count; ++i) {
-        g_device->CreateShaderResourceView(g_proxies[i], nullptr, handle);
         handle.ptr += step;
         g_device->CreateUnorderedAccessView(g_output, nullptr, nullptr, handle);
         handle.ptr += step;
     }
+    g_active = true;
     return true;
+}
+
+// Les tampons que voit le jeu ; au départ la vraie swap chain a la même taille.
+bool create_textures() {
+    release_textures();
+    const UINT step = g_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    D3D12_CPU_DESCRIPTOR_HANDLE handle = g_heap->GetCPUDescriptorHandleForHeapStart();
+    for (UINT i = 0; i < g_count; ++i) {
+        g_proxies[i] = create_texture(g_render_width, g_render_height, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, kPresent);
+        if (!g_proxies[i]) {
+            release_textures();
+            return false;
+        }
+        g_device->CreateShaderResourceView(g_proxies[i], nullptr, handle);
+        handle.ptr += 2 * step;
+    }
+    g_index = 0;
+    g_refused_width = g_refused_height = 0;
+    return create_output();
 }
 
 bool create_pipeline() {
@@ -212,126 +219,10 @@ void release_all() {
     release(g_root);
     release(g_device);
     release(g_queue);
-    g_identity = nullptr;
-    g_active = false;
+    g_owner = nullptr;
     g_value = 0;
     for (UINT64& value : g_submitted) {
         value = 0;
-    }
-}
-
-HRESULT STDMETHODCALLTYPE get_buffer_hook(IDXGISwapChain* self, UINT index, REFIID riid, void** buffer) {
-    {
-        const std::lock_guard lock(g_mutex);
-        if (g_active && is_ours(self)) {
-            if (index >= g_count || !g_proxies[index] || !buffer) {
-                return DXGI_ERROR_INVALID_CALL;
-            }
-            return g_proxies[index]->QueryInterface(riid, buffer);
-        }
-    }
-    return hooks::original_of<GetBufferFn>(self, slot::kSwapChainGetBuffer)(self, index, riid, buffer);
-}
-
-HRESULT STDMETHODCALLTYPE get_desc_hook(IDXGISwapChain* self, DXGI_SWAP_CHAIN_DESC* desc) {
-    const HRESULT result = hooks::original_of<GetDescFn>(self, slot::kSwapChainGetDesc)(self, desc);
-    const std::lock_guard lock(g_mutex);
-    if (SUCCEEDED(result) && g_active && is_ours(self)) {
-        desc->BufferDesc.Width = g_render_width;
-        desc->BufferDesc.Height = g_render_height;
-    }
-    return result;
-}
-
-HRESULT STDMETHODCALLTYPE get_desc1_hook(IDXGISwapChain1* self, DXGI_SWAP_CHAIN_DESC1* desc) {
-    const HRESULT result = hooks::original_of<GetDesc1Fn>(self, slot::kSwapChainGetDesc1)(self, desc);
-    const std::lock_guard lock(g_mutex);
-    if (SUCCEEDED(result) && g_active && is_ours(self)) {
-        desc->Width = g_render_width;
-        desc->Height = g_render_height;
-    }
-    return result;
-}
-
-// Le jeu change la taille ou le nombre de tampons. `call` transmet à la vraie swap chain.
-template <typename Call>
-HRESULT resize(IDXGISwapChain* self, UINT count, UINT width, UINT height, DXGI_FORMAT format, Call call) {
-    bool ours;
-    HRESULT result;
-    {
-        const std::lock_guard lock(g_mutex);
-        ours = is_ours(self);
-        if (!ours) {
-            return call(width, height);
-        }
-        wait_idle();
-        IDXGISwapChain1* chain = nullptr;
-        DXGI_SWAP_CHAIN_DESC1 now{};
-        HWND window = nullptr;
-        if (SUCCEEDED(self->QueryInterface(__uuidof(IDXGISwapChain1), reinterpret_cast<void**>(&chain)))) {
-            hooks::original_of<GetDesc1Fn>(chain, slot::kSwapChainGetDesc1)(chain, &now);
-            chain->GetHwnd(&window);
-            chain->Release();
-        }
-        DXGI_SWAP_CHAIN_DESC1 wanted = now;
-        wanted.Width = width;
-        wanted.Height = height;
-        wanted.Format = format == DXGI_FORMAT_UNKNOWN ? now.Format : format;
-        UINT display_width = 0;
-        UINT display_height = 0;
-        const bool scaled = display_size(window, wanted, display_width, display_height);
-        // Les intermédiaires sont libérés avant : le jeu a rendu ses références.
-        release_textures();
-        g_active = false;
-        result = call(scaled ? display_width : width, scaled ? display_height : height);
-        if (SUCCEEDED(result) && scaled) {
-            g_render_width = width;
-            g_render_height = height;
-            g_display_width = display_width;
-            g_display_height = display_height;
-            g_count = count ? count : now.BufferCount;
-            if (g_count <= kMaxBuffers && create_textures()) {
-                g_active = true;
-                diag::log("agrandissement : rendu %ux%u, affichage %ux%u", width, height, display_width,
-                          display_height);
-            } else {
-                diag::log("agrandissement impossible : tampons intermédiaires");
-                result = call(width, height);
-            }
-        } else if (SUCCEEDED(result)) {
-            diag::log("agrandissement arrêté : le jeu dessine à la taille de la fenêtre");
-        }
-    }
-    if (SUCCEEDED(result) && g_resized) {
-        g_resized(self);
-    }
-    return result;
-}
-
-HRESULT STDMETHODCALLTYPE resize_hook(IDXGISwapChain* self, UINT count, UINT width, UINT height, DXGI_FORMAT format,
-                                      UINT flags) {
-    return resize(self, count, width, height, format, [&](UINT w, UINT h) {
-        return hooks::original_of<ResizeFn>(self, slot::kSwapChainResizeBuffers)(self, count, w, h, format, flags);
-    });
-}
-
-HRESULT STDMETHODCALLTYPE resize1_hook(IDXGISwapChain3* self, UINT count, UINT width, UINT height, DXGI_FORMAT format,
-                                       UINT flags, const UINT* masks, IUnknown* const* queues) {
-    return resize(self, count, width, height, format, [&](UINT w, UINT h) {
-        return hooks::original_of<Resize1Fn>(self, slot::kSwapChainResizeBuffers1)(self, count, w, h, format, flags,
-                                                                                   masks, queues);
-    });
-}
-
-void patch(IDXGISwapChain1* chain) {
-    hooks::patch_vtable(chain, slot::kSwapChainGetBuffer, reinterpret_cast<void*>(&get_buffer_hook));
-    hooks::patch_vtable(chain, slot::kSwapChainGetDesc, reinterpret_cast<void*>(&get_desc_hook));
-    hooks::patch_vtable(chain, slot::kSwapChainGetDesc1, reinterpret_cast<void*>(&get_desc1_hook));
-    hooks::patch_vtable(chain, slot::kSwapChainResizeBuffers, reinterpret_cast<void*>(&resize_hook));
-    IDXGISwapChain3* chain3 = nullptr;
-    if (SUCCEEDED(chain->QueryInterface(__uuidof(IDXGISwapChain3), reinterpret_cast<void**>(&chain3)))) {
-        hooks::patch_vtable(chain3, slot::kSwapChainResizeBuffers1, reinterpret_cast<void*>(&resize1_hook));
-        chain3->Release();
     }
 }
 
@@ -347,6 +238,20 @@ D3D12_RESOURCE_BARRIER transition(ID3D12Resource* resource, D3D12_RESOURCE_STATE
 
 void record(UINT index, ID3D12Resource* real) {
     ID3D12Resource* source = g_proxies[index];
+    if (!g_active) {  // même taille : simple copie
+        const D3D12_RESOURCE_BARRIER before[] = {
+            transition(source, kPresent, D3D12_RESOURCE_STATE_COPY_SOURCE),
+            transition(real, kPresent, D3D12_RESOURCE_STATE_COPY_DEST),
+        };
+        g_list->ResourceBarrier(2, before);
+        g_list->CopyResource(real, source);
+        const D3D12_RESOURCE_BARRIER after[] = {
+            transition(source, D3D12_RESOURCE_STATE_COPY_SOURCE, kPresent),
+            transition(real, D3D12_RESOURCE_STATE_COPY_DEST, kPresent),
+        };
+        g_list->ResourceBarrier(2, after);
+        return;
+    }
     D3D12_RESOURCE_BARRIER barrier = transition(source, kPresent, kRead);
     g_list->ResourceBarrier(1, &barrier);
     if (!fsr::upscale(g_list, source, g_output)) {
@@ -373,73 +278,59 @@ void record(UINT index, ID3D12Resource* real) {
     g_list->ResourceBarrier(3, back);
 }
 
-}  // namespace
-
-bool display_size(HWND window, const DXGI_SWAP_CHAIN_DESC1& wanted, UINT& width, UINT& height) {
-    RECT client{};
-    if (!window || wanted.Format != kFormat || wanted.SampleDesc.Count != 1 || !wanted.Width || !wanted.Height ||
-        !GetClientRect(window, &client) || client.right <= 0 || client.bottom <= 0) {
-        return false;
+// Donne à la vraie swap chain la taille de la fenêtre (le jeu la change après avoir créé son image).
+// Le jeu ne détient que les tampons intermédiaires : rien ne l'en avertit.
+void follow_window(IDXGISwapChain4* real_chain) {
+    HWND window = nullptr;
+    if (FAILED(real_chain->GetHwnd(&window)) || IsIconic(window)) {
+        return;
     }
-    width = static_cast<UINT>(client.right);
-    height = static_cast<UINT>(client.bottom);
-    const float stretch_x = static_cast<float>(width) / static_cast<float>(wanted.Width);
-    const float stretch_y = static_cast<float>(height) / static_cast<float>(wanted.Height);
-    return stretch_x > 1.05f && stretch_y > 1.05f && std::fabs(stretch_x - stretch_y) < 0.02f * stretch_x;
-}
-
-bool attach(IDXGISwapChain1* chain, ID3D12CommandQueue* queue, UINT render_width, UINT render_height) {
-    const std::lock_guard lock(g_mutex);
+    DXGI_SWAP_CHAIN_DESC1 render{};
+    render.Width = g_render_width;
+    render.Height = g_render_height;
+    render.Format = kFormat;
+    render.SampleDesc.Count = 1;
+    UINT width = 0;
+    UINT height = 0;
+    if (!display_size(window, render, width, height)) {
+        width = g_render_width;
+        height = g_render_height;
+    }
+    if ((width == g_display_width && height == g_display_height) ||
+        (width == g_refused_width && height == g_refused_height)) {
+        return;
+    }
     wait_idle();
-    release_all();
-    DXGI_SWAP_CHAIN_DESC1 desc{};
-    if (!chain || !queue || FAILED(chain->GetDesc1(&desc)) || desc.BufferCount > kMaxBuffers ||
-        FAILED(queue->GetDevice(IID_PPV_ARGS(&g_device)))) {
-        return false;
+    release(g_output);
+    g_active = false;
+    const HRESULT result = real_chain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, g_flags);
+    if (FAILED(result)) {
+        g_refused_width = width;
+        g_refused_height = height;
+        diag::log("agrandissement : %ux%u refusé (0x%08lX)", width, height, static_cast<unsigned long>(result));
+        create_output();  // la vraie swap chain est restée comme avant
+        return;
     }
-    queue->AddRef();
-    g_queue = queue;
-    g_render_width = render_width;
-    g_render_height = render_height;
-    g_display_width = desc.Width;
-    g_display_height = desc.Height;
-    g_count = desc.BufferCount;
-    const bool scaled = render_width < desc.Width || render_height < desc.Height;
-    bool ok = create_objects();
-    if (ok && scaled) {
-        ok = create_textures();
+    g_display_width = width;
+    g_display_height = height;
+    if (!create_output()) {
+        diag::log("agrandissement impossible : image de sortie");
+        g_refused_width = width;
+        g_refused_height = height;
+        g_display_width = g_render_width;
+        g_display_height = g_render_height;
+        real_chain->ResizeBuffers(0, g_render_width, g_render_height, DXGI_FORMAT_UNKNOWN, g_flags);
+        return;
     }
-    if (!ok || FAILED(chain->QueryInterface(__uuidof(IUnknown), reinterpret_cast<void**>(&g_identity)))) {
-        diag::log("agrandissement impossible : préparation");
-        release_all();
-        return false;
-    }
-    g_identity->Release();  // seule l'adresse sert
-    patch(chain);
-    g_active = scaled;
-    if (scaled) {
-        diag::log("agrandissement : rendu %ux%u, affichage %ux%u", render_width, render_height, desc.Width,
-                  desc.Height);
-    }
-    return true;
+    diag::log("agrandissement : rendu %ux%u, affichage %ux%u", g_render_width, g_render_height, width, height);
 }
 
-void set_resized_callback(void (*callback)(IDXGISwapChain*)) { g_resized = callback; }
-
-void present(IDXGISwapChain* chain) {
-    const std::lock_guard lock(g_mutex);
-    if (!g_active || !is_ours(chain)) {
-        return;
-    }
-    IDXGISwapChain3* chain3 = nullptr;
-    if (FAILED(chain->QueryInterface(__uuidof(IDXGISwapChain3), reinterpret_cast<void**>(&chain3)))) {
-        return;
-    }
-    const UINT index = chain3->GetCurrentBackBufferIndex();
-    chain3->Release();
+// Porte le tampon intermédiaire courant dans le vrai tampon, avant l'affichage.
+void upscale_current(IDXGISwapChain4* real_chain) {
+    const UINT index = g_index;
+    const UINT target = real_chain->GetCurrentBackBufferIndex();
     ID3D12Resource* real = nullptr;
-    if (index >= g_count ||
-        FAILED(hooks::original_of<GetBufferFn>(chain, slot::kSwapChainGetBuffer)(chain, index, IID_PPV_ARGS(&real)))) {
+    if (!g_proxies[index] || FAILED(real_chain->GetBuffer(target, IID_PPV_ARGS(&real)))) {
         return;
     }
     {
@@ -458,6 +349,280 @@ void present(IDXGISwapChain* chain) {
     }
     real->Release();
 }
+
+// La swap chain que voit le jeu. La vraie reste intacte : les surcouches (Steam, pilote) qui s'y
+// accrochent continuent de voir les vrais tampons, à la taille de la fenêtre.
+class Wrapper final : public IDXGISwapChain4 {
+public:
+    explicit Wrapper(IDXGISwapChain4* real) : real_(real) {}
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** object) override {
+        if (!object) {
+            return E_POINTER;
+        }
+        if (riid == __uuidof(IUnknown) || riid == __uuidof(IDXGIObject) || riid == __uuidof(IDXGIDeviceSubObject) ||
+            riid == __uuidof(IDXGISwapChain) || riid == __uuidof(IDXGISwapChain1) ||
+            riid == __uuidof(IDXGISwapChain2) || riid == __uuidof(IDXGISwapChain3) ||
+            riid == __uuidof(IDXGISwapChain4)) {
+            AddRef();
+            *object = static_cast<IDXGISwapChain4*>(this);
+            return S_OK;
+        }
+        return real_->QueryInterface(riid, object);
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++references_; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        const ULONG left = --references_;
+        if (left == 0) {
+            {
+                const std::lock_guard lock(g_mutex);
+                if (g_owner == this) {
+                    wait_idle();
+                    release_all();
+                }
+            }
+            real_->Release();
+            delete this;
+        }
+        return left;
+    }
+
+    HRESULT STDMETHODCALLTYPE SetPrivateData(REFGUID name, UINT size, const void* data) override {
+        return real_->SetPrivateData(name, size, data);
+    }
+    HRESULT STDMETHODCALLTYPE SetPrivateDataInterface(REFGUID name, const IUnknown* data) override {
+        return real_->SetPrivateDataInterface(name, data);
+    }
+    HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID name, UINT* size, void* data) override {
+        return real_->GetPrivateData(name, size, data);
+    }
+    HRESULT STDMETHODCALLTYPE GetParent(REFIID riid, void** parent) override { return real_->GetParent(riid, parent); }
+    HRESULT STDMETHODCALLTYPE GetDevice(REFIID riid, void** device) override { return real_->GetDevice(riid, device); }
+
+    HRESULT STDMETHODCALLTYPE Present(UINT interval, UINT flags) override {
+        before_present(flags);
+        return after_present(flags, real_->Present(interval, flags));
+    }
+    HRESULT STDMETHODCALLTYPE Present1(UINT interval, UINT flags, const DXGI_PRESENT_PARAMETERS* parameters) override {
+        before_present(flags);
+        return after_present(flags, real_->Present1(interval, flags, parameters));
+    }
+    HRESULT STDMETHODCALLTYPE GetBuffer(UINT index, REFIID riid, void** buffer) override {
+        const std::lock_guard lock(g_mutex);
+        if (owns()) {
+            if (index >= g_count || !g_proxies[index] || !buffer) {
+                return DXGI_ERROR_INVALID_CALL;
+            }
+            return g_proxies[index]->QueryInterface(riid, buffer);
+        }
+        return real_->GetBuffer(index, riid, buffer);
+    }
+    HRESULT STDMETHODCALLTYPE SetFullscreenState(BOOL fullscreen, IDXGIOutput* output) override {
+        return real_->SetFullscreenState(fullscreen, output);
+    }
+    HRESULT STDMETHODCALLTYPE GetFullscreenState(BOOL* fullscreen, IDXGIOutput** output) override {
+        return real_->GetFullscreenState(fullscreen, output);
+    }
+    HRESULT STDMETHODCALLTYPE GetDesc(DXGI_SWAP_CHAIN_DESC* desc) override {
+        const HRESULT result = real_->GetDesc(desc);
+        const std::lock_guard lock(g_mutex);
+        if (SUCCEEDED(result) && owns()) {
+            desc->BufferDesc.Width = g_render_width;
+            desc->BufferDesc.Height = g_render_height;
+        }
+        return result;
+    }
+    HRESULT STDMETHODCALLTYPE ResizeBuffers(UINT count, UINT width, UINT height, DXGI_FORMAT format,
+                                            UINT flags) override {
+        return resize([&] { return real_->ResizeBuffers(count, width, height, format, flags); });
+    }
+    HRESULT STDMETHODCALLTYPE ResizeTarget(const DXGI_MODE_DESC* target) override {
+        return real_->ResizeTarget(target);
+    }
+    HRESULT STDMETHODCALLTYPE GetContainingOutput(IDXGIOutput** output) override {
+        return real_->GetContainingOutput(output);
+    }
+    HRESULT STDMETHODCALLTYPE GetFrameStatistics(DXGI_FRAME_STATISTICS* statistics) override {
+        return real_->GetFrameStatistics(statistics);
+    }
+    HRESULT STDMETHODCALLTYPE GetLastPresentCount(UINT* count) override { return real_->GetLastPresentCount(count); }
+    HRESULT STDMETHODCALLTYPE GetDesc1(DXGI_SWAP_CHAIN_DESC1* desc) override {
+        const HRESULT result = real_->GetDesc1(desc);
+        const std::lock_guard lock(g_mutex);
+        if (SUCCEEDED(result) && owns()) {
+            desc->Width = g_render_width;
+            desc->Height = g_render_height;
+        }
+        return result;
+    }
+    HRESULT STDMETHODCALLTYPE GetFullscreenDesc(DXGI_SWAP_CHAIN_FULLSCREEN_DESC* desc) override {
+        return real_->GetFullscreenDesc(desc);
+    }
+    HRESULT STDMETHODCALLTYPE GetHwnd(HWND* window) override { return real_->GetHwnd(window); }
+    HRESULT STDMETHODCALLTYPE GetCoreWindow(REFIID riid, void** window) override {
+        return real_->GetCoreWindow(riid, window);
+    }
+    BOOL STDMETHODCALLTYPE IsTemporaryMonoSupported() override { return real_->IsTemporaryMonoSupported(); }
+    HRESULT STDMETHODCALLTYPE GetRestrictToOutput(IDXGIOutput** output) override {
+        return real_->GetRestrictToOutput(output);
+    }
+    HRESULT STDMETHODCALLTYPE SetBackgroundColor(const DXGI_RGBA* color) override {
+        return real_->SetBackgroundColor(color);
+    }
+    HRESULT STDMETHODCALLTYPE GetBackgroundColor(DXGI_RGBA* color) override { return real_->GetBackgroundColor(color); }
+    HRESULT STDMETHODCALLTYPE SetRotation(DXGI_MODE_ROTATION rotation) override { return real_->SetRotation(rotation); }
+    HRESULT STDMETHODCALLTYPE GetRotation(DXGI_MODE_ROTATION* rotation) override {
+        return real_->GetRotation(rotation);
+    }
+    HRESULT STDMETHODCALLTYPE SetSourceSize(UINT width, UINT height) override {
+        return real_->SetSourceSize(width, height);
+    }
+    HRESULT STDMETHODCALLTYPE GetSourceSize(UINT* width, UINT* height) override {
+        return real_->GetSourceSize(width, height);
+    }
+    HRESULT STDMETHODCALLTYPE SetMaximumFrameLatency(UINT latency) override {
+        return real_->SetMaximumFrameLatency(latency);
+    }
+    HRESULT STDMETHODCALLTYPE GetMaximumFrameLatency(UINT* latency) override {
+        return real_->GetMaximumFrameLatency(latency);
+    }
+    HANDLE STDMETHODCALLTYPE GetFrameLatencyWaitableObject() override {
+        return real_->GetFrameLatencyWaitableObject();
+    }
+    HRESULT STDMETHODCALLTYPE SetMatrixTransform(const DXGI_MATRIX_3X2_F* matrix) override {
+        return real_->SetMatrixTransform(matrix);
+    }
+    HRESULT STDMETHODCALLTYPE GetMatrixTransform(DXGI_MATRIX_3X2_F* matrix) override {
+        return real_->GetMatrixTransform(matrix);
+    }
+    UINT STDMETHODCALLTYPE GetCurrentBackBufferIndex() override {
+        const std::lock_guard lock(g_mutex);
+        return owns() ? g_index : real_->GetCurrentBackBufferIndex();
+    }
+    HRESULT STDMETHODCALLTYPE CheckColorSpaceSupport(DXGI_COLOR_SPACE_TYPE space, UINT* support) override {
+        return real_->CheckColorSpaceSupport(space, support);
+    }
+    HRESULT STDMETHODCALLTYPE SetColorSpace1(DXGI_COLOR_SPACE_TYPE space) override {
+        return real_->SetColorSpace1(space);
+    }
+    HRESULT STDMETHODCALLTYPE ResizeBuffers1(UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags,
+                                             const UINT* masks, IUnknown* const* queues) override {
+        return resize([&] { return real_->ResizeBuffers1(count, width, height, format, flags, masks, queues); });
+    }
+    HRESULT STDMETHODCALLTYPE SetHDRMetaData(DXGI_HDR_METADATA_TYPE type, UINT size, void* data) override {
+        return real_->SetHDRMetaData(type, size, data);
+    }
+
+private:
+    ~Wrapper() = default;
+
+    bool owns() const { return g_owner == this; }
+
+    void before_present(UINT flags) {
+        const std::lock_guard lock(g_mutex);
+        if (owns() && (flags & DXGI_PRESENT_TEST) == 0) {
+            follow_window(real_);
+            upscale_current(real_);
+        }
+    }
+
+    HRESULT after_present(UINT flags, HRESULT result) {
+        const std::lock_guard lock(g_mutex);
+        if (owns() && (flags & DXGI_PRESENT_TEST) == 0 && SUCCEEDED(result)) {
+            g_index = (g_index + 1) % g_count;
+        }
+        return result;
+    }
+
+    // Le jeu change la taille ou le nombre de tampons. `call` transmet à la vraie swap chain.
+    template <typename Call>
+    HRESULT resize(Call call) {
+        HRESULT result;
+        {
+            const std::lock_guard lock(g_mutex);
+            if (!owns()) {
+                return call();
+            }
+            wait_idle();
+            release_textures();  // le jeu a rendu ses références
+            result = call();
+            DXGI_SWAP_CHAIN_DESC1 now{};
+            if (SUCCEEDED(real_->GetDesc1(&now))) {
+                g_render_width = g_display_width = now.Width;
+                g_render_height = g_display_height = now.Height;
+                g_count = now.BufferCount;
+                g_flags = now.Flags;
+            }
+            if (now.Format != kFormat || g_count > kMaxBuffers || !create_textures()) {
+                diag::log("agrandissement abandonné après redimensionnement");
+                release_all();  // l'enveloppe laisse tout passer
+            }
+        }
+        if (SUCCEEDED(result) && g_resized) {
+            g_resized(this);
+        }
+        return result;
+    }
+
+    IDXGISwapChain4* const real_;
+    std::atomic<ULONG> references_{1};
+};
+
+}  // namespace
+
+bool display_size(HWND window, const DXGI_SWAP_CHAIN_DESC1& wanted, UINT& width, UINT& height) {
+    RECT client{};
+    if (!window || !GetClientRect(window, &client) || client.right <= 0 || client.bottom <= 0 ||
+        !smaller(wanted, static_cast<UINT>(client.right), static_cast<UINT>(client.bottom))) {
+        return false;
+    }
+    width = static_cast<UINT>(client.right);
+    height = static_cast<UINT>(client.bottom);
+    return true;
+}
+
+bool candidate(HWND window, const DXGI_SWAP_CHAIN_DESC1& wanted) {
+    MONITORINFO monitor{};
+    monitor.cbSize = sizeof(monitor);
+    return window && GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor) &&
+           smaller(wanted, static_cast<UINT>(monitor.rcMonitor.right - monitor.rcMonitor.left),
+                   static_cast<UINT>(monitor.rcMonitor.bottom - monitor.rcMonitor.top));
+}
+
+bool wrap(IDXGISwapChain1** chain, ID3D12CommandQueue* queue) {
+    const std::lock_guard lock(g_mutex);
+    wait_idle();
+    release_all();
+    IDXGISwapChain4* real = nullptr;
+    DXGI_SWAP_CHAIN_DESC1 desc{};
+    if (!chain || !*chain || !queue || FAILED((*chain)->QueryInterface(IID_PPV_ARGS(&real)))) {
+        return false;
+    }
+    bool ok = SUCCEEDED(real->GetDesc1(&desc)) && desc.Format == kFormat && desc.BufferCount <= kMaxBuffers &&
+              SUCCEEDED(queue->GetDevice(IID_PPV_ARGS(&g_device)));
+    if (ok) {
+        queue->AddRef();
+        g_queue = queue;
+        g_render_width = g_display_width = desc.Width;
+        g_render_height = g_display_height = desc.Height;
+        g_count = desc.BufferCount;
+        g_flags = desc.Flags;
+        ok = create_objects() && create_textures();
+    }
+    if (!ok) {
+        diag::log("agrandissement impossible : préparation");
+        release_all();
+        real->Release();
+        return false;
+    }
+    Wrapper* wrapper = new Wrapper(real);  // garde la référence obtenue ci-dessus
+    (*chain)->Release();
+    *chain = wrapper;
+    g_owner = wrapper;
+    return true;
+}
+
+void set_resized_callback(void (*callback)(IDXGISwapChain*)) { g_resized = callback; }
 
 bool active(UINT& render_width, UINT& render_height, UINT& display_width, UINT& display_height) {
     if (!g_active) {

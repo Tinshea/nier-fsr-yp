@@ -88,7 +88,7 @@ add_test(NAME upscaler COMMAND upscaler_test "${FFX_DIR}/PrebuiltSignedDLL/amd_f
 set_tests_properties(upscaler PROPERTIES RESOURCE_LOCK log)
 
 add_executable(proxy_test tests/proxy_test.cpp src/present/proxy.cpp src/fsr/upscaler.cpp src/fsr/list_state.cpp
-               src/hooks/patch.cpp src/diag/log.cpp)
+               src/diag/log.cpp)
 target_include_directories(proxy_test PRIVATE src)
 target_include_directories(proxy_test SYSTEM PRIVATE "${FFX_DIR}/ffx-api/include/ffx_api")
 target_link_libraries(proxy_test PRIVATE d3d12 dxgi d3dcompiler user32)

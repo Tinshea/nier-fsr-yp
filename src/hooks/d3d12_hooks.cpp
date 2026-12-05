@@ -136,7 +136,6 @@ HRESULT STDMETHODCALLTYPE present_hook(IDXGISwapChain* chain, UINT interval, UIN
     if ((flags & DXGI_PRESENT_TEST) == 0) {
         count_frame(chain);
         capture::on_present(chain);
-        proxy::present(chain);  // en dernier : tout ce qui s'écrit dans le tampon du jeu est agrandi
     }
     return original_of<PresentFn>(chain, slot::kSwapChainPresent)(chain, interval, flags);
 }
@@ -146,7 +145,6 @@ HRESULT STDMETHODCALLTYPE present1_hook(IDXGISwapChain1* chain, UINT interval, U
     if ((flags & DXGI_PRESENT_TEST) == 0) {
         count_frame(chain);
         capture::on_present(chain);
-        proxy::present(chain);
     }
     return original_of<Present1Fn>(chain, slot::kSwapChainPresent1)(chain, interval, flags, parameters);
 }
@@ -193,29 +191,17 @@ HRESULT STDMETHODCALLTYPE create_swap_chain_for_hwnd_hook(IDXGIFactory2* factory
     if (device) {
         device->QueryInterface(__uuidof(ID3D12CommandQueue), reinterpret_cast<void**>(&queue));
     }
-    // Le jeu dessine plus petit que sa fenêtre : la vraie swap chain prend la taille de la fenêtre.
-    UINT width = 0;
-    UINT height = 0;
-    const bool scaled = queue && desc && (!fullscreen || fullscreen->Windowed) &&
-                        proxy::display_size(window, *desc, width, height);
-    DXGI_SWAP_CHAIN_DESC1 real{};
-    if (scaled) {
-        real = *desc;
-        real.Width = width;
-        real.Height = height;
+    // Le jeu dessine plus petit que l'écran : il reçoit des tampons intermédiaires (voir present/proxy.h).
+    const bool wrapped = queue && desc && (!fullscreen || fullscreen->Windowed) && proxy::candidate(window, *desc);
+    if (desc) {
+        RECT client{};
+        GetClientRect(window, &client);
+        diag::log("création de swap chain : demandé %ux%u, fenêtre %ldx%ld, enveloppe %s", desc->Width, desc->Height,
+                  client.right, client.bottom, wrapped ? "oui" : "non");
     }
-    HRESULT result = create(factory, device, window, scaled ? &real : desc, fullscreen, output, chain);
-    if (queue && SUCCEEDED(result) && chain != nullptr && *chain != nullptr) {
-        DXGI_SWAP_CHAIN_DESC1 made{};
-        (*chain)->GetDesc1(&made);
-        const bool attached = proxy::attach(*chain, queue, scaled ? desc->Width : made.Width,
-                                            scaled ? desc->Height : made.Height);
-        if (!attached && scaled) {
-            // Sans intermédiaires, le jeu doit retrouver la taille qu'il a demandée.
-            (*chain)->Release();
-            *chain = nullptr;
-            result = create(factory, device, window, desc, fullscreen, output, chain);
-        }
+    const HRESULT result = create(factory, device, window, desc, fullscreen, output, chain);
+    if (wrapped && SUCCEEDED(result) && chain != nullptr && *chain != nullptr) {
+        proxy::wrap(chain, queue);
     }
     if (queue) {
         queue->Release();

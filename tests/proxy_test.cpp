@@ -15,8 +15,6 @@
 #include <vector>
 
 #include "fsr/upscaler.h"
-#include "hooks/patch.h"
-#include "hooks/slots.h"
 #include "present/proxy.h"
 
 using Microsoft::WRL::ComPtr;
@@ -35,8 +33,6 @@ constexpr UINT kDisplayWidth = 960;
 constexpr UINT kDisplayHeight = 540;
 constexpr float kLeft[4] = {0.8f, 0.4f, 0.2f, 1};
 constexpr float kRight[4] = {0.2f, 0.6f, 0.9f, 1};
-
-using GetBufferFn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, REFIID, void**);
 
 int g_resized = 0;
 void resized(IDXGISwapChain*) { ++g_resized; }
@@ -72,14 +68,15 @@ struct Gpu {
 };
 
 // Compare deux pixels du vrai tampon d'affichage aux aplats attendus (à 4 niveaux sur 255 près).
-bool shows_picture(Gpu& gpu, IDXGISwapChain3* chain, UINT index) {
+bool shows_picture(Gpu& gpu, IDXGISwapChain3* chain, UINT width = kDisplayWidth, UINT height = kDisplayHeight) {
+    // Le tampon qui vient d'être présenté.
+    const UINT index = (chain->GetCurrentBackBufferIndex() + 2) % 3;
     ComPtr<ID3D12Resource> real;
-    if (FAILED(hooks::original_of<GetBufferFn>(chain, hooks::slot::kSwapChainGetBuffer)(chain, index,
-                                                                                         IID_PPV_ARGS(&real)))) {
+    if (FAILED(chain->GetBuffer(index, IID_PPV_ARGS(&real)))) {
         return false;
     }
     const D3D12_RESOURCE_DESC desc = real->GetDesc();
-    if (desc.Width != kDisplayWidth || desc.Height != kDisplayHeight) {
+    if (desc.Width != width || desc.Height != height) {
         return false;
     }
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
@@ -124,8 +121,8 @@ bool shows_picture(Gpu& gpu, IDXGISwapChain3* chain, UINT index) {
             ok = ok && std::fabs(pixel[c] - expected[c] * 255) <= 4;
         }
     };
-    check(kDisplayWidth / 4, kDisplayHeight / 2, kLeft);
-    check(3 * kDisplayWidth / 4, kDisplayHeight - 8, kRight);  // coin bas : toute la surface est couverte
+    check(width / 4, height / 2, kLeft);
+    check(3 * width / 4, height - 8, kRight);  // coin bas : toute la surface est couverte
     buffer->Unmap(0, nullptr);
     return ok;
 }
@@ -164,7 +161,6 @@ int frame(Gpu& gpu, IDXGISwapChain3* chain, UINT width, UINT height, ID3D12Resou
         CHECK(fsr::prepare(inputs));
     }
     CHECK(gpu.run());
-    proxy::present(chain);
     return 0;
 }
 
@@ -203,7 +199,7 @@ int main(int argc, char** argv) {
     wanted.SampleDesc.Count = 1;
     wanted.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     wanted.BufferCount = 3;
-    wanted.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    wanted.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;  // relu après Present
     UINT width = 0;
     UINT height = 0;
     CHECK(proxy::display_size(window, wanted, width, height) && width == kDisplayWidth && height == kDisplayHeight);
@@ -214,18 +210,36 @@ int main(int argc, char** argv) {
     other.Height = 360;
     other.Width = 480;
     CHECK(!proxy::display_size(window, other, width, height));  // autres proportions
+    MONITORINFO monitor{};
+    monitor.cbSize = sizeof(monitor);
+    CHECK(GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor));
+    other.Width = static_cast<UINT>(monitor.rcMonitor.right - monitor.rcMonitor.left);
+    other.Height = static_cast<UINT>(monitor.rcMonitor.bottom - monitor.rcMonitor.top);
+    CHECK(!proxy::candidate(window, other));
+    other.Width = other.Width * 2 / 3;
+    other.Height = other.Height * 2 / 3;
+    CHECK(proxy::candidate(window, other));
+
+    // Comme le jeu : la fenêtre est d'abord plus petite que l'image demandée.
+    const auto size_window = [&](UINT w, UINT h) {
+        return SetWindowPos(window, nullptr, 0, 0, static_cast<int>(w), static_cast<int>(h),
+                            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) != 0;
+    };
+    CHECK(size_window(480, 270));
 
     ComPtr<IDXGIFactory4> factory;
     CHECK(SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))));
-    DXGI_SWAP_CHAIN_DESC1 real = wanted;
-    real.Width = kDisplayWidth;
-    real.Height = kDisplayHeight;
     ComPtr<IDXGISwapChain1> chain1;
-    CHECK(SUCCEEDED(factory->CreateSwapChainForHwnd(gpu.queue.Get(), window, &real, nullptr, nullptr, &chain1)));
+    CHECK(SUCCEEDED(factory->CreateSwapChainForHwnd(gpu.queue.Get(), window, &wanted, nullptr, nullptr, &chain1)));
     proxy::set_resized_callback(&resized);
-    CHECK(proxy::attach(chain1.Get(), gpu.queue.Get(), 640, 360));
+    ComPtr<IDXGISwapChain3> real_chain;
+    CHECK(SUCCEEDED(chain1.As(&real_chain)));
+    IDXGISwapChain1* wrapped = chain1.Detach();
+    CHECK(proxy::wrap(&wrapped, gpu.queue.Get()));
     ComPtr<IDXGISwapChain3> chain;
-    CHECK(SUCCEEDED(chain1.As(&chain)));
+    CHECK(SUCCEEDED(wrapped->QueryInterface(IID_PPV_ARGS(&chain))));
+    wrapped->Release();
+    CHECK(static_cast<IDXGISwapChain*>(chain.Get()) != static_cast<IDXGISwapChain*>(real_chain.Get()));
 
     // Le jeu ne voit que la taille de rendu.
     DXGI_SWAP_CHAIN_DESC seen{};
@@ -253,12 +267,28 @@ int main(int argc, char** argv) {
     ComPtr<ID3D12Resource> depth;
     CHECK(make_depth(640, 360, depth));
 
-    std::printf("etirement\n");
+    std::printf("fenetre petite : copie\n");
     UINT index = 0;
+    UINT rw, rh, dw, dh;
+    for (int i = 0; i < 4; ++i) {
+        CHECK(frame(gpu, chain.Get(), 640, 360, nullptr, false, i, index) == 0);
+        CHECK(index == static_cast<UINT>(i % 3));
+        CHECK(SUCCEEDED(chain->Present(0, 0)));
+        CHECK(!proxy::active(rw, rh, dw, dh));
+        CHECK(shows_picture(gpu, real_chain.Get(), 640, 360));
+    }
+
+    // La fenêtre prend sa taille définitive : la vraie swap chain suit, le jeu ne voit rien.
+    CHECK(size_window(kDisplayWidth, kDisplayHeight));
+    std::printf("etirement\n");
     for (int i = 0; i < 5; ++i) {
         CHECK(frame(gpu, chain.Get(), 640, 360, nullptr, false, i, index) == 0);
-        CHECK(shows_picture(gpu, chain.Get(), index));
         CHECK(SUCCEEDED(chain->Present(0, 0)));
+        CHECK(shows_picture(gpu, real_chain.Get()));
+        CHECK(proxy::active(rw, rh, dw, dh) && rw == 640 && dw == kDisplayWidth);
+        DXGI_SWAP_CHAIN_DESC1 now{};
+        CHECK(SUCCEEDED(chain->GetDesc1(&now)) && now.Width == 640);
+        CHECK(SUCCEEDED(real_chain->GetDesc1(&now)) && now.Width == kDisplayWidth);
     }
 
     fsr::set_library(std::wstring(argv[1], argv[1] + std::strlen(argv[1])));
@@ -271,10 +301,10 @@ int main(int argc, char** argv) {
         fsr::set_version(version);
         for (int i = 0; i < 20; ++i) {
             CHECK(frame(gpu, chain.Get(), 640, 360, depth.Get(), true, i, index) == 0);
-            if (i == 19) {
-                CHECK(shows_picture(gpu, chain.Get(), index));
-            }
             CHECK(SUCCEEDED(chain->Present(0, 0)));
+            if (i == 19) {
+                CHECK(shows_picture(gpu, real_chain.Get()));
+            }
             CHECK(!fsr::failed());
         }
         const fsr::Cost cost = fsr::take_cost();
@@ -291,17 +321,16 @@ int main(int argc, char** argv) {
     std::printf("apres redimensionnement\n");
     for (int i = 1; i < 8; ++i) {
         CHECK(frame(gpu, chain.Get(), 480, 270, depth.Get(), true, i, index) == 0);
-        if (i == 7) {
-            CHECK(shows_picture(gpu, chain.Get(), index));
-        }
         CHECK(SUCCEEDED(chain->Present(0, 0)));
+        if (i == 7) {
+            CHECK(shows_picture(gpu, real_chain.Get()));
+        }
     }
     CHECK(SUCCEEDED(chain->ResizeBuffers(3, kDisplayWidth, kDisplayHeight, DXGI_FORMAT_R8G8B8A8_UNORM, 0)));
-    UINT rw, rh, dw, dh;
     CHECK(!proxy::active(rw, rh, dw, dh));
     CHECK(frame(gpu, chain.Get(), kDisplayWidth, kDisplayHeight, nullptr, false, 0, index) == 0);
-    CHECK(shows_picture(gpu, chain.Get(), index));
     CHECK(SUCCEEDED(chain->Present(0, 0)));
+    CHECK(shows_picture(gpu, real_chain.Get()));
 
     ComPtr<ID3D12InfoQueue> info;
     if (layer && SUCCEEDED(gpu.device.As(&info))) {
@@ -319,6 +348,8 @@ int main(int argc, char** argv) {
         }
         CHECK(errors == 0);
     }
+    chain.Reset();
+    real_chain.Reset();
     proxy::shutdown();
     fsr::shutdown();
     DestroyWindow(window);
