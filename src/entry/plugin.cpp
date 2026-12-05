@@ -3,6 +3,7 @@
 #include "diag/log.h"
 #include "entry/nams_abi.h"
 #include "hooks/d3d12_hooks.h"
+#include "menu/menu.h"
 
 namespace {
 
@@ -38,6 +39,7 @@ extern "C" __declspec(dllexport) const nams::PluginTable* nams_plugin_entry(cons
     g_table.version = NIER_FSR_VERSION;
     g_table.requested_threads = nams::kRequestedThreads;
     hooks::install_d3d12_hooks();
+    menu::install(reinterpret_cast<std::uint8_t*>(GetModuleHandleW(nullptr)));
     diag::log("table du plugin renvoyée à NAMS");
     return &g_table;
 }

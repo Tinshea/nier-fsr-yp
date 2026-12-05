@@ -1,0 +1,35 @@
+# Menu en jeu de NAMS (SDK 0x40001)
+
+Réglage ajouté : Settings > Screen (NAMS) > Anti-Aliasing > **FSR 3.1** (On/Off).
+Vérifié en jeu le 2026-12-05 : affichage, changement, enregistrement, relecture au redémarrage,
+fichiers `nams\*.toml` inchangés.
+
+## Structure (adresses relatives à la base de NAMS.exe)
+
+- Libellés : TOML embarqué à `0x6b5b28` (`0xd001` octets), lu par la fonction `0x48212a`
+  (`lea` en `0x482140`, longueur en `0x48214f`). Résultat : table de 24 octets en `0x808630`,
+  indicateur « lu » en `0x808648` (3 = pas lu, 0 = lu).
+- Fiche d'une ligne, `0x50` octets : `+00` type de widget, `+10` nom, `+18` longueur, `+20` lire,
+  `+28` écrire, `+30` décrire pour le fichier, `+38`/`+40` conditions, `+48` numéro de libellé
+  (`u32` état, `u16` numéro).
+- Méthodes des fiches : table à `0x6b5ad8` (nom, libellé, type, lire, écrire, blocage, disponible).
+- Page « Anti-Aliasing » : fonction `0x419067`, pointeur modifiable en `0x808590`, lignes à `0x804be8`.
+- Valeur d'une liste On/Off : **0 = On, 1 = Off**.
+
+## Pièges rencontrés
+
+- NAMS construit tout son menu **avant** de charger les plugins : il faut inscrire la ligne après coup
+  avec la fonction d'inscription de NAMS (`0x481328`) sur une page ne contenant que notre ligne.
+- Avant la première lecture, `0x808630` contient la **fonction** de lecture. Remettre l'indicateur à 3
+  fait exécuter les données : plantage du 2026-12-05 19:50. On relit dans un tampon puis on remplace.
+- La fiche copiée de FXAA emporte son numéro de libellé : le remettre à l'état 3.
+- Notre « écrire » remplace celui de NAMS : sinon il ajouterait notre clé dans ses fichiers.
+
+Le plugin vérifie les octets de toutes ces adresses ; après une mise à jour de NAMS qui les déplace,
+il n'ajoute rien et l'écrit dans `nier_fsr.log`. La valeur est dans `plugins\nier_fsr.settings.json`.
+
+## Test hors jeu
+
+`cmake -B build -DNAMS_EXE=<chemin>` puis `build.ps1`. Le test charge NAMS.exe sans le démarrer,
+exécute son lecteur de libellés et son inscription (en lui fournissant le TLS et en ignorant les
+enregistrements de fin de programme).

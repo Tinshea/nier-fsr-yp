@@ -1,0 +1,316 @@
+#include "menu/menu.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+#include "diag/log.h"
+
+namespace menu {
+namespace {
+
+// Adresses relatives à la base de NAMS.exe (SDK 0x40001, voir notes/menu.md).
+constexpr std::size_t kBuildRows = 0x41908b;      // construit la liste des lignes d'une page
+constexpr std::size_t kPageFunction = 0x419067;   // lignes de la page « Anticrénelage »
+constexpr std::size_t kPagePointer = 0x808590;    // pointeur vers la fonction ci-dessus (.data)
+constexpr std::size_t kRows = 0x804be8;           // fiches fxaa et correctifs MSAA
+constexpr std::size_t kRowVtable = 0x6b5ad8;      // méthodes communes aux fiches
+constexpr std::size_t kTexts = 0x6b5b28;          // libellés du menu (TOML)
+constexpr std::size_t kTextsLea = 0x482140;       // lea rdx, [libellés]
+constexpr std::size_t kTextsLength = 0x48214f;    // mov r8d, longueur
+constexpr std::size_t kTextsState = 0x808648;     // 3 tant que les libellés ne sont pas lus
+// Table des libellés (BTreeMap de 24 octets). Avant la première lecture, la même case contient la fonction
+// qui la fabrique : on ne remet donc jamais l'indicateur à 3, NAMS exécuterait des données.
+constexpr std::size_t kTextsTable = 0x808630;
+constexpr std::size_t kLoadTexts = 0x48212a;      // lit les libellés et renvoie la table
+constexpr std::size_t kFindText = 0x4638d9;       // cherche une clé dans la table
+constexpr std::size_t kRegisterPage = 0x481328;   // inscrit les lignes d'une page (libellés et registre)
+constexpr std::size_t kImageEnd = 0x809000;
+constexpr std::uint32_t kTextsSize = 0xd001;
+constexpr std::size_t kRowSize = 0x50;
+constexpr std::size_t kOriginalRows = 4;
+constexpr std::size_t kVtableSize = 10;
+
+constexpr char kKey[] = "nier_fsr";
+constexpr char kName[] = "FSR 3.1";
+constexpr char kHelpEnglish[] = "AMD FSR 3.1 from the nier_fsr plugin (in development).";
+constexpr char kHelpFrench[] = "AMD FSR 3.1 du plugin nier_fsr (en cours de développement).";
+
+struct RowList {
+    std::size_t capacity;
+    struct Item {
+        const void* row;
+        const void* const* vtable;
+    }* items;
+    std::size_t count;
+};
+
+using BuildRows = void* (*)(RowList* out, const void* begin, const void* end);
+
+struct TextTable {
+    std::uint64_t root;
+    std::uint64_t height;
+    std::uint64_t count;
+};
+
+using LoadTexts = void* (*)(TextTable* out);
+using FindText = const void* (*)(std::uint64_t root, std::uint64_t height, const char* key, std::size_t length);
+
+// Une page est une structure dont le premier champ construit la liste de ses lignes.
+struct Page {
+    void* (*rows)(RowList* out);
+};
+
+// Liste des pages déjà parcourues, au format Vec de NAMS (capacité, pointeur, nombre).
+struct Visited {
+    std::size_t capacity;
+    std::uintptr_t items;
+    std::size_t count;
+};
+
+using RegisterPage = void (*)(const Page* page, Visited* visited);
+
+std::uint8_t* g_base = nullptr;
+alignas(8) std::uint8_t g_rows[kOriginalRows + 1][kRowSize];
+const void* g_vtable[kVtableSize];
+std::atomic<bool> g_enabled{true};
+
+std::wstring settings_path() {
+    return diag::directory() + L"nier_fsr.settings.json";
+}
+
+void load_value() {
+    std::FILE* file = nullptr;
+    if (_wfopen_s(&file, settings_path().c_str(), L"rb") != 0 || file == nullptr) {
+        return;
+    }
+    char text[256] = {};
+    std::fread(text, 1, sizeof(text) - 1, file);
+    std::fclose(file);
+    g_enabled = std::strstr(text, "false") == nullptr;
+}
+
+void save_value() {
+    std::FILE* file = nullptr;
+    if (_wfopen_s(&file, settings_path().c_str(), L"wb") != 0 || file == nullptr) {
+        diag::log("menu : impossible d'écrire nier_fsr.settings.json");
+        return;
+    }
+    std::fprintf(file, "{\"fsr\": %s}\n", g_enabled ? "true" : "false");
+    std::fclose(file);
+}
+
+// Fonctions appelées par NAMS (convention x64 de Windows).
+// La valeur est un numéro de choix dans la liste « On, Off » : 0 = On, 1 = Off.
+std::uint32_t row_get(const void* /*config*/) {
+    return g_enabled ? 0u : 1u;
+}
+
+// Remplace la méthode « écrire » de NAMS, pour que rien ne soit ajouté à ses fichiers de réglages.
+void row_set(const void* /*row*/, std::uint32_t value) {
+    g_enabled = value == 0;
+    save_value();
+    diag::log("menu : FSR 3.1 réglé sur %s", value == 0 ? "On" : "Off");
+}
+
+const void* row_blocker(const void* /*row*/) {
+    return nullptr;
+}
+
+bool row_available(const void* /*row*/) {
+    return true;
+}
+
+void* build_page(RowList* out) {
+    const auto build = reinterpret_cast<BuildRows>(g_base + kBuildRows);
+    build(out, g_rows, g_rows + kOriginalRows + 1);
+    if (out->count == kOriginalRows + 1) {
+        // Les lignes d'origine restent les fiches de NAMS ; seule la dernière est la nôtre.
+        for (std::size_t i = 0; i < kOriginalRows; ++i) {
+            out->items[i].row = g_base + kRows + i * kRowSize;
+        }
+        out->items[kOriginalRows].vtable = g_vtable;
+    }
+    return out;
+}
+
+// Page ne contenant que notre ligne, pour l'inscrire quand le menu est déjà construit.
+void* build_ours(RowList* out) {
+    const auto build = reinterpret_cast<BuildRows>(g_base + kBuildRows);
+    build(out, g_rows[kOriginalRows], g_rows[kOriginalRows] + kRowSize);
+    if (out->count == 1) {
+        out->items[0].vtable = g_vtable;
+    }
+    return out;
+}
+
+std::uint8_t* relative_target(std::uint8_t* instruction, std::size_t length) {
+    std::int32_t displacement = 0;
+    std::memcpy(&displacement, instruction + length - 4, 4);
+    return instruction + length + displacement;
+}
+
+bool matches(std::uint8_t* base) {
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) {
+        return false;
+    }
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
+    if (nt->OptionalHeader.SizeOfImage < kImageEnd) {
+        return false;
+    }
+    std::uint8_t* page = base + kPageFunction;
+    const std::uint8_t prologue[] = {0x56, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xce, 0x48, 0x8d, 0x15};
+    if (std::memcmp(page, prologue, sizeof(prologue)) != 0 || relative_target(page + 8, 7) != base + kRows ||
+        page[15] != 0x4c || page[16] != 0x8d || page[17] != 0x05 ||
+        relative_target(page + 15, 7) != base + kRows + kOriginalRows * kRowSize || page[22] != 0xe8 ||
+        relative_target(page + 22, 5) != base + kBuildRows) {
+        return false;
+    }
+    const std::uint8_t build_prologue[] = {0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x38};
+    const std::uint8_t register_prologue[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57,
+                                              0x55, 0x53, 0x48, 0x81, 0xec, 0x98, 0x01, 0x00, 0x00};
+    const std::uint8_t lea[] = {0x48, 0x8d, 0x15};
+    const std::uint8_t mov[] = {0x41, 0xb8};
+    std::uint32_t length = 0;
+    std::memcpy(&length, base + kTextsLength + 2, 4);
+    const auto* vtable = reinterpret_cast<const std::uintptr_t*>(base + kRowVtable);
+    const char* first_row = nullptr;
+    std::size_t first_length = 0;
+    std::memcpy(&first_row, base + kRows + 0x10, 8);
+    std::memcpy(&first_length, base + kRows + 0x18, 8);
+    return std::memcmp(base + kBuildRows, build_prologue, sizeof(build_prologue)) == 0 &&
+           std::memcmp(base + kRegisterPage, register_prologue, sizeof(register_prologue)) == 0 &&
+           std::memcmp(base + kTextsLea, lea, sizeof(lea)) == 0 &&
+           relative_target(base + kTextsLea, 7) == base + kTexts &&
+           std::memcmp(base + kTextsLength, mov, sizeof(mov)) == 0 && length == kTextsSize && vtable[1] == kRowSize &&
+           vtable[2] == 8 && *reinterpret_cast<std::uint8_t**>(base + kPagePointer) == page && first_length == 4 &&
+           std::memcmp(first_row, "fxaa", 4) == 0;
+}
+
+// Mémoire à moins de 2 Go de l'instruction qui la désigne.
+char* allocate_near(std::uint8_t* base, std::size_t size) {
+    for (std::uintptr_t step = 0x100000; step < 0x40000000; step += 0x100000) {
+        auto* hint = reinterpret_cast<void*>((reinterpret_cast<std::uintptr_t>(base) & ~0xffffULL) - step);
+        if (void* memory = VirtualAlloc(hint, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)) {
+            return static_cast<char*>(memory);
+        }
+    }
+    return nullptr;
+}
+
+bool write(void* address, const void* data, std::size_t size, DWORD access) {
+    DWORD protection = 0;
+    if (!VirtualProtect(address, size, access, &protection)) {
+        return false;
+    }
+    std::memcpy(address, data, size);
+    VirtualProtect(address, size, protection, &protection);
+    FlushInstructionCache(GetCurrentProcess(), address, size);
+    return true;
+}
+
+bool add_texts(std::uint8_t* base) {
+    std::string added = "\n[nier_fsr]\n";
+    for (const char* language : {"jp", "us", "fr", "it", "de", "es", "kr", "cn", "tw"}) {
+        const bool french = std::strcmp(language, "fr") == 0;
+        added += std::string("name.") + language + " = \"" + kName + "\"\n";
+        added += std::string("help.") + language + " = \"" + (french ? kHelpFrench : kHelpEnglish) + "\"\n";
+    }
+    const std::size_t total = kTextsSize + added.size();
+    char* texts = allocate_near(base, total);
+    if (texts == nullptr) {
+        return false;
+    }
+    std::memcpy(texts, base + kTexts, kTextsSize);
+    std::memcpy(texts + kTextsSize, added.data(), added.size());
+
+    const std::intptr_t distance = reinterpret_cast<std::uint8_t*>(texts) - (base + kTextsLea + 7);
+    if (distance < INT32_MIN || distance > INT32_MAX) {
+        return false;
+    }
+    const auto displacement = static_cast<std::int32_t>(distance);
+    const auto length = static_cast<std::uint32_t>(total);
+    return write(base + kTextsLea + 3, &displacement, 4, PAGE_EXECUTE_READWRITE) &&
+           write(base + kTextsLength + 2, &length, 4, PAGE_EXECUTE_READWRITE);
+}
+
+// Relit les libellés (désormais complétés) et remplace la table. L'ancienne reste allouée : NAMS peut
+// encore pointer dedans.
+bool reload_texts(std::uint8_t* base) {
+    TextTable fresh{};
+    reinterpret_cast<LoadTexts>(base + kLoadTexts)(&fresh);
+    if (fresh.root == 0 ||
+        reinterpret_cast<FindText>(base + kFindText)(fresh.root, fresh.height, kKey, sizeof(kKey) - 1) == nullptr) {
+        return false;
+    }
+    return write(base + kTextsTable, &fresh, sizeof(fresh), PAGE_READWRITE);
+}
+
+}  // namespace
+
+bool install(std::uint8_t* base) {
+    load_value();
+    if (!matches(base)) {
+        diag::log("menu : NAMS.exe non reconnu, aucun réglage ajouté au menu");
+        return false;
+    }
+    // États « à faire » (3) ou « fait » (0) des libellés et de la ligne FXAA. En jeu, NAMS construit son
+    // menu avant de charger les plugins : les deux sont alors faits.
+    const std::uint32_t texts_state = *reinterpret_cast<const std::uint32_t*>(base + kTextsState);
+    const std::uint32_t row_state = *reinterpret_cast<const std::uint32_t*>(base + kRows + 0x48);
+    if ((texts_state != 3 && texts_state != 0) || (row_state != 3 && row_state != 0)) {
+        diag::log("menu : menu en cours de construction, aucun réglage ajouté");
+        return false;
+    }
+    const bool built = row_state == 0;
+    g_base = base;
+
+    // Notre fiche part de celle de FXAA (un simple On/Off) : seuls le nom et la lecture changent.
+    for (std::size_t i = 0; i < kOriginalRows; ++i) {
+        std::memcpy(g_rows[i], base + kRows + i * kRowSize, kRowSize);
+    }
+    std::uint8_t* ours = g_rows[kOriginalRows];
+    std::memcpy(ours, base + kRows, kRowSize);
+    const char* key = kKey;
+    const std::size_t key_length = sizeof(kKey) - 1;
+    const auto get = &row_get;
+    std::memcpy(ours + 0x10, &key, 8);
+    std::memcpy(ours + 0x18, &key_length, 8);
+    std::memcpy(ours + 0x20, &get, 8);
+    // Numéro de libellé encore à attribuer (état 3) : surtout pas celui de FXAA, copié avec sa fiche.
+    const std::uint64_t no_text_id = 3;
+    std::memcpy(ours + 0x48, &no_text_id, 8);
+
+    std::memcpy(g_vtable, base + kRowVtable, sizeof(g_vtable));
+    g_vtable[7] = reinterpret_cast<const void*>(&row_set);
+    g_vtable[8] = reinterpret_cast<const void*>(&row_blocker);
+    g_vtable[9] = reinterpret_cast<const void*>(&row_available);
+
+    const auto page = &build_page;
+    if (!add_texts(base) || !write(base + kPagePointer, &page, sizeof(page), PAGE_READWRITE)) {
+        diag::log("menu : écriture en mémoire impossible, réglage non ajouté");
+        return false;
+    }
+    if (texts_state == 0 && !reload_texts(base)) {
+        diag::log("menu : libellés non relus, réglage non ajouté");
+        return false;
+    }
+    if (built) {
+        const Page ours_only{&build_ours};
+        Visited visited{0, 8, 0};
+        reinterpret_cast<RegisterPage>(base + kRegisterPage)(&ours_only, &visited);
+    }
+    diag::log("menu : réglage « %s » ajouté à la page Anticrénelage (valeur : %s, menu %s)", kName,
+              g_enabled ? "On" : "Off", built ? "déjà construit" : "pas encore construit");
+    return true;
+}
+
+bool fsr_enabled() {
+    return g_enabled;
+}
+
+}  // namespace menu

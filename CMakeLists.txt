@@ -21,7 +21,8 @@ add_library(nier_fsr SHARED
     src/capture/dump.cpp
     src/capture/constants.cpp
     src/camera/camera.cpp
-    src/view/debug_view.cpp)
+    src/view/debug_view.cpp
+    src/menu/menu.cpp)
 target_link_libraries(nier_fsr PRIVATE d3dcompiler d3d12)
 target_include_directories(nier_fsr PRIVATE src)
 target_compile_definitions(nier_fsr PRIVATE NIER_FSR_VERSION="${PROJECT_VERSION}")
@@ -53,3 +54,10 @@ target_include_directories(view_test PRIVATE src)
 target_link_libraries(view_test PRIVATE d3d12 dxgi d3dcompiler user32)
 add_test(NAME view COMMAND view_test)
 set_tests_properties(view PROPERTIES RESOURCE_LOCK log)
+
+# Avec -DNAMS_EXE=<chemin>, le test vérifie aussi la pose du réglage sur le vrai programme (non exécuté).
+set(NAMS_EXE "" CACHE FILEPATH "NAMS.exe, pour le test du menu")
+add_executable(menu_test tests/menu_test.cpp src/menu/menu.cpp src/diag/log.cpp)
+target_include_directories(menu_test PRIVATE src)
+add_test(NAME menu COMMAND menu_test ${NAMS_EXE})
+set_tests_properties(menu PROPERTIES RESOURCE_LOCK log)

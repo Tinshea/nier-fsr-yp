@@ -1,0 +1,162 @@
+// Pose le réglage dans une copie de NAMS.exe chargée sans être exécutée, et vérifie le résultat.
+// Usage : menu_test [chemin de NAMS.exe]. Sans chemin, seul le refus d'un programme inconnu est testé.
+#include <windows.h>
+
+#include <intrin.h>
+#include <malloc.h>
+
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+#include "menu/menu.h"
+
+#define CHECK(condition)                                        \
+    do {                                                        \
+        if (!(condition)) {                                     \
+            std::printf("ECHEC ligne %d : %s\n", __LINE__, #condition); \
+            return 1;                                           \
+        }                                                       \
+    } while (false)
+
+namespace {
+
+// Relie les imports de l'image chargée, pour pouvoir exécuter quelques fonctions de calcul de NAMS.
+// Le démarrage de NAMS n'a pas eu lieu : ses enregistrements de fin de programme sont ignorés.
+int ignore_at_exit(void*, void*) {
+    return 0;
+}
+
+bool resolve_imports(std::uint8_t* base) {
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
+    const IMAGE_DATA_DIRECTORY& directory = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    for (auto* import = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base + directory.VirtualAddress);
+         import->Name != 0; ++import) {
+        const HMODULE library = LoadLibraryA(reinterpret_cast<const char*>(base + import->Name));
+        if (library == nullptr) {
+            continue;
+        }
+        auto* names = reinterpret_cast<const IMAGE_THUNK_DATA64*>(base + import->OriginalFirstThunk);
+        auto* addresses = reinterpret_cast<IMAGE_THUNK_DATA64*>(base + import->FirstThunk);
+        for (; names->u1.AddressOfData != 0; ++names, ++addresses) {
+            const char* name =
+                IMAGE_SNAP_BY_ORDINAL64(names->u1.Ordinal)
+                    ? MAKEINTRESOURCEA(IMAGE_ORDINAL64(names->u1.Ordinal))
+                    : reinterpret_cast<const IMAGE_IMPORT_BY_NAME*>(base + names->u1.AddressOfData)->Name;
+            DWORD protection = 0;
+            if (!VirtualProtect(addresses, sizeof(*addresses), PAGE_READWRITE, &protection)) {
+                return false;
+            }
+            const bool at_exit = !IMAGE_SNAP_BY_ORDINAL64(names->u1.Ordinal) &&
+                                 (std::strcmp(name, "_register_onexit_function") == 0 ||
+                                  std::strcmp(name, "_crt_atexit") == 0);
+            addresses->u1.Function = at_exit ? reinterpret_cast<ULONGLONG>(&ignore_at_exit)
+                                             : reinterpret_cast<ULONGLONG>(GetProcAddress(library, name));
+            VirtualProtect(addresses, sizeof(*addresses), protection, &protection);
+        }
+    }
+    return true;
+}
+
+struct TextTable {
+    std::uint64_t root;
+    std::uint64_t height;
+    std::uint64_t count;
+};
+
+const void* find_text(std::uint8_t* base, const char* key) {
+    using Find = const void* (*)(std::uint64_t, std::uint64_t, const char*, std::size_t);
+    const auto* table = reinterpret_cast<const TextTable*>(base + 0x808630);
+    return reinterpret_cast<Find>(base + 0x4638d9)(table->root, table->height, key, std::strlen(key));
+}
+
+// Une image chargée à la main n'a pas sa mémoire par thread, que le lecteur de libellés utilise : on la
+// lui fournit en occupant la case 0 du tableau TLS du thread le temps des appels à NAMS.
+class ImageTls {
+public:
+    explicit ImageTls(std::uint8_t* base) {
+        const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+        const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
+        const auto* tls = reinterpret_cast<const IMAGE_TLS_DIRECTORY64*>(
+            base + nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_TLS].VirtualAddress);
+        const std::size_t size = static_cast<std::size_t>(tls->EndAddressOfRawData - tls->StartAddressOfRawData);
+        block_ = static_cast<std::uint8_t*>(_aligned_malloc(size + tls->SizeOfZeroFill + 64, 64));
+        std::memset(block_, 0, size + tls->SizeOfZeroFill + 64);
+        std::memcpy(block_, reinterpret_cast<const void*>(tls->StartAddressOfRawData), size);
+        DWORD protection = 0;
+        auto* index = reinterpret_cast<DWORD*>(tls->AddressOfIndex);
+        VirtualProtect(index, sizeof(DWORD), PAGE_READWRITE, &protection);
+        *index = 0;
+        slots_ = reinterpret_cast<void**>(__readgsqword(0x58));
+        previous_ = slots_[0];
+        slots_[0] = block_;
+    }
+    ~ImageTls() { slots_[0] = previous_; }
+
+private:
+    std::uint8_t* block_;
+    void** slots_;
+    void* previous_;
+};
+
+}  // namespace
+
+int wmain(int argc, wchar_t** argv) {
+    auto* self = reinterpret_cast<std::uint8_t*>(GetModuleHandleW(nullptr));
+    CHECK(!menu::install(self));
+    if (argc < 2) {
+        std::printf("NAMS.exe non fourni : test du menu limité\n");
+        return 0;
+    }
+
+    HMODULE module = LoadLibraryExW(argv[1], nullptr, DONT_RESOLVE_DLL_REFERENCES);
+    CHECK(module != nullptr);
+    auto* base = reinterpret_cast<std::uint8_t*>(module);
+    void* const page_before = *reinterpret_cast<void**>(base + 0x808590);
+    CHECK(page_before == base + 0x419067);
+
+    // Comme en jeu : les libellés ont déjà été lus quand le plugin arrive.
+    CHECK(resolve_imports(base));
+    const ImageTls tls(base);
+    TextTable table{};
+    reinterpret_cast<void* (*)(TextTable*)>(base + 0x48212a)(&table);
+    std::memcpy(base + 0x808630, &table, sizeof(table));
+    *reinterpret_cast<std::uint32_t*>(base + 0x808648) = 0;
+    CHECK(find_text(base, "fxaa") != nullptr);
+    CHECK(find_text(base, "nier_fsr") == nullptr);
+
+    // Menu déjà construit : la ligne FXAA a reçu son numéro de libellé. install doit alors inscrire la nôtre,
+    // ce qui consomme un numéro.
+    *reinterpret_cast<std::uint32_t*>(base + 0x804be8 + 0x48) = 0;
+    const std::uint16_t ids_before = *reinterpret_cast<const std::uint16_t*>(base + 0x930b60);
+
+    CHECK(menu::install(base));
+    CHECK(*reinterpret_cast<const std::uint16_t*>(base + 0x930b60) == ids_before + 1);
+    CHECK(find_text(base, "nier_fsr") != nullptr);
+    CHECK(find_text(base, "fxaa") != nullptr);
+    CHECK(*reinterpret_cast<std::uint32_t*>(base + 0x808648) == 0);
+    CHECK(*reinterpret_cast<void**>(base + 0x808590) != page_before);
+
+    // L'instruction qui lit les libellés désigne maintenant notre copie, complétée.
+    std::int32_t displacement = 0;
+    std::uint32_t length = 0;
+    std::memcpy(&displacement, base + 0x482143, 4);
+    std::memcpy(&length, base + 0x482151, 4);
+    const char* texts = reinterpret_cast<const char*>(base + 0x482147 + displacement);
+    CHECK(length > 0xd001);
+    CHECK(std::memcmp(texts, base + 0x6b5b28, 0xd001) == 0);
+    const std::string added(texts + 0xd001, length - 0xd001);
+    CHECK(added.find("[nier_fsr]") != std::string::npos);
+    CHECK(added.find("name.fr = \"FSR 3.1\"") != std::string::npos);
+
+    // Les libellés complets sont écrits à côté, pour les valider avec un lecteur TOML.
+    std::FILE* file = nullptr;
+    CHECK(fopen_s(&file, "menu_texts.toml", "wb") == 0);
+    std::fwrite(texts, 1, length, file);
+    std::fclose(file);
+
+    CHECK(!menu::install(base));  // déjà modifié : on ne touche plus à rien
+    return 0;
+}

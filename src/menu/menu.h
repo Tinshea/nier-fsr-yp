@@ -1,0 +1,16 @@
+// Ajoute notre réglage « FSR 3.1 » dans le menu de NAMS (Écran (NAMS) > Anticrénelage).
+// Tout se fait en mémoire : aucun fichier de NAMS n'est modifié.
+#pragma once
+
+#include <cstdint>
+
+namespace menu {
+
+// `base` est l'adresse où NAMS.exe est chargé. À appeler avant que NAMS ne construise son menu.
+// Renvoie false, sans rien modifier, si cette version de NAMS n'est pas exactement celle attendue.
+bool install(std::uint8_t* base);
+
+// Valeur du réglage, enregistrée dans nier_fsr.settings.json à côté de la DLL.
+bool fsr_enabled();
+
+}  // namespace menu
