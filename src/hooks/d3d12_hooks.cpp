@@ -9,6 +9,7 @@
 
 #include "capture/frame_graph.h"
 #include "diag/log.h"
+#include "fsr/mip_bias.h"
 #include "hooks/patch.h"
 #include "hooks/slots.h"
 #include "present/proxy.h"
@@ -111,6 +112,7 @@ HRESULT WINAPI create_device_hook(IUnknown* adapter, D3D_FEATURE_LEVEL level, RE
         capture::on_device(static_cast<ID3D12Device*>(*device));
         patch_vtable(*device, slot::kDeviceCreateCommittedResource, reinterpret_cast<void*>(&create_committed_hook));
         patch_vtable(*device, slot::kDeviceCreatePlacedResource, reinterpret_cast<void*>(&create_placed_hook));
+        mip_bias::install(static_cast<ID3D12Device*>(*device));
     }
     return result;
 }
@@ -198,6 +200,15 @@ HRESULT STDMETHODCALLTYPE create_swap_chain_for_hwnd_hook(IDXGIFactory2* factory
         GetClientRect(window, &client);
         diag::log("création de swap chain : demandé %ux%u, fenêtre %ldx%ld, enveloppe %s", desc->Width, desc->Height,
                   client.right, client.bottom, wrapped ? "oui" : "non");
+    }
+    // Les textures du jeu sont créées après : leur netteté se règle dès maintenant.
+    MONITORINFO monitor{};
+    monitor.cbSize = sizeof(monitor);
+    if (wrapped && GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor)) {
+        const float bias = mip_bias::for_widths(
+            desc->Width, static_cast<unsigned>(monitor.rcMonitor.right - monitor.rcMonitor.left));
+        mip_bias::set(bias);
+        diag::log("textures : décalage de mipmap %.2f", bias);
     }
     const HRESULT result = create(factory, device, window, desc, fullscreen, output, chain);
     if (wrapped && SUCCEEDED(result) && chain != nullptr && *chain != nullptr) {

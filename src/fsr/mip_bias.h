@@ -1,0 +1,28 @@
+// Netteté des textures en agrandissement : le jeu choisit ses niveaux de mipmap pour la taille de rendu,
+// donc trop flous pour l'image agrandie. On décale ce choix dans les samplers de textures répétées
+// (recommandation AMD : log2(rendu / affichage) - 1). Sans agrandissement, rien n'est touché.
+#pragma once
+
+#include <d3d12.h>
+
+namespace mip_bias {
+
+float for_widths(unsigned render_width, unsigned display_width);
+
+// Décalage appliqué aux samplers et signatures racine créés ensuite. 0 : aucun.
+void set(float bias);
+
+// Accroche CreateSampler et CreateRootSignature du device.
+void install(ID3D12Device* device);
+
+// Modifie un sampler de texture répétée et filtrée. Faux : ce n'en est pas un, ou aucun décalage.
+bool adjust(D3D12_FILTER filter, D3D12_TEXTURE_ADDRESS_MODE u, D3D12_TEXTURE_ADDRESS_MODE v, float max_lod,
+            float& lod_bias);
+
+struct Counts {
+    unsigned samplers = 0;         // samplers ajustés
+    unsigned static_samplers = 0;  // samplers fixes de signatures racine ajustés
+};
+Counts counts();
+
+}  // namespace mip_bias

@@ -7,6 +7,8 @@ constexpr unsigned kObjectSetName = 6;
 
 constexpr unsigned kDeviceCreateGraphicsPipelineState = 10;
 constexpr unsigned kDeviceCreateCommandList = 12;
+constexpr unsigned kDeviceCreateRootSignature = 16;
+constexpr unsigned kDeviceCreateSampler = 22;
 constexpr unsigned kDeviceCreateRenderTargetView = 20;
 constexpr unsigned kDeviceCreateDepthStencilView = 21;
 constexpr unsigned kDeviceCreateCommittedResource = 27;

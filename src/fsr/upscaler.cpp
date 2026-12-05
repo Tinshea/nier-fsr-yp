@@ -1,5 +1,7 @@
 #include "fsr/upscaler.h"
 
+#include <atomic>
+#include <algorithm>
 #include <windows.h>
 
 #include <d3dcompiler.h>
@@ -102,6 +104,7 @@ struct Pending {
     UINT slot = 0;
 };
 Pending g_pending;
+std::atomic<float> g_sharpness{0.5f};
 bool g_split[8]{};  // mesure faite en deux temps : le reste de l'image est entre les deux
 int g_messages = 0;
 
@@ -524,6 +527,8 @@ bool dispatch(const Inputs& in) {
     desc.motionVectorScale = {1, 1};  // déjà en pixels
     desc.renderSize = {sized.width, sized.height};
     desc.upscaleSize = {sized.width, sized.height};
+    desc.sharpness = g_sharpness.load();
+    desc.enableSharpening = desc.sharpness > 0;
     desc.frameTimeDelta = in.frame_ms;
     desc.preExposure = 1;
     desc.reset = in.reset || !in.camera.continuous;
@@ -598,6 +603,8 @@ bool prepare(const Inputs& in) {
     return true;
 }
 
+void set_sharpness(float sharpness) { g_sharpness = std::clamp(sharpness, 0.0f, 1.0f); }
+
 bool upscale(ID3D12GraphicsCommandList* list, ID3D12Resource* color, ID3D12Resource* output) {
     const std::lock_guard lock(g_mutex);
     if (!list || !color || !output) {
@@ -631,6 +638,8 @@ bool upscale(ID3D12GraphicsCommandList* list, ID3D12Resource* color, ID3D12Resou
     desc.motionVectorScale = {1, 1};
     desc.renderSize = {g_up.width, g_up.height};
     desc.upscaleSize = {g_up.out_width, g_up.out_height};
+    desc.sharpness = g_sharpness.load();
+    desc.enableSharpening = desc.sharpness > 0;
     desc.frameTimeDelta = g_pending.frame_ms;
     desc.preExposure = 1;
     desc.reset = g_pending.reset || !g_pending.camera.continuous;

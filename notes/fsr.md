@@ -157,3 +157,9 @@ Agrandi FSR 4 ~161 FPS, agrandi FSR 3.1 ~179 FPS, natif FSR 4 ~127 FPS.
 Reste : textures un peu moins nettes qu'en natif (biais de mip, netteté), vecteurs d'objets, combat non testé.
 Outils de diagnostic : `nier_fsr_dump.flag`, `nier_fsr_nojitter.flag` à côté du plugin.
 FXAA coupé dans `lodmod.toml` à la demande de l'utilisateur.
+
+## Netteté (2026-12-05, pas encore vue en jeu)
+
+`src/fsr/mip_bias` : en agrandissement, samplers de textures répétées décalés de log2(rendu/affichage) - 1.
+Renforcement FSR à 0,5 par défaut (Native AA compris), réglable en cours de partie : `nier_fsr_nettete.txt`.
+À vérifier : nombre de samplers touchés (journal), scintillement des textures, intérêt à l'oeil.

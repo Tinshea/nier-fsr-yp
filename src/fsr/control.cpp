@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <string>
 
 #include "camera/camera.h"
@@ -11,6 +12,7 @@
 #include "fsr/jitter.h"
 #include "fsr/list_hooks.h"
 #include "fsr/upscaler.h"
+#include "fsr/mip_bias.h"
 #include "menu/menu.h"
 #include "present/proxy.h"
 
@@ -159,6 +161,11 @@ void on_present(ID3D12CommandQueue* queue) {
         diag::log("FSR : sur %u images, pré-passe vue %u fois, bloom reconnu %u fois, lancé %u fois", presents,
                   g_prepasses.exchange(0), g_blooms.exchange(0), launched);
         presents = launched = 0;
+        const mip_bias::Counts textures = mip_bias::counts();
+        if (textures.samplers || textures.static_samplers) {
+            diag::log("textures : %u samplers et %u samplers fixes plus nets", textures.samplers,
+                      textures.static_samplers);
+        }
     }
 
     // Plus l'agrandissement est fort, plus le cycle de jitter est long.
@@ -170,6 +177,25 @@ void on_present(ID3D12CommandQueue* queue) {
     }
     jitter::set_phases(phases);
     jitter::next_frame();
+
+    // Netteté réglable en cours de partie : un nombre de 0 à 1 dans nier_fsr_nettete.txt (0,5 sans fichier).
+    static unsigned checks = 0;
+    static float sharpness = 0.5f;
+    if (checks++ % 120 == 0) {
+        float wanted_sharpness = 0.5f;
+        FILE* file = nullptr;
+        if (_wfopen_s(&file, (diag::directory() + L"nier_fsr_nettete.txt").c_str(), L"r") == 0 && file) {
+            if (fscanf_s(file, "%f", &wanted_sharpness) != 1) {
+                wanted_sharpness = 0.5f;
+            }
+            std::fclose(file);
+        }
+        if (wanted_sharpness != sharpness) {
+            sharpness = wanted_sharpness;
+            diag::log("netteté : %.2f", sharpness);
+        }
+        fsr::set_sharpness(sharpness);
+    }
 
     // Changement de version : nouveau contexte, sans images accumulées.
     static int version = 0;

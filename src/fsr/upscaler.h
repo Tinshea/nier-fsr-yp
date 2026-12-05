@@ -56,6 +56,9 @@ bool prepare(const Inputs& inputs);
 // Faux : prepare() n'a rien préparé pour cette image ; rien n'a été enregistré.
 bool upscale(ID3D12GraphicsCommandList* list, ID3D12Resource* color, ID3D12Resource* output);
 
+// Renforcement des détails après FSR : 0 (aucun) à 1.
+void set_sharpness(float sharpness);
+
 // Fréquence des horodatages de la file du jeu, pour journaliser le coût. Zéro : pas de mesure.
 void set_timestamp_frequency(UINT64 ticks_per_second);
 
