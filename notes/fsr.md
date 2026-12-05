@@ -183,3 +183,17 @@ la génération active.
 
 Piège : la swap chain FidelityFX ne crée ses tampons qu'à GetBuffer ; présenter sans l'avoir appelé fait
 perdre le device.
+
+## Retour de jeu et diagnostic (2026-12-06)
+
+Utilisateur : flou « à mort » en bougeant, saccades (0,75x + génération).
+
+- **Génération d'images = blocage à la réduction de la fenêtre** (reproduit 3 fois sur 3, dès le premier cycle ;
+  sans génération : 6 cycles sur 6). Piles : le thread d'affichage FidelityFX est dans `dxgi` Present ->
+  `SetWindowLong` (attend le thread de la fenêtre), qui lui attend l'affichage dans FidelityFX.
+  `MakeWindowAssociation(NO_WINDOW_CHANGES)` sans effet (retiré). À résoudre avant de la proposer.
+- Caméra en rotation, sans génération : sortie FSR nette, léger lissage des traits fins.
+- En course : épée et cheveux sont **déjà flous dans l'image du jeu avant FSR**. Options du jeu relevées :
+  `Blur On`, `Anti-Aliasing SMAA`, `FidelityFX CAS On` (en plus de la netteté FSR). Effet de `Blur Off` non vérifié.
+- Saccades (camp, immobile et course) : 0 à-coup hors chargements ; combat non mesuré. Le journal note
+  désormais les à-coups toutes les 10 s (intervalle entre présentations du jeu, pas les images affichées).
