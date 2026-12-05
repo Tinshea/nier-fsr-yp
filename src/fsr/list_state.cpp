@@ -148,6 +148,11 @@ void on_constants(const void* list, Bind bind, UINT root, UINT count, const void
     }
 }
 
+ID3D12PipelineState* current_pipeline(const void* list) {
+    const auto found = t_states.find(list);
+    return found == t_states.end() ? nullptr : found->second.pipeline;
+}
+
 void restore(ID3D12GraphicsCommandList* list, const Calls& calls) {
     const auto found = t_states.find(list);
     if (found == t_states.end()) {

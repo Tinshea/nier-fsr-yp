@@ -40,6 +40,9 @@ void on_cbv(const void* list, Bind bind, UINT root, D3D12_GPU_VIRTUAL_ADDRESS ad
 void on_srv(const void* list, Bind bind, UINT root, D3D12_GPU_VIRTUAL_ADDRESS address);
 void on_uav(const void* list, Bind bind, UINT root, D3D12_GPU_VIRTUAL_ADDRESS address);
 
+// Dernier pipeline branché par le jeu sur cette command list, ou nul.
+ID3D12PipelineState* current_pipeline(const void* list);
+
 // Rebranche sur `list` tout ce qui a été observé depuis son dernier Reset.
 void restore(ID3D12GraphicsCommandList* list, const Calls& calls);
 

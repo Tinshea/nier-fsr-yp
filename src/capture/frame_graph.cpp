@@ -3,6 +3,7 @@
 #include "camera/camera.h"
 #include "capture/constants.h"
 #include "capture/dump.h"
+#include "capture/shaders.h"
 #include "fsr/control.h"
 #include "fsr/jitter.h"
 #include "fsr/list_hooks.h"
@@ -273,9 +274,19 @@ HRESULT STDMETHODCALLTYPE reset_hook(ID3D12GraphicsCommandList* self, ID3D12Comm
     return ORIGINAL(ResetFn, slot::kListReset)(self, allocator, state);
 }
 
+// Pendant un relevé : garde les shaders des dessins faits dans la texture des mouvements.
+thread_local const void* t_velocity_list = nullptr;
+
+void note_shader(ID3D12GraphicsCommandList* self) {
+    if (recording() && t_velocity_list == self) {
+        shaders::write(list_state::current_pipeline(self));
+    }
+}
+
 void STDMETHODCALLTYPE draw_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b, UINT c, UINT d) {
     if (recording()) {
         with_list(self, [](ListLog& list) { ++list.draws; });
+        note_shader(self);
     }
     ORIGINAL(DrawFn, slot::kListDrawInstanced)(self, a, b, c, d);
 }
@@ -283,6 +294,7 @@ void STDMETHODCALLTYPE draw_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b
 void STDMETHODCALLTYPE draw_indexed_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b, UINT c, INT d, UINT e) {
     if (recording()) {
         with_list(self, [](ListLog& list) { ++list.draws; });
+        note_shader(self);
     }
     ORIGINAL(DrawIndexedFn, slot::kListDrawIndexedInstanced)(self, a, b, c, d, e);
 }
@@ -455,6 +467,17 @@ void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT co
             g_main_depth = depth_resource;
         } else {
             scene = is_scene(color, depth_resource);
+        }
+    }
+    {
+        const void* color = count == 1 && targets ? view_resource(targets[0]) : nullptr;
+        const std::shared_lock lock(g_registry_mutex);
+        const auto found = g_resources.find(color);
+        const bool velocity = found != g_resources.end() && found->second.role == dump::Role::Velocity;
+        if (velocity) {
+            t_velocity_list = self;
+        } else if (t_velocity_list == self) {
+            t_velocity_list = nullptr;
         }
     }
     if (prepass) {
@@ -651,6 +674,19 @@ void remember_view(D3D12_CPU_DESCRIPTOR_HANDLE handle, const void* resource) {
     g_views[handle.ptr] = resource;
 }
 
+using CreatePipelineFn = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, const D3D12_GRAPHICS_PIPELINE_STATE_DESC*, REFIID,
+                                                     void**);
+
+HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_GRAPHICS_PIPELINE_STATE_DESC* desc,
+                                               REFIID riid, void** pipeline) {
+    const HRESULT result = ORIGINAL(CreatePipelineFn, slot::kDeviceCreateGraphicsPipelineState)(self, desc, riid,
+                                                                                               pipeline);
+    if (SUCCEEDED(result) && desc && pipeline && *pipeline) {
+        shaders::on_pipeline_created(static_cast<ID3D12PipelineState*>(*pipeline), *desc);
+    }
+    return result;
+}
+
 void STDMETHODCALLTYPE create_rtv_hook(ID3D12Device* self, ID3D12Resource* resource,
                                        const D3D12_RENDER_TARGET_VIEW_DESC* desc, D3D12_CPU_DESCRIPTOR_HANDLE handle) {
     remember_view(handle, resource);
@@ -745,6 +781,8 @@ void write_report() {
 void on_device(ID3D12Device* device) {
     g_device = device;
     g_rtv_increment = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+    hooks::patch_vtable(device, slot::kDeviceCreateGraphicsPipelineState,
+                        reinterpret_cast<void*>(&create_pipeline_hook));
     hooks::patch_vtable(device, slot::kDeviceCreateCommandList, reinterpret_cast<void*>(&create_list_hook));
     hooks::patch_vtable(device, slot::kDeviceCreateRenderTargetView, reinterpret_cast<void*>(&create_rtv_hook));
     hooks::patch_vtable(device, slot::kDeviceCreateDepthStencilView, reinterpret_cast<void*>(&create_dsv_hook));

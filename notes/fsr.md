@@ -65,3 +65,36 @@ Résultats :
 Reste à faire : mouvements des objets (texture `RGBA8`), coupure du FXAA, coût, vérification du HUD et
 d'autres zones, mouvements de caméra à la souris.
 
+
+## Choix FSR 4 / FSR 3.1 et coût (2026-12-05)
+
+Version choisie par `ffxQueryDescGetVersions` + `ffxOverrideVersion` ; le contexte est recréé à chaud
+(vérifié en jeu depuis le menu pause, sans plantage). Pilote : 4.1.2 et 3.1.4.
+
+Mesures en jeu, grotte, 2560x1440 Native AA, RX 7700 XT :
+
+| version | préparation | FSR | recopie | total | FPS |
+|---|---|---|---|---|---|
+| 3.1.4 | 0,11 | 1,44 | 0,06 | 1,60 ms | 139 |
+| 4.1.2 | 0,11 | 2,25 | 0,06 | 2,41 ms | 125 |
+
+Presque tout le coût est dans la DLL d'AMD. L'objectif < 1,5 ms n'est pas atteint (1,60 avec 3.1).
+
+Le jitter ne s'active que si FSR a tourné à l'image précédente. Une ligne de journal toutes les
+1500 images compte pré-passe / bloom / lancements.
+
+**À éclaircir** : dans une partie jouée le 2026-12-05 (à partir de 21:00, ~285 FPS), la caméra n'a
+été reconnue sur aucune image pendant 7 minutes : FSR ne tournait pas. Zone inconnue.
+
+## Texture des mouvements du jeu : inutilisable telle quelle
+
+Shaders relevés pendant un déplacement de 2B (`capture/shaders.cpp`).
+
+- Passe caméra (plein écran) : `(ndc - ndc_précédent) * 2 * saturate(z/100)^2 * g_BlurParam.x + 0.5`.
+- Passe objets (vertex shader) : `saturate(delta - g_BlurParam.w) * g_BlurParam.y * 2 + 0.5`, avec en
+  plus un étirement des sommets le long de la normale (pour le flou).
+
+Le `saturate` coupe les composantes négatives (les anciens relevés le montrent : 128 quand le
+déplacement est négatif en y), sauf si `g_BlurParam.w` est négatif, ce que je n'ai pas vérifié.
+Piste pour des mouvements d'objets corrects : remplacer ce vertex shader et écrire le delta signé
+dans une cible à nous.

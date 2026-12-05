@@ -14,6 +14,7 @@
 
 CHECK_SLOT(ID3D12Object, SetName, kObjectSetName);
 
+CHECK_SLOT(ID3D12Device, CreateGraphicsPipelineState, kDeviceCreateGraphicsPipelineState);
 CHECK_SLOT(ID3D12Device, CreateCommandList, kDeviceCreateCommandList);
 CHECK_SLOT(ID3D12Device, CreateRenderTargetView, kDeviceCreateRenderTargetView);
 CHECK_SLOT(ID3D12Device, CreateDepthStencilView, kDeviceCreateDepthStencilView);

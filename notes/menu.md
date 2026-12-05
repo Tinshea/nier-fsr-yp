@@ -33,3 +33,9 @@ il n'ajoute rien et l'écrit dans `nier_fsr.log`. La valeur est dans `plugins\ni
 `cmake -B build -DNAMS_EXE=<chemin>` puis `build.ps1`. Le test charge NAMS.exe sans le démarrer,
 exécute son lecteur de libellés et son inscription (en lui fournissant le TLS et en ignorant les
 enregistrements de fin de programme).
+
+## Deux lignes (2026-12-05)
+
+`nier_fsr` (« FSR ») et `nier_fsr4` (« FSR 4 », Off = FSR 3.1). Le compteur d'identifiants de NAMS
+avance de 2. Réglages : `nier_fsr.settings.json` = `{"fsr": true, "fsr4": true}` ; clé absente = true.
+Affichage et changement vérifiés en jeu.

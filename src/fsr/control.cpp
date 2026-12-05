@@ -30,6 +30,8 @@ std::atomic<unsigned> g_dispatches{0};
 std::atomic<bool> g_reset{true};
 std::atomic<long long> g_last_time{0};
 std::atomic<bool> g_prepared{false};
+std::atomic<unsigned> g_prepasses{0};
+std::atomic<unsigned> g_blooms{0};
 
 ID3D12Resource* resource(const void* pointer) {
     return static_cast<ID3D12Resource*>(const_cast<void*>(pointer));
@@ -47,6 +49,7 @@ float elapsed_ms() {
 }
 
 void run(ID3D12GraphicsCommandList* list) {
+    ++g_blooms;
     camera::Motion motion;
     if (!camera::recording_motion(motion)) {
         return;
@@ -82,6 +85,7 @@ void on_reset(const void* list) {
 }
 
 void on_prepass(const void* list, const void* depth) {
+    ++g_prepasses;
     t_scene = Scene{};
     t_scene.list = list;
     t_scene.depth = resource(depth);
@@ -132,20 +136,40 @@ void on_present(ID3D12CommandQueue* queue) {
             fsr::set_timestamp_frequency(frequency);
         }
     }
-    // Image sans lancement (menu, chargement) : les images accumulées ne valent plus rien.
+    // Image sans lancement (menu, chargement, scène non reconnue) : les images accumulées ne valent plus rien.
     static unsigned last = 0;
     const unsigned dispatches = g_dispatches.load();
-    if (dispatches == last) {
+    const bool ran = dispatches != last;
+    if (!ran) {
         g_reset = true;
     }
     last = dispatches;
 
-    // Jitter et FSR vont ensemble : sans FSR, le jitter ferait trembler l'image.
+    // Pour savoir, après coup, à quelle étape FSR s'est arrêté.
+    static unsigned presents = 0;
+    static unsigned launched = 0;
+    launched += ran ? 1 : 0;
+    if (++presents == 1500) {
+        diag::log("FSR : sur %u images, pré-passe vue %u fois, bloom reconnu %u fois, lancé %u fois", presents,
+                  g_prepasses.exchange(0), g_blooms.exchange(0), launched);
+        presents = launched = 0;
+    }
+
+    // Changement de version : nouveau contexte, sans images accumulées.
+    static int version = 0;
+    const int wanted = menu::fsr4_enabled() ? 4 : 3;
+    if (wanted != version) {
+        version = wanted;
+        fsr::set_version(version);
+        g_reset = true;
+    }
+
     const bool active = menu::fsr_enabled() && !fsr::failed();
     if (active != g_active.exchange(active)) {
-        jitter::set_enabled(active);
         diag::log("FSR : %s", active ? "activé" : "coupé");
     }
+    // Sans FSR, le jitter ferait trembler l'image : il ne s'active que si FSR vient réellement de tourner.
+    jitter::set_enabled(active && ran);
 }
 
 }  // namespace fsr_control

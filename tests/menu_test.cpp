@@ -133,8 +133,9 @@ int wmain(int argc, wchar_t** argv) {
     const std::uint16_t ids_before = *reinterpret_cast<const std::uint16_t*>(base + 0x930b60);
 
     CHECK(menu::install(base));
-    CHECK(*reinterpret_cast<const std::uint16_t*>(base + 0x930b60) == ids_before + 1);
+    CHECK(*reinterpret_cast<const std::uint16_t*>(base + 0x930b60) == ids_before + 2);
     CHECK(find_text(base, "nier_fsr") != nullptr);
+    CHECK(find_text(base, "nier_fsr4") != nullptr);
     CHECK(find_text(base, "fxaa") != nullptr);
     CHECK(*reinterpret_cast<std::uint32_t*>(base + 0x808648) == 0);
     CHECK(*reinterpret_cast<void**>(base + 0x808590) != page_before);
@@ -149,7 +150,8 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(std::memcmp(texts, base + 0x6b5b28, 0xd001) == 0);
     const std::string added(texts + 0xd001, length - 0xd001);
     CHECK(added.find("[nier_fsr]") != std::string::npos);
-    CHECK(added.find("name.fr = \"FSR 3.1\"") != std::string::npos);
+    CHECK(added.find("[nier_fsr4]") != std::string::npos);
+    CHECK(added.find("name.fr = \"FSR 4\"") != std::string::npos);
 
     // Les libellés complets sont écrits à côté, pour les valider avec un lecteur TOML.
     std::FILE* file = nullptr;

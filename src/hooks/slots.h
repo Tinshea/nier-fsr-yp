@@ -5,6 +5,7 @@ namespace hooks::slot {
 
 constexpr unsigned kObjectSetName = 6;
 
+constexpr unsigned kDeviceCreateGraphicsPipelineState = 10;
 constexpr unsigned kDeviceCreateCommandList = 12;
 constexpr unsigned kDeviceCreateRenderTargetView = 20;
 constexpr unsigned kDeviceCreateDepthStencilView = 21;

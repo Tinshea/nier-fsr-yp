@@ -8,6 +8,7 @@
 #include <ffx_api_loader.h>
 #include <ffx_upscale.h>
 
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 
@@ -63,6 +64,7 @@ static_assert(sizeof(Constants) == kConstants * sizeof(UINT));
 struct Sized {
     UINT width = 0;
     UINT height = 0;
+    int major = 0;  // version demandée à la création
     ffxContext context = nullptr;
     ID3D12Resource* depth_copy = nullptr;  // R24G8, au repos en COPY_DEST
     ID3D12Resource* depth = nullptr;       // R32F, au repos en lecture
@@ -73,6 +75,7 @@ struct Sized {
 
 std::mutex g_mutex;
 std::wstring g_library;
+int g_major = 4;
 ffxFunctions g_ffx{};
 bool g_failed = false;
 ID3D12Device* g_device = nullptr;
@@ -87,14 +90,14 @@ constexpr auto kRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 // Durée de notre passage, mesurée par la carte graphique. Un emplacement est relu quand il revient,
 // plusieurs images plus tard.
 constexpr UINT kTimings = 8;
+constexpr UINT kStamps = 4;  // début, après la préparation, après FSR, fin
 constexpr UINT kReport = 1500;
 ID3D12QueryHeap* g_queries = nullptr;
 ID3D12Resource* g_times = nullptr;
 UINT64 g_frequency = 0;
 UINT64 g_count = 0;
-double g_sum = 0;
+Cost g_sum;  // sommes, pas encore divisées
 double g_worst = 0;
-UINT g_samples = 0;
 
 template <typename T>
 void release(T*& object) {
@@ -196,10 +199,37 @@ ID3D12Resource* create_texture(UINT width, UINT height, DXGI_FORMAT format, D3D1
     return resource;
 }
 
+// Identifiant de la version voulue parmi celles que propose la bibliothèque ; 0 si elle n'y est pas.
+uint64_t find_version(int major, const char*& name) {
+    if (!g_ffx.Query) {
+        return 0;
+    }
+    uint64_t ids[16]{};
+    const char* names[16]{};
+    uint64_t count = 16;
+    ffxQueryDescGetVersions query{};
+    query.header.type = FFX_API_QUERY_DESC_TYPE_GET_VERSIONS;
+    query.createDescType = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
+    query.device = g_device;
+    query.outputCount = &count;
+    query.versionIds = ids;
+    query.versionNames = names;
+    if (g_ffx.Query(nullptr, &query.header) != FFX_API_RETURN_OK) {
+        return 0;
+    }
+    for (uint64_t i = 0; i < count && i < 16; ++i) {
+        if (names[i] && std::atoi(names[i]) == major) {
+            name = names[i];
+            return ids[i];
+        }
+    }
+    return 0;
+}
+
 bool create_sized(const D3D12_RESOURCE_DESC& color) {
     const UINT width = static_cast<UINT>(color.Width);
     const UINT height = color.Height;
-    if (g_current.width == width && g_current.height == height) {
+    if (g_current.width == width && g_current.height == height && g_current.major == g_major) {
         return true;
     }
     release(g_retired);
@@ -208,6 +238,7 @@ bool create_sized(const D3D12_RESOURCE_DESC& color) {
     Sized sized;
     sized.width = width;
     sized.height = height;
+    sized.major = g_major;
 
     constexpr auto kUav = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
     sized.depth_copy = create_texture(width, height, DXGI_FORMAT_R24G8_TYPELESS, D3D12_RESOURCE_FLAG_NONE,
@@ -242,11 +273,19 @@ bool create_sized(const D3D12_RESOURCE_DESC& color) {
     ffxCreateContextDescUpscale create{};
     create.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
     create.header.pNext = &backend.header;
-    create.flags = FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE | FFX_UPSCALE_ENABLE_AUTO_EXPOSURE |
-                   FFX_UPSCALE_ENABLE_DEBUG_CHECKING;
+    create.flags = FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE | FFX_UPSCALE_ENABLE_AUTO_EXPOSURE;
     create.maxRenderSize = {width, height};
     create.maxUpscaleSize = {width, height};
     create.fpMessage = &ffx_message;
+    const char* version = "par défaut";
+    ffxOverrideVersion override{};
+    override.header.type = FFX_API_DESC_TYPE_OVERRIDE_VERSION;
+    override.versionId = find_version(g_major, version);
+    if (override.versionId) {
+        backend.header.pNext = &override.header;
+    } else {
+        diag::log("FSR %d indisponible : version par défaut de la bibliothèque", g_major);
+    }
     const ffxReturnCode_t code = g_ffx.CreateContext(&sized.context, &create.header, nullptr);
     if (code != FFX_API_RETURN_OK) {
         sized.context = nullptr;
@@ -254,17 +293,20 @@ bool create_sized(const D3D12_RESOURCE_DESC& color) {
         return fail("création du contexte FSR", code);
     }
     g_current = sized;
-    diag::log("FSR : contexte créé en %ux%u (Native AA)", width, height);
+    diag::log("FSR : contexte créé en %ux%u (Native AA), version %s", width, height, version);
+    // Les mesures d'une version ne se mélangent pas avec celles d'une autre.
+    g_sum = Cost{};
+    g_worst = 0;
     return true;
 }
 
 void create_timer() {
-    const D3D12_QUERY_HEAP_DESC queries{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, kTimings * 2, 0};
+    const D3D12_QUERY_HEAP_DESC queries{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, kTimings * kStamps, 0};
     D3D12_HEAP_PROPERTIES heap{};
     heap.Type = D3D12_HEAP_TYPE_READBACK;
     D3D12_RESOURCE_DESC desc{};
     desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-    desc.Width = kTimings * 2 * sizeof(UINT64);
+    desc.Width = kTimings * kStamps * sizeof(UINT64);
     desc.Height = 1;
     desc.DepthOrArraySize = 1;
     desc.MipLevels = 1;
@@ -277,28 +319,46 @@ void create_timer() {
     }
 }
 
+Cost average(const Cost& sum) {
+    Cost result = sum;
+    if (sum.samples) {
+        result.prepare /= sum.samples;
+        result.fsr /= sum.samples;
+        result.copy /= sum.samples;
+    }
+    return result;
+}
+
 void read_timing(UINT slot) {
-    const D3D12_RANGE range{slot * 2 * sizeof(UINT64), (slot * 2 + 2) * sizeof(UINT64)};
+    const D3D12_RANGE range{slot * kStamps * sizeof(UINT64), (slot + 1) * kStamps * sizeof(UINT64)};
     void* data = nullptr;
     if (FAILED(g_times->Map(0, &range, &data))) {
         return;
     }
-    const UINT64* times = static_cast<const UINT64*>(data) + slot * 2;
-    const double ms = times[1] > times[0] ? 1000.0 * static_cast<double>(times[1] - times[0]) /
-                                                static_cast<double>(g_frequency)
-                                          : 0;
+    UINT64 times[kStamps];
+    std::memcpy(times, static_cast<const UINT64*>(data) + slot * kStamps, sizeof(times));
     const D3D12_RANGE nothing{0, 0};
     g_times->Unmap(0, &nothing);
-    if (ms <= 0 || ms > 100) {
+    for (UINT i = 1; i < kStamps; ++i) {
+        if (times[i] < times[i - 1]) {
+            return;
+        }
+    }
+    const double scale = 1000.0 / static_cast<double>(g_frequency);
+    const double total = static_cast<double>(times[3] - times[0]) * scale;
+    if (total <= 0 || total > 100) {
         return;
     }
-    g_sum += ms;
-    g_worst = ms > g_worst ? ms : g_worst;
-    if (++g_samples == kReport) {
-        diag::log("FSR : coût %.2f ms en moyenne, %.2f ms au pire, sur %u images", g_sum / g_samples, g_worst,
-                  g_samples);
-        g_sum = g_worst = 0;
-        g_samples = 0;
+    g_sum.prepare += static_cast<double>(times[1] - times[0]) * scale;
+    g_sum.fsr += static_cast<double>(times[2] - times[1]) * scale;
+    g_sum.copy += static_cast<double>(times[3] - times[2]) * scale;
+    g_worst = total > g_worst ? total : g_worst;
+    if (++g_sum.samples >= kReport) {
+        const Cost cost = average(g_sum);
+        diag::log("FSR : coût %.2f ms en moyenne (préparation %.2f, FSR %.2f, recopie %.2f), %.2f ms au pire",
+                  cost.total(), cost.prepare, cost.fsr, cost.copy, g_worst);
+        g_sum = Cost{};
+        g_worst = 0;
     }
 }
 
@@ -396,12 +456,18 @@ bool dispatch(const Inputs& in) {
             read_timing(slot);
         }
         ++g_count;
-        in.list->EndQuery(g_queries, D3D12_QUERY_TYPE_TIMESTAMP, slot * 2);
+        in.list->EndQuery(g_queries, D3D12_QUERY_TYPE_TIMESTAMP, slot * kStamps);
     }
+    const auto stamp = [&](UINT index) {
+        if (timed) {
+            in.list->EndQuery(g_queries, D3D12_QUERY_TYPE_TIMESTAMP, slot * kStamps + index);
+        }
+    };
     prepare_inputs(in, sized);
 
     D3D12_RESOURCE_BARRIER barrier = transition(in.color, in.color_state, kRead);
     in.list->ResourceBarrier(1, &barrier);
+    stamp(1);
 
     ffxDispatchDescUpscale desc{};
     desc.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
@@ -430,6 +496,7 @@ bool dispatch(const Inputs& in) {
         return true;  // des commandes ont été enregistrées : l'appelant doit rebrancher
     }
 
+    stamp(2);
     const D3D12_RESOURCE_BARRIER to_copy[] = {
         transition(sized.output, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE),
         transition(in.color, kRead, D3D12_RESOURCE_STATE_COPY_DEST),
@@ -442,9 +509,9 @@ bool dispatch(const Inputs& in) {
     };
     in.list->ResourceBarrier(2, back);
     if (timed) {
-        in.list->EndQuery(g_queries, D3D12_QUERY_TYPE_TIMESTAMP, slot * 2 + 1);
-        in.list->ResolveQueryData(g_queries, D3D12_QUERY_TYPE_TIMESTAMP, slot * 2, 2, g_times,
-                                  slot * 2 * sizeof(UINT64));
+        stamp(3);
+        in.list->ResolveQueryData(g_queries, D3D12_QUERY_TYPE_TIMESTAMP, slot * kStamps, kStamps, g_times,
+                                  slot * kStamps * sizeof(UINT64));
     }
     return true;
 }
@@ -452,6 +519,19 @@ bool dispatch(const Inputs& in) {
 void set_timestamp_frequency(UINT64 ticks_per_second) {
     const std::lock_guard lock(g_mutex);
     g_frequency = ticks_per_second;
+}
+
+void set_version(int major) {
+    const std::lock_guard lock(g_mutex);
+    g_major = major;
+}
+
+Cost take_cost() {
+    const std::lock_guard lock(g_mutex);
+    const Cost cost = average(g_sum);
+    g_sum = Cost{};
+    g_worst = 0;
+    return cost;
 }
 
 bool failed() {

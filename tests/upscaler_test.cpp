@@ -1,6 +1,7 @@
 // Lance le vrai FSR sur la carte graphique avec une image connue (deux aplats), puis relit la scène :
 // le résultat doit rester la même image, sans erreur D3D12.
-// Argument : chemin de amd_fidelityfx_dx12.dll.
+// Arguments : chemin de amd_fidelityfx_dx12.dll, puis éventuellement « largeur hauteur images » pour
+// mesurer le coût de FSR 3.1 et FSR 4 sans couche de débogage.
 #include <windows.h>
 
 #include <d3d12.h>
@@ -10,6 +11,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -28,8 +30,9 @@ using Microsoft::WRL::ComPtr;
 
 namespace {
 
-constexpr UINT kWidth = 640;
-constexpr UINT kHeight = 360;
+UINT kWidth = 640;
+UINT kHeight = 360;
+int kFrames = 24;
 
 // Un canal flottant sans signe : 5 bits d'exposant, `bits` de mantisse.
 float channel(UINT value, int bits) {
@@ -44,9 +47,15 @@ bool close_to(float value, float expected) { return std::fabs(value - expected) 
 
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
-    CHECK(argc == 2);
+    CHECK(argc == 2 || argc == 5);
+    const bool bench = argc == 5;
+    if (bench) {
+        kWidth = static_cast<UINT>(std::atoi(argv[2]));
+        kHeight = static_cast<UINT>(std::atoi(argv[3]));
+        kFrames = std::atoi(argv[4]);
+    }
     ComPtr<ID3D12Debug> debug;
-    const bool layer = SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)));
+    const bool layer = !bench && SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)));
     if (layer) {
         debug->EnableDebugLayer();
     }
@@ -128,10 +137,17 @@ int main(int argc, char** argv) {
     motion.far_plane = 10000;
     motion.fov_y = 0.87f;
 
-    for (int frame = 0; frame < 24; ++frame) {
+    UINT64 frequency = 0;
+    CHECK(SUCCEEDED(queue->GetTimestampFrequency(&frequency)));
+    fsr::set_timestamp_frequency(frequency);
+    // FSR 3.1 puis FSR 4 : le second remplace le contexte du premier en cours de route.
+    const int versions[] = {3, 4};
+    for (int pass = 0; pass < 2; ++pass) {
+    fsr::set_version(versions[pass]);
+    for (int frame = 0; frame < kFrames; ++frame) {
         transition(kColorState, D3D12_RESOURCE_STATE_RENDER_TARGET);
-        const D3D12_RECT left{0, 0, kWidth / 2, kHeight};
-        const D3D12_RECT right{kWidth / 2, 0, kWidth, kHeight};
+        const D3D12_RECT left{0, 0, static_cast<LONG>(kWidth / 2), static_cast<LONG>(kHeight)};
+        const D3D12_RECT right{static_cast<LONG>(kWidth / 2), 0, static_cast<LONG>(kWidth), static_cast<LONG>(kHeight)};
         list->ClearRenderTargetView(rtv, kLeft, 1, &left);
         list->ClearRenderTargetView(rtv, kRight, 1, &right);
         list->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 0.99f, 0, 0, nullptr);
@@ -142,6 +158,11 @@ int main(int argc, char** argv) {
         CHECK(fsr::dispatch(inputs));
         CHECK(!fsr::failed());
         CHECK(run());
+    }
+    const fsr::Cost cost = fsr::take_cost();
+    std::printf("FSR %d en %ux%u : %.2f ms (preparation %.2f, FSR %.2f, recopie %.2f), %u mesures\n",
+                versions[pass], kWidth, kHeight, cost.total(), cost.prepare, cost.fsr, cost.copy, cost.samples);
+    CHECK(cost.samples > 0);
     }
 
     // Relecture de la scène.

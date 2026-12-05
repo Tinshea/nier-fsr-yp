@@ -21,4 +21,5 @@ if (Test-Path -LiteralPath $ffxFolder) {
 # Relevés d'image produits par le plugin.
 Get-ChildItem -LiteralPath $plugins -Filter 'nier_fsr_frame_*.txt' | ForEach-Object { Remove-Item -LiteralPath $_.FullName }
 Get-ChildItem -LiteralPath $plugins -Filter 'nier_fsr_dump_*.raw' | ForEach-Object { Remove-Item -LiteralPath $_.FullName }
+Get-ChildItem -LiteralPath $plugins -Filter 'nier_fsr_shader_*.cso' | ForEach-Object { Remove-Item -LiteralPath $_.FullName }
 Get-ChildItem -LiteralPath $plugins -Filter 'nier_fsr_cb_*.bin' | ForEach-Object { Remove-Item -LiteralPath $_.FullName }

@@ -20,6 +20,7 @@ add_library(nier_fsr SHARED
     src/capture/frame_graph.cpp
     src/capture/dump.cpp
     src/capture/constants.cpp
+    src/capture/shaders.cpp
     src/camera/camera.cpp
     src/view/debug_view.cpp
     src/menu/menu.cpp

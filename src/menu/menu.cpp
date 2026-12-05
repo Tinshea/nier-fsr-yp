@@ -34,10 +34,20 @@ constexpr std::size_t kRowSize = 0x50;
 constexpr std::size_t kOriginalRows = 4;
 constexpr std::size_t kVtableSize = 10;
 
-constexpr char kKey[] = "nier_fsr";
-constexpr char kName[] = "FSR 3.1";
-constexpr char kHelpEnglish[] = "AMD FSR 3.1 from the nier_fsr plugin (in development).";
-constexpr char kHelpFrench[] = "AMD FSR 3.1 du plugin nier_fsr (en cours de développement).";
+// Nos lignes, ajoutées sous celles de NAMS. Chacune est un On/Off.
+struct Setting {
+    const char* key;  // clé du libellé
+    const char* name;
+    const char* help_english;
+    const char* help_french;
+};
+
+constexpr std::size_t kOurRows = 2;
+constexpr Setting kSettings[kOurRows] = {
+    {"nier_fsr", "FSR", "AMD FSR anti-aliasing from the nier_fsr plugin (in development).",
+     "Anticrénelage AMD FSR du plugin nier_fsr (en cours de développement)."},
+    {"nier_fsr4", "FSR 4", "On: FSR 4. Off: FSR 3.1, cheaper.", "On : FSR 4. Off : FSR 3.1, moins coûteux."},
+};
 
 struct RowList {
     std::size_t capacity;
@@ -74,9 +84,9 @@ struct Visited {
 using RegisterPage = void (*)(const Page* page, Visited* visited);
 
 std::uint8_t* g_base = nullptr;
-alignas(8) std::uint8_t g_rows[kOriginalRows + 1][kRowSize];
-const void* g_vtable[kVtableSize];
-std::atomic<bool> g_enabled{true};
+alignas(8) std::uint8_t g_rows[kOriginalRows + kOurRows][kRowSize];
+const void* g_vtable[kOurRows][kVtableSize];
+std::atomic<bool> g_values[kOurRows] = {true, true};  // FSR actif, version 4
 
 std::wstring settings_path() {
     return diag::directory() + L"nier_fsr.settings.json";
@@ -90,7 +100,17 @@ void load_value() {
     char text[256] = {};
     std::fread(text, 1, sizeof(text) - 1, file);
     std::fclose(file);
-    g_enabled = std::strstr(text, "false") == nullptr;
+    // Valeurs absentes : On.
+    const char* const names[kOurRows] = {"\"fsr\"", "\"fsr4\""};
+    for (std::size_t i = 0; i < kOurRows; ++i) {
+        const char* found = std::strstr(text, names[i]);
+        if (found == nullptr) {
+            continue;
+        }
+        found += std::strlen(names[i]);
+        found += std::strspn(found, " :\t\r\n");
+        g_values[i] = std::strncmp(found, "false", 5) != 0;
+    }
 }
 
 void save_value() {
@@ -99,21 +119,25 @@ void save_value() {
         diag::log("menu : impossible d'écrire nier_fsr.settings.json");
         return;
     }
-    std::fprintf(file, "{\"fsr\": %s}\n", g_enabled ? "true" : "false");
+    std::fprintf(file, "{\"fsr\": %s, \"fsr4\": %s}\n", g_values[0] ? "true" : "false",
+                 g_values[1] ? "true" : "false");
     std::fclose(file);
 }
 
 // Fonctions appelées par NAMS (convention x64 de Windows).
-// La valeur est un numéro de choix dans la liste « On, Off » : 0 = On, 1 = Off.
+// La valeur est un numéro de choix dans la liste « On, Off » : 0 = On, 1 = Off. NAMS ne dit pas quelle
+// ligne il lit : une paire de fonctions par ligne.
+template <std::size_t row>
 std::uint32_t row_get(const void* /*config*/) {
-    return g_enabled ? 0u : 1u;
+    return g_values[row] ? 0u : 1u;
 }
 
 // Remplace la méthode « écrire » de NAMS, pour que rien ne soit ajouté à ses fichiers de réglages.
-void row_set(const void* /*row*/, std::uint32_t value) {
-    g_enabled = value == 0;
+template <std::size_t row>
+void row_set(const void* /*record*/, std::uint32_t value) {
+    g_values[row] = value == 0;
     save_value();
-    diag::log("menu : FSR 3.1 réglé sur %s", value == 0 ? "On" : "Off");
+    diag::log("menu : %s réglé sur %s", kSettings[row].name, value == 0 ? "On" : "Off");
 }
 
 const void* row_blocker(const void* /*row*/) {
@@ -126,23 +150,27 @@ bool row_available(const void* /*row*/) {
 
 void* build_page(RowList* out) {
     const auto build = reinterpret_cast<BuildRows>(g_base + kBuildRows);
-    build(out, g_rows, g_rows + kOriginalRows + 1);
-    if (out->count == kOriginalRows + 1) {
-        // Les lignes d'origine restent les fiches de NAMS ; seule la dernière est la nôtre.
+    build(out, g_rows, g_rows + kOriginalRows + kOurRows);
+    if (out->count == kOriginalRows + kOurRows) {
+        // Les lignes d'origine restent les fiches de NAMS ; seules les dernières sont les nôtres.
         for (std::size_t i = 0; i < kOriginalRows; ++i) {
             out->items[i].row = g_base + kRows + i * kRowSize;
         }
-        out->items[kOriginalRows].vtable = g_vtable;
+        for (std::size_t i = 0; i < kOurRows; ++i) {
+            out->items[kOriginalRows + i].vtable = g_vtable[i];
+        }
     }
     return out;
 }
 
-// Page ne contenant que notre ligne, pour l'inscrire quand le menu est déjà construit.
+// Page ne contenant que nos lignes, pour les inscrire quand le menu est déjà construit.
 void* build_ours(RowList* out) {
     const auto build = reinterpret_cast<BuildRows>(g_base + kBuildRows);
-    build(out, g_rows[kOriginalRows], g_rows[kOriginalRows] + kRowSize);
-    if (out->count == 1) {
-        out->items[0].vtable = g_vtable;
+    build(out, g_rows + kOriginalRows, g_rows + kOriginalRows + kOurRows);
+    if (out->count == kOurRows) {
+        for (std::size_t i = 0; i < kOurRows; ++i) {
+            out->items[i].vtable = g_vtable[i];
+        }
     }
     return out;
 }
@@ -214,11 +242,15 @@ bool write(void* address, const void* data, std::size_t size, DWORD access) {
 }
 
 bool add_texts(std::uint8_t* base) {
-    std::string added = "\n[nier_fsr]\n";
-    for (const char* language : {"jp", "us", "fr", "it", "de", "es", "kr", "cn", "tw"}) {
-        const bool french = std::strcmp(language, "fr") == 0;
-        added += std::string("name.") + language + " = \"" + kName + "\"\n";
-        added += std::string("help.") + language + " = \"" + (french ? kHelpFrench : kHelpEnglish) + "\"\n";
+    std::string added;
+    for (const Setting& setting : kSettings) {
+        added += std::string("\n[") + setting.key + "]\n";
+        for (const char* language : {"jp", "us", "fr", "it", "de", "es", "kr", "cn", "tw"}) {
+            const bool french = std::strcmp(language, "fr") == 0;
+            added += std::string("name.") + language + " = \"" + setting.name + "\"\n";
+            added += std::string("help.") + language + " = \"" +
+                     (french ? setting.help_french : setting.help_english) + "\"\n";
+        }
     }
     const std::size_t total = kTextsSize + added.size();
     char* texts = allocate_near(base, total);
@@ -243,9 +275,14 @@ bool add_texts(std::uint8_t* base) {
 bool reload_texts(std::uint8_t* base) {
     TextTable fresh{};
     reinterpret_cast<LoadTexts>(base + kLoadTexts)(&fresh);
-    if (fresh.root == 0 ||
-        reinterpret_cast<FindText>(base + kFindText)(fresh.root, fresh.height, kKey, sizeof(kKey) - 1) == nullptr) {
+    if (fresh.root == 0) {
         return false;
+    }
+    const auto find = reinterpret_cast<FindText>(base + kFindText);
+    for (const Setting& setting : kSettings) {
+        if (find(fresh.root, fresh.height, setting.key, std::strlen(setting.key)) == nullptr) {
+            return false;
+        }
     }
     return write(base + kTextsTable, &fresh, sizeof(fresh), PAGE_READWRITE);
 }
@@ -269,26 +306,31 @@ bool install(std::uint8_t* base) {
     const bool built = row_state == 0;
     g_base = base;
 
-    // Notre fiche part de celle de FXAA (un simple On/Off) : seuls le nom et la lecture changent.
+    // Nos fiches partent de celle de FXAA (un simple On/Off) : seuls le nom et la lecture changent.
     for (std::size_t i = 0; i < kOriginalRows; ++i) {
         std::memcpy(g_rows[i], base + kRows + i * kRowSize, kRowSize);
     }
-    std::uint8_t* ours = g_rows[kOriginalRows];
-    std::memcpy(ours, base + kRows, kRowSize);
-    const char* key = kKey;
-    const std::size_t key_length = sizeof(kKey) - 1;
-    const auto get = &row_get;
-    std::memcpy(ours + 0x10, &key, 8);
-    std::memcpy(ours + 0x18, &key_length, 8);
-    std::memcpy(ours + 0x20, &get, 8);
-    // Numéro de libellé encore à attribuer (état 3) : surtout pas celui de FXAA, copié avec sa fiche.
-    const std::uint64_t no_text_id = 3;
-    std::memcpy(ours + 0x48, &no_text_id, 8);
+    using Get = std::uint32_t (*)(const void*);
+    using Set = void (*)(const void*, std::uint32_t);
+    const Get gets[kOurRows] = {&row_get<0>, &row_get<1>};
+    const Set sets[kOurRows] = {&row_set<0>, &row_set<1>};
+    for (std::size_t i = 0; i < kOurRows; ++i) {
+        std::uint8_t* ours = g_rows[kOriginalRows + i];
+        std::memcpy(ours, base + kRows, kRowSize);
+        const char* key = kSettings[i].key;
+        const std::size_t key_length = std::strlen(key);
+        std::memcpy(ours + 0x10, &key, 8);
+        std::memcpy(ours + 0x18, &key_length, 8);
+        std::memcpy(ours + 0x20, &gets[i], 8);
+        // Numéro de libellé encore à attribuer (état 3) : surtout pas celui de FXAA, copié avec sa fiche.
+        const std::uint64_t no_text_id = 3;
+        std::memcpy(ours + 0x48, &no_text_id, 8);
 
-    std::memcpy(g_vtable, base + kRowVtable, sizeof(g_vtable));
-    g_vtable[7] = reinterpret_cast<const void*>(&row_set);
-    g_vtable[8] = reinterpret_cast<const void*>(&row_blocker);
-    g_vtable[9] = reinterpret_cast<const void*>(&row_available);
+        std::memcpy(g_vtable[i], base + kRowVtable, sizeof(g_vtable[i]));
+        g_vtable[i][7] = reinterpret_cast<const void*>(sets[i]);
+        g_vtable[i][8] = reinterpret_cast<const void*>(&row_blocker);
+        g_vtable[i][9] = reinterpret_cast<const void*>(&row_available);
+    }
 
     const auto page = &build_page;
     if (!add_texts(base) || !write(base + kPagePointer, &page, sizeof(page), PAGE_READWRITE)) {
@@ -304,13 +346,17 @@ bool install(std::uint8_t* base) {
         Visited visited{0, 8, 0};
         reinterpret_cast<RegisterPage>(base + kRegisterPage)(&ours_only, &visited);
     }
-    diag::log("menu : réglage « %s » ajouté à la page Anticrénelage (valeur : %s, menu %s)", kName,
-              g_enabled ? "On" : "Off", built ? "déjà construit" : "pas encore construit");
+    diag::log("menu : réglages ajoutés à la page Anticrénelage (FSR %s, FSR 4 %s, menu %s)",
+              g_values[0] ? "On" : "Off", g_values[1] ? "On" : "Off", built ? "déjà construit" : "pas encore construit");
     return true;
 }
 
 bool fsr_enabled() {
-    return g_enabled;
+    return g_values[0];
+}
+
+bool fsr4_enabled() {
+    return g_values[1];
 }
 
 }  // namespace menu

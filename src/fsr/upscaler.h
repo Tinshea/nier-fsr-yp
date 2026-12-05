@@ -29,6 +29,20 @@ struct Inputs {
 // Chemin complet de amd_fidelityfx_dx12.dll.
 void set_library(const std::wstring& path);
 
+// Version majeure voulue : 3 (FSR 3.1) ou 4 (FSR 4, apporté par le pilote AMD). Prise en compte au
+// lancement suivant. Absente : la version par défaut de la bibliothèque est utilisée.
+void set_version(int major);
+
+// Durées moyennes sur la carte graphique depuis le dernier appel, en millisecondes.
+struct Cost {
+    double prepare = 0;  // profondeur et mouvements
+    double fsr = 0;
+    double copy = 0;  // recopie dans la scène
+    unsigned samples = 0;
+    double total() const { return prepare + fsr + copy; }
+};
+Cost take_cost();
+
 // Faux : rien n'a été enregistré (bibliothèque absente, échec de création) ; la scène est intacte.
 bool dispatch(const Inputs& inputs);
 
