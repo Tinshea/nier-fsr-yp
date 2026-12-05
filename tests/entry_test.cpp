@@ -1,6 +1,7 @@
 #include <windows.h>
 
 #include <cstdio>
+#include <cstring>
 
 #include "entry/nams_abi.h"
 
@@ -33,6 +34,9 @@ int main(int argc, char** argv) {
     CHECK(table->sdk_version == 0x200);
     CHECK(table->status == 0);
     CHECK(table->unknown_address_count == 0);
+    CHECK(table->name != nullptr && std::strcmp(table->name, "nier_fsr") == 0);
+    CHECK(table->version != nullptr && table->version[0] != 0);
+    CHECK(table->requested_threads == 6);
 
     // Hôtes incompatibles : refus propre.
     CHECK(entry(nullptr) == nullptr);

@@ -25,10 +25,20 @@ struct PluginTable {
     std::uint32_t sdk_version;
     std::uint32_t status;                 // 0 = correct
     std::uint32_t unknown_address_count;  // doit être 0
-    std::uint8_t reserved[0x1D8 - 0x14];  // laissé à zéro
+    std::uint32_t padding;
+    const char* name;     // obligatoire : NAMS fait strlen dessus (plantage si nul)
+    const char* version;
+    std::uint32_t requested_threads;      // NAMS garde le minimum des plugins : jamais 0
+    std::uint8_t reserved[0x1D8 - 0x2C];  // laissé à zéro (callbacks optionnels)
 };
+
+// Valeur demandée par yorha_protocol : la reprendre ne change rien au jeu.
+constexpr std::uint32_t kRequestedThreads = 6;
 
 static_assert(sizeof(PluginTable) == 0x1D8);
 static_assert(offsetof(PluginTable, unknown_address_count) == 0x10);
+static_assert(offsetof(PluginTable, name) == 0x18);
+static_assert(offsetof(PluginTable, version) == 0x20);
+static_assert(offsetof(PluginTable, requested_threads) == 0x28);
 
 }  // namespace nams

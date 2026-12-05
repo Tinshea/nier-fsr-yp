@@ -33,6 +33,9 @@ extern "C" __declspec(dllexport) const nams::PluginTable* nams_plugin_entry(cons
     g_table.size = sizeof(g_table);
     g_table.abi_version = nams::kAbiVersion;
     g_table.sdk_version = nams::kSdkVersion;
+    g_table.name = "nier_fsr";
+    g_table.version = NIER_FSR_VERSION;
+    g_table.requested_threads = nams::kRequestedThreads;
     diag::log("table du plugin renvoyée à NAMS (phase 0 : aucun hook installé)");
     return &g_table;
 }
