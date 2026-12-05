@@ -2,3 +2,4 @@ build/
 backup/
 *.log
 __pycache__/
+third_party/

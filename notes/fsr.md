@@ -1,0 +1,31 @@
+# Phase 2 : FSR 3.1 Native AA
+
+## SDK
+
+FidelityFX SDK **1.1.4** (ffx-api, MIT), dépôt officiel `GPUOpen-LibrariesAndSDKs/FidelityFX-SDK`, tag
+`v1.1.4`. `python -I tools/fetch_ffx.py` place les fichiers utiles dans `third_party/ffx-1.1.4/` (non
+versionné) et vérifie leur empreinte Git.
+
+Signature vérifiée le 2026-12-05 avec `Get-AuthenticodeSignature` sur `amd_fidelityfx_dx12.dll` :
+`Valid`, `CN=Advanced Micro Devices`, version 1.0.1.41314.
+
+## Point d'insertion (relevé en jeu du 2026-12-05, grotte)
+
+La scène `R11G11B10F` plein écran passe plusieurs fois de `RENDER_TARGET` à ressource de shader dans une
+image. La **dernière** transition précède immédiatement la chaîne de bloom (première cible 1920x1080).
+FSR doit s'exécuter là : lire la scène, écrire le résultat dans notre texture, le recopier dans la scène.
+Le bloom, la composition, le FXAA et l'interface viennent après.
+
+La scène est aussi copiée au milieu de son dessin (`CopyTextureRegion` vers une seconde texture, états
+`0x800`/`0x400`) : ce n'est pas le point d'insertion.
+
+## Contraintes pour la suite
+
+- Tout est enregistré dans la command list du jeu. FSR change les tas de descripteurs, la root
+  signature de calcul et le pipeline : il faut suivre ces liaisons (et les tables graphiques, invalidées
+  par un changement de tas) et les rétablir après FSR.
+- Jitter : décalage sous-pixel du viewport sur les passes de géométrie (pré-passe, scène + `D24S8`). Le
+  viewport n'est pas toujours redéfini après un changement de cibles : le réappliquer aussi à ce moment.
+- Vecteurs de mouvement : reprojection caméra (vérifiée) + mouvement des objets de la texture `RGBA8`
+  1280x720 (flou de mouvement activé ; échelle et signe encore inconnus).
+- Désactiver `fxaa` quand FSR est actif.
