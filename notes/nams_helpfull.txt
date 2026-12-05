@@ -1,0 +1,94 @@
+﻿NAMS - Native Application Modding System
+
+NAMS launches NieR:Automata in its own host process and loads user plugins
+from a `plugins/` directory next to NAMS.exe. Game content modifications
+live in `<game>/nams/mods/<mod_id>/`, third-party tools (ReShade etc.) in
+`<game>/nams/thirdparty/<kind>/<mod>/`. Running `NAMS` with no subcommand is
+the same as `NAMS run`.
+
+
+FILE LAYOUT next to NAMS.exe
+
+  NAMS.exe
+  plugins/         user plugin DLLs (e.g. yorha_protocol.dll)
+  runtime/         NAMS-internal: game.bin, steam_api64.dll
+  thirdparty/      fallback for 3rd-party DLLs not in <game>/nams/thirdparty/
+  logs/            modloader / plugin log files
+
+
+JSON OUTPUT
+
+  Read-only commands accept `--json` for machine-readable output, intended
+  for launchers and tooling. Paths use forward slashes on all platforms.
+
+  Commands supporting `--json`:
+    info, verify, plugins, clean, mods list, textures list, reset
+
+  `config` and its subcommands always print one JSON document, errors included
+  (ok: false, error, code, exit_code, problems).
+
+
+SUBCOMMANDS
+
+  run              Launch the game (default action).
+  info             Show resolved paths, NieR install, runtime files, plugins.
+  rebuild          Force re-prepare of `runtime/game.bin`.
+  clean            Delete cached files (runtime/, optional plugins/, logs/).
+  plugins          List user plugin DLLs found in `plugins/`.
+  verify           Sanity-check the NieR install and NAMS' runtime state.
+  mods             Manage user mods (defaults to `list`).
+    mods list      Show installed mods with manifest, content counts.
+    mods create    Scaffold an empty mod folder with a starter mod.toml.
+    mods new item    Wizard for a generic item.
+    mods new weapon  Wizard for a weapon with slot validation.
+  textures         List texture packs (defaults to `list`).
+    textures list  Show standalone packs and outfit-conditional mod textures.
+  reset            Wipe NAMS configs / mods / runtime.
+  config           Read and change the settings of NAMS and its plugins.
+    config schema    Every setting: id, category, type, limits, default, text.
+    config get       Current values: all, a category, or the given ids.
+    config set       Set ID=VALUE pairs; checked first, written atomically.
+    config reset     Ids, a category or everything back to the defaults.
+    config migrate   Bring the files of an older NAMS to the current format.
+    config validate  Report unknown keys, wrong types, values out of range.
+
+
+EXAMPLES
+
+  NAMS                               launch the game
+  NAMS run --vanilla                 launch without the modloader
+  NAMS run -n 2                      launch two synchronised instances
+  NAMS run -p plugin.dll             stage a plugin DLL and launch
+  NAMS run --plugin-arg lobby-test --plugin-arg port=8080
+                                     forward args to plugins (repeatable)
+  NAMS info --json                   structured paths / plugin state
+  NAMS verify                        sanity check
+  NAMS mods list                     show installed user mods
+  NAMS mods create my_mod            scaffold `<game>/nams/mods/my_mod/`
+  NAMS mods new weapon my_mod        add a weapon to my_mod via wizard
+  NAMS clean --plugins               remove cached plugin DLLs
+  NAMS reset --all -y                wipe configs, mods, runtime (no prompt)
+  NAMS config schema                 describe every setting
+  NAMS config get --category graphics
+  NAMS config get lodmod.render_scale naiom.bindings
+  NAMS config get --file lodmod.toml the file's text
+  NAMS config set lodmod.render_scale=1.5 nams.graphics_backend=d3d12
+  NAMS config set --stdin            id/value pairs as one JSON object on stdin
+  NAMS config reset --category input --dry-run
+  NAMS config migrate --dry-run      report what an update would change
+  NAMS config validate               exit code 1 when a file has errors
+
+
+EXIT CODES
+
+  0    success
+  1    generic failure (verify checks)
+  2    NieR install not found
+  20   Steam not running
+  21   Steam account does not own NieR:Automata
+  22   Steam check internal error
+  64   invalid command-line arguments
+  65   config: unknown setting or rejected value (nothing was written)
+  66   config: a file could not be read or written
+  67   config: a config file has a syntax error
+
