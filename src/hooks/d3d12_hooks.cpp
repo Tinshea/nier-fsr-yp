@@ -134,10 +134,36 @@ void count_frame(IDXGISwapChain* chain) {
     }
 }
 
+// NAMS masque la fenêtre quand l'échelle de rendu change en cours de partie (constaté aussi sans ce plugin) :
+// une fenêtre masquée alors que le jeu continue d'afficher des images est remise à l'écran.
+void keep_window_visible(IDXGISwapChain* chain) {
+    static unsigned presents = 0;
+    static unsigned restored = 0;
+    static bool seen = false;
+    static unsigned hidden = 0;
+    DXGI_SWAP_CHAIN_DESC desc{};
+    if (++presents % 30 != 0 || restored >= 20 || FAILED(chain->GetDesc(&desc)) || !desc.OutputWindow) {
+        return;
+    }
+    if (IsWindowVisible(desc.OutputWindow)) {
+        seen = true;
+        hidden = 0;
+        return;
+    }
+    // Deux constats de suite, pour ne pas contrarier un masquage passager.
+    if (seen && ++hidden >= 2) {
+        hidden = 0;
+        ++restored;
+        ShowWindowAsync(desc.OutputWindow, SW_SHOW);
+        diag::log("fenêtre du jeu masquée : réaffichée");
+    }
+}
+
 HRESULT STDMETHODCALLTYPE present_hook(IDXGISwapChain* chain, UINT interval, UINT flags) {
     if ((flags & DXGI_PRESENT_TEST) == 0) {
         count_frame(chain);
         capture::on_present(chain);
+        keep_window_visible(chain);
     }
     return original_of<PresentFn>(chain, slot::kSwapChainPresent)(chain, interval, flags);
 }
@@ -147,6 +173,7 @@ HRESULT STDMETHODCALLTYPE present1_hook(IDXGISwapChain1* chain, UINT interval, U
     if ((flags & DXGI_PRESENT_TEST) == 0) {
         count_frame(chain);
         capture::on_present(chain);
+        keep_window_visible(chain);
     }
     return original_of<Present1Fn>(chain, slot::kSwapChainPresent1)(chain, interval, flags, parameters);
 }
