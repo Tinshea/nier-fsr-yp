@@ -17,6 +17,9 @@ constexpr unsigned kPhases = 8;  // pour une échelle de rendu 1.0
 
 Offset sequence(unsigned index);  // suite de Halton (2, 3), dans [-0,5 ; 0,5]
 
+// Longueur du cycle : kPhases multiplié par le carré du facteur d'agrandissement.
+void set_phases(unsigned count);
+
 void set_enabled(bool enabled);
 bool enabled();
 

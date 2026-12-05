@@ -1,4 +1,4 @@
-// FSR 3.1 en Native AA, enregistré dans la command list du jeu : prépare la profondeur et les vecteurs
+// FSR 3.1 ou 4. En Native AA, enregistré dans la command list du jeu : prépare la profondeur et les vecteurs
 // de mouvement, lance FSR sur la scène, puis recopie le résultat dans la texture de scène.
 //
 // Remplace le tas de descripteurs, le pipeline et la signature racine de calcul : à l'appelant de les
@@ -45,6 +45,16 @@ Cost take_cost();
 
 // Faux : rien n'a été enregistré (bibliothèque absente, échec de création) ; la scène est intacte.
 bool dispatch(const Inputs& inputs);
+
+// Mode agrandissement (le jeu dessine plus petit que la fenêtre), en deux temps :
+// prepare() dans la command list du jeu, au même endroit que dispatch() ; seules la profondeur, la
+// caméra et le jitter de `inputs` servent. Mêmes obligations pour l'appelant que dispatch().
+bool prepare(const Inputs& inputs);
+
+// Puis, à la fin de l'image, dans une command list à nous : agrandit `color` (l'image finale du jeu, à la
+// taille de rendu, lisible par un shader de calcul) vers `output` (taille d'affichage, en UAV).
+// Faux : prepare() n'a rien préparé pour cette image ; rien n'a été enregistré.
+bool upscale(ID3D12GraphicsCommandList* list, ID3D12Resource* color, ID3D12Resource* output);
 
 // Fréquence des horodatages de la file du jeu, pour journaliser le coût. Zéro : pas de mesure.
 void set_timestamp_frequency(UINT64 ticks_per_second);

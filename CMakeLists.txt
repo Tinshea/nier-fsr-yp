@@ -28,7 +28,8 @@ add_library(nier_fsr SHARED
     src/fsr/list_state.cpp
     src/fsr/list_hooks.cpp
     src/fsr/upscaler.cpp
-    src/fsr/control.cpp)
+    src/fsr/control.cpp
+    src/present/proxy.cpp)
 # En-têtes FidelityFX (tools/fetch_ffx.py). La DLL est chargée à l'exécution.
 set(FFX_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ffx-1.1.4")
 if(NOT EXISTS "${FFX_DIR}/ffx-api/include/ffx_api/ffx_api.h")
@@ -85,6 +86,14 @@ target_include_directories(upscaler_test SYSTEM PRIVATE "${FFX_DIR}/ffx-api/incl
 target_link_libraries(upscaler_test PRIVATE d3d12 dxgi d3dcompiler)
 add_test(NAME upscaler COMMAND upscaler_test "${FFX_DIR}/PrebuiltSignedDLL/amd_fidelityfx_dx12.dll")
 set_tests_properties(upscaler PROPERTIES RESOURCE_LOCK log)
+
+add_executable(proxy_test tests/proxy_test.cpp src/present/proxy.cpp src/fsr/upscaler.cpp src/fsr/list_state.cpp
+               src/hooks/patch.cpp src/diag/log.cpp)
+target_include_directories(proxy_test PRIVATE src)
+target_include_directories(proxy_test SYSTEM PRIVATE "${FFX_DIR}/ffx-api/include/ffx_api")
+target_link_libraries(proxy_test PRIVATE d3d12 dxgi d3dcompiler user32)
+add_test(NAME proxy COMMAND proxy_test "${FFX_DIR}/PrebuiltSignedDLL/amd_fidelityfx_dx12.dll")
+set_tests_properties(proxy PROPERTIES RESOURCE_LOCK log)
 
 add_executable(jitter_test tests/jitter_test.cpp src/fsr/jitter.cpp)
 target_include_directories(jitter_test PRIVATE src)

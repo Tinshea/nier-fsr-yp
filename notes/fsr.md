@@ -123,3 +123,10 @@ Conception envisagée pour un vrai upscaling : swap chain réelle à la taille d
 intermédiaires à la taille de rendu rendus au jeu par `GetBuffer`, upscaling FSR à `Present`.
 Limite : l'interface est alors dans l'image agrandie (à vérifier) ; sinon il faudra trouver où le jeu
 la dessine. Cette swap chain servira aussi à la phase 4.
+
+## Phase 3 : agrandissement (code du 2026-12-05, pas encore essayé en jeu)
+
+`src/present/proxy.cpp` : actif quand le jeu demande une image plus petite que sa fenêtre. `fsr::prepare`
+pendant la scène, `fsr::upscale` juste avant `Present`, étirement bilinéaire sinon. Test : `proxy_test`.
+Pas installé. Retour arrière en jeu : `render_scale = 1.0`.
+À vérifier : démarrage, interface, jitter, redimensionnement, FSR 3.1 et 4, coût et FPS.

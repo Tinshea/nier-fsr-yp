@@ -64,12 +64,14 @@ static_assert(sizeof(Constants) == kConstants * sizeof(UINT));
 struct Sized {
     UINT width = 0;
     UINT height = 0;
+    UINT out_width = 0;  // égal à width en Native AA
+    UINT out_height = 0;
     int major = 0;  // version demandée à la création
     ffxContext context = nullptr;
     ID3D12Resource* depth_copy = nullptr;  // R24G8, au repos en COPY_DEST
     ID3D12Resource* depth = nullptr;       // R32F, au repos en lecture
     ID3D12Resource* motion = nullptr;      // RG16F, au repos en lecture
-    ID3D12Resource* output = nullptr;      // au repos en UAV
+    ID3D12Resource* output = nullptr;      // au repos en UAV ; Native AA seulement
     ID3D12DescriptorHeap* heap = nullptr;
 };
 
@@ -83,6 +85,24 @@ ID3D12RootSignature* g_root = nullptr;
 ID3D12PipelineState* g_pipeline = nullptr;
 Sized g_current;
 Sized g_retired;  // gardé jusqu'au changement suivant : des command lists peuvent encore s'y référer
+Sized g_up;       // agrandissement
+Sized g_up_retired;
+UINT g_out_width = 0;  // taille d'affichage connue au dernier agrandissement
+UINT g_out_height = 0;
+
+// Ce que prepare() laisse à upscale().
+struct Pending {
+    bool ready = false;
+    float jitter_x = 0;
+    float jitter_y = 0;
+    camera::Motion camera;
+    float frame_ms = 0;
+    bool reset = false;
+    bool timed = false;
+    UINT slot = 0;
+};
+Pending g_pending;
+bool g_split[8]{};  // mesure faite en deux temps : le reste de l'image est entre les deux
 int g_messages = 0;
 
 constexpr auto kRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
@@ -226,18 +246,23 @@ uint64_t find_version(int major, const char*& name) {
     return 0;
 }
 
-bool create_sized(const D3D12_RESOURCE_DESC& color) {
-    const UINT width = static_cast<UINT>(color.Width);
-    const UINT height = color.Height;
-    if (g_current.width == width && g_current.height == height && g_current.major == g_major) {
+// `output_format` inconnu : agrandissement, la sortie appartient à l'appelant et l'entrée est l'image finale
+// (couleurs déjà corrigées pour l'écran) et non la scène HDR.
+bool create_sized(Sized& current, Sized& retired, UINT width, UINT height, UINT out_width, UINT out_height,
+                  DXGI_FORMAT output_format) {
+    if (current.width == width && current.height == height && current.out_width == out_width &&
+        current.out_height == out_height && current.major == g_major) {
         return true;
     }
-    release(g_retired);
-    g_retired = g_current;
-    g_current = Sized{};
+    release(retired);
+    retired = current;
+    current = Sized{};
+    const bool native = output_format != DXGI_FORMAT_UNKNOWN;
     Sized sized;
     sized.width = width;
     sized.height = height;
+    sized.out_width = out_width;
+    sized.out_height = out_height;
     sized.major = g_major;
 
     constexpr auto kUav = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
@@ -245,11 +270,13 @@ bool create_sized(const D3D12_RESOURCE_DESC& color) {
                                       D3D12_RESOURCE_STATE_COPY_DEST);
     sized.depth = create_texture(width, height, DXGI_FORMAT_R32_FLOAT, kUav, kRead);
     sized.motion = create_texture(width, height, DXGI_FORMAT_R16G16_FLOAT, kUav, kRead);
-    sized.output = create_texture(width, height, color.Format, kUav, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    if (native) {
+        sized.output = create_texture(width, height, output_format, kUav, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    }
     const D3D12_DESCRIPTOR_HEAP_DESC heap{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 3,
                                           D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0};
     g_device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&sized.heap));
-    if (!sized.depth_copy || !sized.depth || !sized.motion || !sized.output || !sized.heap) {
+    if (!sized.depth_copy || !sized.depth || !sized.motion || (native && !sized.output) || !sized.heap) {
         release(sized);
         return fail("textures de travail", 0);
     }
@@ -273,9 +300,10 @@ bool create_sized(const D3D12_RESOURCE_DESC& color) {
     ffxCreateContextDescUpscale create{};
     create.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
     create.header.pNext = &backend.header;
-    create.flags = FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE | FFX_UPSCALE_ENABLE_AUTO_EXPOSURE;
+    create.flags = native ? FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE | FFX_UPSCALE_ENABLE_AUTO_EXPOSURE
+                          : FFX_UPSCALE_ENABLE_NON_LINEAR_COLORSPACE;
     create.maxRenderSize = {width, height};
-    create.maxUpscaleSize = {width, height};
+    create.maxUpscaleSize = {out_width, out_height};
     create.fpMessage = &ffx_message;
     const char* version = "par défaut";
     ffxOverrideVersion override{};
@@ -292,8 +320,13 @@ bool create_sized(const D3D12_RESOURCE_DESC& color) {
         release(sized);
         return fail("création du contexte FSR", code);
     }
-    g_current = sized;
-    diag::log("FSR : contexte créé en %ux%u (Native AA), version %s", width, height, version);
+    current = sized;
+    if (native) {
+        diag::log("FSR : contexte créé en %ux%u (Native AA), version %s", width, height, version);
+    } else {
+        diag::log("FSR : contexte créé de %ux%u vers %ux%u (agrandissement), version %s", width, height, out_width,
+                  out_height, version);
+    }
     // Les mesures d'une version ne se mélangent pas avec celles d'une autre.
     g_sum = Cost{};
     g_worst = 0;
@@ -345,13 +378,21 @@ void read_timing(UINT slot) {
         }
     }
     const double scale = 1000.0 / static_cast<double>(g_frequency);
-    const double total = static_cast<double>(times[3] - times[0]) * scale;
+    const double total = g_split[slot]
+                             ? static_cast<double>((times[1] - times[0]) + (times[3] - times[2])) * scale
+                             : static_cast<double>(times[3] - times[0]) * scale;
     if (total <= 0 || total > 100) {
         return;
     }
-    g_sum.prepare += static_cast<double>(times[1] - times[0]) * scale;
-    g_sum.fsr += static_cast<double>(times[2] - times[1]) * scale;
-    g_sum.copy += static_cast<double>(times[3] - times[2]) * scale;
+    if (g_split[slot]) {
+        // Agrandissement : préparation, puis FSR beaucoup plus loin dans l'image.
+        g_sum.prepare += static_cast<double>(times[1] - times[0]) * scale;
+        g_sum.fsr += static_cast<double>(times[3] - times[2]) * scale;
+    } else {
+        g_sum.prepare += static_cast<double>(times[1] - times[0]) * scale;
+        g_sum.fsr += static_cast<double>(times[2] - times[1]) * scale;
+        g_sum.copy += static_cast<double>(times[3] - times[2]) * scale;
+    }
     g_worst = total > g_worst ? total : g_worst;
     if (++g_sum.samples >= kReport) {
         const Cost cost = average(g_sum);
@@ -442,7 +483,9 @@ bool dispatch(const Inputs& in) {
         (depth.Format != DXGI_FORMAT_D24_UNORM_S8_UINT && depth.Format != DXGI_FORMAT_R24G8_TYPELESS)) {
         return false;
     }
-    if (!create_shared() || !create_sized(color)) {
+    const UINT width = static_cast<UINT>(color.Width);
+    if (!create_shared() ||
+        !create_sized(g_current, g_retired, width, color.Height, width, color.Height, color.Format)) {
         return false;
     }
     const Sized& sized = g_current;
@@ -456,6 +499,7 @@ bool dispatch(const Inputs& in) {
             read_timing(slot);
         }
         ++g_count;
+        g_split[slot] = false;
         in.list->EndQuery(g_queries, D3D12_QUERY_TYPE_TIMESTAMP, slot * kStamps);
     }
     const auto stamp = [&](UINT index) {
@@ -516,6 +560,98 @@ bool dispatch(const Inputs& in) {
     return true;
 }
 
+bool prepare(const Inputs& in) {
+    const std::lock_guard lock(g_mutex);
+    g_pending.ready = false;
+    if (g_failed || !in.list || !in.depth || !g_out_width) {
+        return false;
+    }
+    if (g_device == nullptr && FAILED(in.list->GetDevice(IID_PPV_ARGS(&g_device)))) {
+        return false;
+    }
+    const D3D12_RESOURCE_DESC depth = in.depth->GetDesc();
+    if (depth.SampleDesc.Count != 1 ||
+        (depth.Format != DXGI_FORMAT_D24_UNORM_S8_UINT && depth.Format != DXGI_FORMAT_R24G8_TYPELESS)) {
+        return false;
+    }
+    if (!create_shared() || !create_sized(g_up, g_up_retired, static_cast<UINT>(depth.Width), depth.Height,
+                                          g_out_width, g_out_height, DXGI_FORMAT_UNKNOWN)) {
+        return false;
+    }
+    if (g_frequency && !g_queries) {
+        create_timer();
+    }
+    g_pending = {true, in.jitter_x, in.jitter_y, in.camera, in.frame_ms, in.reset, g_frequency && g_queries,
+                 static_cast<UINT>(g_count % kTimings)};
+    if (g_pending.timed) {
+        if (g_count >= kTimings) {
+            read_timing(g_pending.slot);
+        }
+        ++g_count;
+        g_split[g_pending.slot] = true;
+        in.list->EndQuery(g_queries, D3D12_QUERY_TYPE_TIMESTAMP, g_pending.slot * kStamps);
+    }
+    prepare_inputs(in, g_up);
+    if (g_pending.timed) {
+        in.list->EndQuery(g_queries, D3D12_QUERY_TYPE_TIMESTAMP, g_pending.slot * kStamps + 1);
+    }
+    return true;
+}
+
+bool upscale(ID3D12GraphicsCommandList* list, ID3D12Resource* color, ID3D12Resource* output) {
+    const std::lock_guard lock(g_mutex);
+    if (!list || !color || !output) {
+        return false;
+    }
+    // La taille d'affichage n'est connue qu'ici : prepare() s'en sert à partir de l'image suivante.
+    const D3D12_RESOURCE_DESC out = output->GetDesc();
+    g_out_width = static_cast<UINT>(out.Width);
+    g_out_height = out.Height;
+    const bool ready = g_pending.ready;
+    g_pending.ready = false;
+    const D3D12_RESOURCE_DESC in = color->GetDesc();
+    if (!ready || g_failed || !g_up.context || g_up.width != in.Width || g_up.height != in.Height ||
+        g_up.out_width != g_out_width || g_up.out_height != g_out_height) {
+        return false;
+    }
+    const auto stamp = [&](UINT index) {
+        if (g_pending.timed) {
+            list->EndQuery(g_queries, D3D12_QUERY_TYPE_TIMESTAMP, g_pending.slot * kStamps + index);
+        }
+    };
+    stamp(2);
+    ffxDispatchDescUpscale desc{};
+    desc.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
+    desc.commandList = list;
+    desc.color = ffxApiGetResourceDX12(color, FFX_API_RESOURCE_STATE_COMPUTE_READ);
+    desc.depth = ffxApiGetResourceDX12(g_up.depth, FFX_API_RESOURCE_STATE_COMPUTE_READ);
+    desc.motionVectors = ffxApiGetResourceDX12(g_up.motion, FFX_API_RESOURCE_STATE_COMPUTE_READ);
+    desc.output = ffxApiGetResourceDX12(output, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
+    desc.jitterOffset = {g_pending.jitter_x, g_pending.jitter_y};
+    desc.motionVectorScale = {1, 1};
+    desc.renderSize = {g_up.width, g_up.height};
+    desc.upscaleSize = {g_up.out_width, g_up.out_height};
+    desc.frameTimeDelta = g_pending.frame_ms;
+    desc.preExposure = 1;
+    desc.reset = g_pending.reset || !g_pending.camera.continuous;
+    desc.cameraNear = g_pending.camera.near_plane;
+    desc.cameraFar = g_pending.camera.far_plane;
+    desc.cameraFovAngleVertical = g_pending.camera.fov_y;
+    desc.viewSpaceToMetersFactor = 1;
+    desc.flags = FFX_UPSCALE_FLAG_NON_LINEAR_COLOR_SRGB;
+    const ffxReturnCode_t code = g_ffx.Dispatch(&g_up.context, &desc.header);
+    if (code != FFX_API_RETURN_OK) {
+        fail("agrandissement par FSR", code);
+        return false;
+    }
+    if (g_pending.timed) {
+        stamp(3);
+        list->ResolveQueryData(g_queries, D3D12_QUERY_TYPE_TIMESTAMP, g_pending.slot * kStamps, kStamps, g_times,
+                               g_pending.slot * kStamps * sizeof(UINT64));
+    }
+    return true;
+}
+
 void set_timestamp_frequency(UINT64 ticks_per_second) {
     const std::lock_guard lock(g_mutex);
     g_frequency = ticks_per_second;
@@ -543,6 +679,10 @@ void shutdown() {
     const std::lock_guard lock(g_mutex);
     release(g_retired);
     release(g_current);
+    release(g_up_retired);
+    release(g_up);
+    g_pending = Pending{};
+    g_out_width = g_out_height = 0;
     release(g_pipeline);
     release(g_root);
     release(g_queries);

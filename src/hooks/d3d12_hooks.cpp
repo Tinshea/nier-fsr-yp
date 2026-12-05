@@ -11,6 +11,7 @@
 #include "diag/log.h"
 #include "hooks/patch.h"
 #include "hooks/slots.h"
+#include "present/proxy.h"
 
 namespace hooks {
 namespace {
@@ -135,6 +136,7 @@ HRESULT STDMETHODCALLTYPE present_hook(IDXGISwapChain* chain, UINT interval, UIN
     if ((flags & DXGI_PRESENT_TEST) == 0) {
         count_frame(chain);
         capture::on_present(chain);
+        proxy::present(chain);  // en dernier : tout ce qui s'écrit dans le tampon du jeu est agrandi
     }
     return original_of<PresentFn>(chain, slot::kSwapChainPresent)(chain, interval, flags);
 }
@@ -144,6 +146,7 @@ HRESULT STDMETHODCALLTYPE present1_hook(IDXGISwapChain1* chain, UINT interval, U
     if ((flags & DXGI_PRESENT_TEST) == 0) {
         count_frame(chain);
         capture::on_present(chain);
+        proxy::present(chain);
     }
     return original_of<Present1Fn>(chain, slot::kSwapChainPresent1)(chain, interval, flags, parameters);
 }
@@ -185,8 +188,38 @@ HRESULT STDMETHODCALLTYPE create_swap_chain_for_hwnd_hook(IDXGIFactory2* factory
                                                           const DXGI_SWAP_CHAIN_DESC1* desc,
                                                           const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* fullscreen,
                                                           IDXGIOutput* output, IDXGISwapChain1** chain) {
-    const HRESULT result = original_of<CreateSwapChainForHwndFn>(factory, slot::kFactoryCreateSwapChainForHwnd)(
-        factory, device, window, desc, fullscreen, output, chain);
+    const auto create = original_of<CreateSwapChainForHwndFn>(factory, slot::kFactoryCreateSwapChainForHwnd);
+    ID3D12CommandQueue* queue = nullptr;
+    if (device) {
+        device->QueryInterface(__uuidof(ID3D12CommandQueue), reinterpret_cast<void**>(&queue));
+    }
+    // Le jeu dessine plus petit que sa fenêtre : la vraie swap chain prend la taille de la fenêtre.
+    UINT width = 0;
+    UINT height = 0;
+    const bool scaled = queue && desc && (!fullscreen || fullscreen->Windowed) &&
+                        proxy::display_size(window, *desc, width, height);
+    DXGI_SWAP_CHAIN_DESC1 real{};
+    if (scaled) {
+        real = *desc;
+        real.Width = width;
+        real.Height = height;
+    }
+    HRESULT result = create(factory, device, window, scaled ? &real : desc, fullscreen, output, chain);
+    if (queue && SUCCEEDED(result) && chain != nullptr && *chain != nullptr) {
+        DXGI_SWAP_CHAIN_DESC1 made{};
+        (*chain)->GetDesc1(&made);
+        const bool attached = proxy::attach(*chain, queue, scaled ? desc->Width : made.Width,
+                                            scaled ? desc->Height : made.Height);
+        if (!attached && scaled) {
+            // Sans intermédiaires, le jeu doit retrouver la taille qu'il a demandée.
+            (*chain)->Release();
+            *chain = nullptr;
+            result = create(factory, device, window, desc, fullscreen, output, chain);
+        }
+    }
+    if (queue) {
+        queue->Release();
+    }
     if (SUCCEEDED(result) && chain != nullptr && *chain != nullptr) {
         record_swap_chain(device, *chain);
     }
@@ -217,6 +250,7 @@ void install_d3d12_hooks() {
     }
     const bool device = patch_import("d3d12.dll", "D3D12CreateDevice", reinterpret_cast<void*>(&create_device_hook),
                                      reinterpret_cast<void**>(&g_create_device));
+    proxy::set_resized_callback(&capture::on_swap_chain);
     const bool factory = patch_import("dxgi.dll", "CreateDXGIFactory1", reinterpret_cast<void*>(&create_factory_hook),
                                       reinterpret_cast<void**>(&g_create_factory));
     diag::log("hooks : D3D12CreateDevice %s, CreateDXGIFactory1 %s", device ? "ok" : "ABSENT",

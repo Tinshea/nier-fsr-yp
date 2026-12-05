@@ -50,6 +50,11 @@ constexpr unsigned kListExecuteIndirect = 59;
 constexpr unsigned kFactoryCreateSwapChain = 10;
 constexpr unsigned kFactoryCreateSwapChainForHwnd = 15;
 constexpr unsigned kSwapChainPresent = 8;
+constexpr unsigned kSwapChainGetBuffer = 9;
+constexpr unsigned kSwapChainGetDesc = 12;
+constexpr unsigned kSwapChainResizeBuffers = 13;
+constexpr unsigned kSwapChainGetDesc1 = 18;
+constexpr unsigned kSwapChainResizeBuffers1 = 39;
 constexpr unsigned kSwapChainPresent1 = 22;
 
 }  // namespace hooks::slot

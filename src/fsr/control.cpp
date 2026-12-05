@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <atomic>
+#include <cmath>
 #include <string>
 
 #include "camera/camera.h"
@@ -11,6 +12,7 @@
 #include "fsr/list_hooks.h"
 #include "fsr/upscaler.h"
 #include "menu/menu.h"
+#include "present/proxy.h"
 
 namespace fsr_control {
 namespace {
@@ -65,10 +67,14 @@ void run(ID3D12GraphicsCommandList* list) {
                              motion,
                              elapsed_ms(),
                              g_reset.exchange(false)};
+    // Le jeu dessine plus petit que la fenêtre : on prépare ici, FSR agrandira à la fin de l'image.
+    UINT render_width, render_height, display_width, display_height;
+    const bool scaled = proxy::active(render_width, render_height, display_width, display_height) &&
+                        t_scene.color->GetDesc().Width == render_width;
     bool recorded;
     {
         const list_state::Ours ours;
-        recorded = fsr::dispatch(inputs);
+        recorded = scaled ? fsr::prepare(inputs) : fsr::dispatch(inputs);
     }
     if (recorded) {
         list_state::restore(list, list_state::original_calls(list));
@@ -154,6 +160,15 @@ void on_present(ID3D12CommandQueue* queue) {
                   g_prepasses.exchange(0), g_blooms.exchange(0), launched);
         presents = launched = 0;
     }
+
+    // Plus l'agrandissement est fort, plus le cycle de jitter est long.
+    UINT render_width, render_height, display_width, display_height;
+    unsigned phases = jitter::kPhases;
+    if (proxy::active(render_width, render_height, display_width, display_height)) {
+        const float ratio = static_cast<float>(display_width) / static_cast<float>(render_width);
+        phases = static_cast<unsigned>(std::lround(jitter::kPhases * ratio * ratio));
+    }
+    jitter::set_phases(phases);
 
     // Changement de version : nouveau contexte, sans images accumulées.
     static int version = 0;

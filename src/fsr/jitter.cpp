@@ -21,6 +21,7 @@ struct List {
 thread_local std::unordered_map<const void*, List> t_lists;
 std::atomic<bool> g_enabled{false};
 std::atomic<unsigned> g_frame{0};
+std::atomic<unsigned> g_phases{kPhases};
 
 float halton(unsigned index, unsigned base) {
     float result = 0;
@@ -46,9 +47,11 @@ bool wants_shift(const List& list) { return list.scene && list.has_offset && g_e
 }  // namespace
 
 Offset sequence(unsigned index) {
-    const unsigned phase = index % kPhases + 1;
+    const unsigned phase = index % g_phases.load() + 1;
     return {halton(phase, 2) - 0.5f, halton(phase, 3) - 0.5f};
 }
+
+void set_phases(unsigned count) { g_phases = count ? count : kPhases; }
 
 void set_enabled(bool enabled) { g_enabled = enabled; }
 

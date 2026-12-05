@@ -58,4 +58,9 @@ CHECK_SLOT(ID3D12GraphicsCommandList, SetGraphicsRootUnorderedAccessView, kListS
 CHECK_SLOT(IDXGIFactory, CreateSwapChain, kFactoryCreateSwapChain);
 CHECK_SLOT(IDXGIFactory2, CreateSwapChainForHwnd, kFactoryCreateSwapChainForHwnd);
 CHECK_SLOT(IDXGISwapChain, Present, kSwapChainPresent);
+CHECK_SLOT(IDXGISwapChain, GetBuffer, kSwapChainGetBuffer);
+CHECK_SLOT(IDXGISwapChain, GetDesc, kSwapChainGetDesc);
+CHECK_SLOT(IDXGISwapChain, ResizeBuffers, kSwapChainResizeBuffers);
+CHECK_SLOT(IDXGISwapChain1, GetDesc1, kSwapChainGetDesc1);
+CHECK_SLOT(IDXGISwapChain3, ResizeBuffers1, kSwapChainResizeBuffers1);
 CHECK_SLOT(IDXGISwapChain1, Present1, kSwapChainPresent1);
