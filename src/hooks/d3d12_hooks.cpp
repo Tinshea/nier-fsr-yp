@@ -119,7 +119,41 @@ HRESULT WINAPI create_device_hook(IUnknown* adapter, D3D_FEATURE_LEVEL level, RE
     return result;
 }
 
+// Saccades : durée entre deux présentations du jeu. Une seule file de présentation, donc un seul thread.
+void measure_hitch() {
+    static LARGE_INTEGER frequency{}, before{};
+    static double average = 0, worst = 0;
+    static unsigned hitches = 0;
+    static ULONGLONG reported = 0;
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    if (!frequency.QuadPart) {
+        QueryPerformanceFrequency(&frequency);
+        before = now;
+        reported = GetTickCount64();
+        return;
+    }
+    const double ms = 1000.0 * static_cast<double>(now.QuadPart - before.QuadPart) /
+                      static_cast<double>(frequency.QuadPart);
+    before = now;
+    // Un à-coup : une image deux fois plus longue que d'habitude et d'au moins 12 ms.
+    if (average > 0 && ms > 2 * average && ms > 12) {
+        ++hitches;
+    }
+    worst = ms > worst ? ms : worst;
+    average = average > 0 ? average * 0.98 + (ms < 100 ? ms : 100) * 0.02 : ms;
+    const ULONGLONG tick = GetTickCount64();
+    if (tick - reported >= 10000) {
+        diag::log("saccades : %u à-coups sur 10 s, image la plus longue %.1f ms, habituelle %.1f ms", hitches, worst,
+                  average);
+        reported = tick;
+        hitches = 0;
+        worst = 0;
+    }
+}
+
 void count_frame(IDXGISwapChain* chain) {
+    measure_hitch();
     const unsigned long long frame = ++g_frames;
     const ULONGLONG now = GetTickCount64();
     if (frame == 1) {
