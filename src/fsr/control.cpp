@@ -1,0 +1,151 @@
+#include "fsr/control.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <string>
+
+#include "camera/camera.h"
+#include "diag/log.h"
+#include "fsr/jitter.h"
+#include "fsr/list_hooks.h"
+#include "fsr/upscaler.h"
+#include "menu/menu.h"
+
+namespace fsr_control {
+namespace {
+
+struct Scene {
+    const void* list = nullptr;
+    ID3D12Resource* depth = nullptr;
+    ID3D12Resource* color = nullptr;  // texture de la dernière passe de géométrie
+    D3D12_RESOURCE_STATES color_state = D3D12_RESOURCE_STATE_RENDER_TARGET;
+};
+
+// La scène d'une image est enregistrée par un seul thread, dans une seule command list.
+thread_local Scene t_scene;
+
+std::atomic<bool> g_active{false};
+std::atomic<unsigned> g_dispatches{0};
+std::atomic<bool> g_reset{true};
+std::atomic<long long> g_last_time{0};
+std::atomic<bool> g_prepared{false};
+
+ID3D12Resource* resource(const void* pointer) {
+    return static_cast<ID3D12Resource*>(const_cast<void*>(pointer));
+}
+
+// Millisecondes depuis le lancement précédent, bornées (chargements, pauses).
+float elapsed_ms() {
+    LARGE_INTEGER now, frequency;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&frequency);
+    const long long before = g_last_time.exchange(now.QuadPart);
+    const float ms = static_cast<float>(1000.0 * static_cast<double>(now.QuadPart - before) /
+                                        static_cast<double>(frequency.QuadPart));
+    return before == 0 || ms > 100 ? 16.7f : (ms < 1 ? 1 : ms);
+}
+
+void run(ID3D12GraphicsCommandList* list) {
+    camera::Motion motion;
+    if (!camera::recording_motion(motion)) {
+        return;
+    }
+    const jitter::Offset offset = jitter::current(list);
+    const fsr::Inputs inputs{list,
+                             t_scene.color,
+                             t_scene.color_state,
+                             t_scene.depth,
+                             D3D12_RESOURCE_STATE_DEPTH_WRITE,
+                             offset.x,
+                             offset.y,
+                             motion,
+                             elapsed_ms(),
+                             g_reset.exchange(false)};
+    bool recorded;
+    {
+        const list_state::Ours ours;
+        recorded = fsr::dispatch(inputs);
+    }
+    if (recorded) {
+        list_state::restore(list, list_state::original_calls(list));
+        ++g_dispatches;
+    }
+}
+
+}  // namespace
+
+void on_reset(const void* list) {
+    if (t_scene.list == list) {
+        t_scene = Scene{};
+    }
+}
+
+void on_prepass(const void* list, const void* depth) {
+    t_scene = Scene{};
+    t_scene.list = list;
+    t_scene.depth = resource(depth);
+}
+
+void on_scene(const void* list, const void* color) {
+    if (t_scene.list == list) {
+        t_scene.color = resource(color);
+        t_scene.color_state = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    }
+}
+
+void on_barriers(const void* list, UINT count, const D3D12_RESOURCE_BARRIER* barriers) {
+    if (t_scene.list != list || t_scene.color == nullptr || barriers == nullptr) {
+        return;
+    }
+    for (UINT i = 0; i < count; ++i) {
+        if (barriers[i].Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION &&
+            barriers[i].Transition.pResource == t_scene.color) {
+            t_scene.color_state = barriers[i].Transition.StateAfter;
+        }
+    }
+}
+
+void on_targets(ID3D12GraphicsCommandList* list, const D3D12_RESOURCE_DESC& target, bool has_depth) {
+    if (t_scene.list != list || t_scene.color == nullptr || has_depth ||
+        !g_active.load(std::memory_order_relaxed)) {
+        return;
+    }
+    // Début du bloom : première cible HDR plus petite que la scène (1920x1080 pour une scène 2560x1440).
+    if (target.Format != DXGI_FORMAT_R11G11B10_FLOAT || target.Width >= t_scene.color->GetDesc().Width) {
+        return;
+    }
+    run(list);
+    t_scene = Scene{};
+}
+
+void on_present(ID3D12CommandQueue* queue) {
+    if (!g_prepared.exchange(true)) {
+        const std::wstring library = diag::directory() + L"nier_fsr_ffx\\amd_fidelityfx_dx12.dll";
+        if (GetFileAttributesW(library.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            diag::log("FSR indisponible : nier_fsr_ffx\\amd_fidelityfx_dx12.dll absent (relancer install.ps1)");
+        } else {
+            fsr::set_library(library);
+        }
+        UINT64 frequency = 0;
+        if (queue && SUCCEEDED(queue->GetTimestampFrequency(&frequency))) {
+            fsr::set_timestamp_frequency(frequency);
+        }
+    }
+    // Image sans lancement (menu, chargement) : les images accumulées ne valent plus rien.
+    static unsigned last = 0;
+    const unsigned dispatches = g_dispatches.load();
+    if (dispatches == last) {
+        g_reset = true;
+    }
+    last = dispatches;
+
+    // Jitter et FSR vont ensemble : sans FSR, le jitter ferait trembler l'image.
+    const bool active = menu::fsr_enabled() && !fsr::failed();
+    if (active != g_active.exchange(active)) {
+        jitter::set_enabled(active);
+        diag::log("FSR : %s", active ? "activé" : "coupé");
+    }
+}
+
+}  // namespace fsr_control

@@ -2,7 +2,7 @@
 
 Usage : python tools/gamectl.py "<action>; <action>; ..."
   focus                      met le jeu au premier plan
-  shot <fichier.png>         capture la fenêtre du jeu, réduite de moitié
+  shot <fichier.png> [full]  capture la fenêtre du jeu, réduite de moitié sauf avec full
   tap <touche>               appui bref
   hold <touche> / release <touche>
   mouse <dx> <dy> <ms>       mouvement relatif étalé sur la durée
@@ -140,13 +140,13 @@ def focus():
     require_focus()
 
 
-def shot(path):
+def shot(path, scale=2):
     require_focus()
     window = game_window()
     rect, origin = wt.RECT(), wt.POINT()
     user32.GetClientRect(window, ctypes.byref(rect))
     user32.ClientToScreen(window, ctypes.byref(origin))
-    width, height = rect.right // 2, rect.bottom // 2
+    width, height = rect.right // scale, rect.bottom // scale
     screen = user32.GetDC(None)
     memory = gdi32.CreateCompatibleDC(screen)
     bitmap = gdi32.CreateCompatibleBitmap(screen, width, height)
@@ -186,7 +186,7 @@ def main():
             elif verb == 'sleep':
                 time.sleep(int(args[0]) / 1000)
             elif verb == 'shot':
-                shot(args[0])
+                shot(args[0], 1 if args[1:] == ['full'] else 2)
             elif verb == 'flag':
                 (pathlib.Path(' '.join(args)) / 'nier_fsr_capture.flag').write_bytes(b'')
             else:

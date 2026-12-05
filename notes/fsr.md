@@ -44,6 +44,24 @@ donner à FSR (`jitterOffset`).
   Cadence inchangée (environ 170 images/s dans la grotte).
 - Vérifié dans la grotte seulement. D'autres effets de ce type peuvent exister ailleurs.
 
-Essai avant le branchement de FSR : le jitter est actif tant que `plugins
-ier_fsr_jitter.on` existe.
-Sans FSR, l'image tremble : ne pas le laisser.
+## FSR branché (vérifié en jeu le 2026-12-05, grotte, 2560x1440)
+
+- `src/fsr/control` : lancement quand le jeu quitte la scène pour le bloom (première cible `R11G11B10F`
+  plus petite que la scène). Limite : avec une scène en 1920x1080 ou moins, cette règle ne se déclenche pas.
+- `src/fsr/upscaler` : copie de la profondeur `D24S8` (typée, non lisible directement), passe de calcul
+  (profondeur `R32F` + mouvements caméra `RG16F`), FSR, recopie dans la scène.
+- `src/fsr/list_state` : tas de descripteurs, pipeline et paramètres racine du jeu rebranchés ensuite.
+- La DLL d'AMD est installée dans `plugins
+ier_fsr_ffx\`. Le réglage du menu active jitter et FSR.
+- Le pilote AMD remplace FSR 3.1 par **FSR 4** (ressources nommées `FSR4UPSCALER_*` dans le journal).
+
+Résultats :
+
+- Pas de plantage ni d'erreur FSR. Bords nettement lissés à l'arrêt (cheveux, lame), comparé à FSR coupé.
+- Coût mesuré : 2,45 ms par image (cible de la spec : moins de 1,5 ms, **non atteinte**).
+  Cadence : environ 175 images/s sans, 126 avec.
+- En mouvement : pas de traînée vue sur deux captures, mais bords crénelés sur 2B.
+
+Reste à faire : mouvements des objets (texture `RGBA8`), coupure du FXAA, coût, vérification du HUD et
+d'autres zones, mouvements de caméra à la souris.
+

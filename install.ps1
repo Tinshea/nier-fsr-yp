@@ -24,3 +24,14 @@ Write-Output "Installé : $target"
 $descriptor = Join-Path $PSScriptRoot 'settings\nier_fsr.config.json'
 Copy-Item -LiteralPath $descriptor -Destination $plugins -Force
 Write-Output "Installé : $(Join-Path $plugins 'nier_fsr.config.json')"
+# FidelityFX : dans un sous-dossier, pour que NAMS ne le prenne pas pour un plugin.
+$ffx = Join-Path $PSScriptRoot 'third_party\ffx-1.1.4\PrebuiltSignedDLL\amd_fidelityfx_dx12.dll'
+if (-not (Test-Path -LiteralPath $ffx)) { throw "FidelityFX absent : python -I tools/fetch_ffx.py" }
+$signature = Get-AuthenticodeSignature -LiteralPath $ffx
+if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'CN=Advanced Micro Devices') {
+    throw "Signature AMD non valide : $ffx ($($signature.Status))"
+}
+$ffxFolder = Join-Path $plugins 'nier_fsr_ffx'
+New-Item -ItemType Directory -Force $ffxFolder | Out-Null
+Copy-Item -LiteralPath $ffx -Destination $ffxFolder -Force
+Write-Output "Installé : $(Join-Path $ffxFolder 'amd_fidelityfx_dx12.dll') (signature AMD vérifiée)"

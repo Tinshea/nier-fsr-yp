@@ -28,4 +28,16 @@ void end_frame();
 // Faux tant qu'on n'a pas la caméra de deux images successives.
 bool frame_reprojection(float out[16]);
 
+// Ce que FSR doit savoir de la caméra pour l'image en cours d'enregistrement.
+struct Motion {
+    float reprojection[16];  // clip de l'image en cours -> clip de l'image précédente
+    float near_plane;
+    float far_plane;
+    float fov_y;      // radians
+    bool continuous;  // faux : image précédente inconnue ou changement de plan, `reprojection` à ignorer
+};
+
+// Faux tant que la caméra de l'image en cours n'a pas été vue.
+bool recording_motion(Motion& out);
+
 }  // namespace camera

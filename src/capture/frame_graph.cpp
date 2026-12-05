@@ -3,7 +3,9 @@
 #include "camera/camera.h"
 #include "capture/constants.h"
 #include "capture/dump.h"
+#include "fsr/control.h"
 #include "fsr/jitter.h"
+#include "fsr/list_hooks.h"
 #include "view/debug_view.h"
 
 #include <windows.h>
@@ -266,6 +268,8 @@ HRESULT STDMETHODCALLTYPE reset_hook(ID3D12GraphicsCommandList* self, ID3D12Comm
         with_list(self, [](ListLog& list) { list = ListLog{}; });
     }
     jitter::on_reset(self);
+    list_state::on_reset(self, state);
+    fsr_control::on_reset(self);
     return ORIGINAL(ResetFn, slot::kListReset)(self, allocator, state);
 }
 
@@ -428,6 +432,7 @@ void STDMETHODCALLTYPE barrier_hook(ID3D12GraphicsCommandList* self, UINT count,
         }
     }
     ORIGINAL(BarrierFn, slot::kListResourceBarrier)(self, count, barriers);
+    fsr_control::on_barriers(self, count, barriers);
     if (recording() && barriers) {
         copy_finished_targets(self, count, barriers);
     }
@@ -470,7 +475,25 @@ void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT co
         with_list(self, [&](ListLog& list) { list.pass = line.substr(4); });
         add_line(self, std::move(line));
     }
+    // Avant de passer à la suite : FSR s'exécute quand le jeu quitte la scène pour le bloom.
+    if (count == 1 && targets) {
+        D3D12_RESOURCE_DESC target{};
+        {
+            const void* color = view_resource(targets[0]);
+            const std::shared_lock lock(g_registry_mutex);
+            const auto found = g_resources.find(color);
+            if (found != g_resources.end()) {
+                target = found->second.desc;
+            }
+        }
+        fsr_control::on_targets(self, target, depth != nullptr);
+    }
     ORIGINAL(SetTargetsFn, slot::kListOMSetRenderTargets)(self, count, targets, contiguous, depth);
+    if (prepass) {
+        fsr_control::on_prepass(self, view_resource(*depth));
+    } else if (scene) {
+        fsr_control::on_scene(self, view_resource(targets[0]));
+    }
 
     D3D12_VIEWPORT adjusted[D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
     const UINT viewports = jitter::on_targets(self, prepass || scene, prepass, adjusted);
@@ -536,6 +559,7 @@ void STDMETHODCALLTYPE graphics_cbv_hook(ID3D12GraphicsCommandList* self, UINT r
     if (recording()) {
         record_constants(self, "graphics", root, address);
     }
+    list_state::on_cbv(self, list_state::kGraphics, root, address);
     ORIGINAL(RootCbvFn, slot::kListSetGraphicsRootCbv)(self, root, address);
 }
 
@@ -552,6 +576,7 @@ void STDMETHODCALLTYPE compute_cbv_hook(ID3D12GraphicsCommandList* self, UINT ro
     if (recording()) {
         record_constants(self, "compute", root, address);
     }
+    list_state::on_cbv(self, list_state::kCompute, root, address);
     ORIGINAL(RootCbvFn, slot::kListSetComputeRootCbv)(self, root, address);
 }
 
@@ -575,6 +600,7 @@ void patch_list(void* list) {
     patch(slot::kListClearDepthStencilView, &clear_depth_hook);
     patch(slot::kListClearRenderTargetView, &clear_target_hook);
     patch(slot::kListBeginEvent, &begin_event_hook);
+    list_state::patch_list(list);
 }
 
 // ---------------------------------------------------------------- device et queue
@@ -668,21 +694,6 @@ void check_view_key() {
         view::cycle();
     }
     was_down = down;
-}
-
-// Essai du jitter avant que FSR ne soit branché : actif tant que nier_fsr_jitter.on existe.
-void check_jitter_file() {
-    static ULONGLONG last_check = 0;
-    const ULONGLONG now = GetTickCount64();
-    if (now - last_check < 500) {
-        return;
-    }
-    last_check = now;
-    const bool wanted = GetFileAttributesW((diag::directory() + L"nier_fsr_jitter.on").c_str()) != INVALID_FILE_ATTRIBUTES;
-    if (wanted != jitter::enabled()) {
-        jitter::set_enabled(wanted);
-        diag::log("jitter : %s", wanted ? "actif (essai)" : "coupé");
-    }
 }
 
 // Toutes les 1500 images : sur combien la caméra de deux images successives était connue.
@@ -782,7 +793,7 @@ void on_buffer(ID3D12Resource* resource, const D3D12_RESOURCE_DESC& desc) { cons
 
 void on_present(IDXGISwapChain* chain) {
     check_view_key();
-    check_jitter_file();
+    fsr_control::on_present(g_queue);
     camera::end_frame();
     float reprojection[16];
     const bool known = camera::frame_reprojection(reprojection);

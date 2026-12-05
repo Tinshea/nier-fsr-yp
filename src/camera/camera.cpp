@@ -72,6 +72,26 @@ bool invert(const double m[16], double out[16]) {
     return true;
 }
 
+// Changement de plan : la caméra saute ou pivote d'un coup, plus rien ne correspond à l'image d'avant.
+bool is_cut(const Block& current, const Block& previous) {
+    constexpr float kMaxStep = 4.0f;       // distance par image
+    constexpr float kMinAlignment = 0.85f;  // cosinus : environ 30 degrés par image
+    float step = 0;
+    float alignment = 0;
+    for (int axis = 0; axis < 3; ++axis) {
+        // Position de la caméra : -transposée(rotation) * translation.
+        float now = 0;
+        float before = 0;
+        for (int row = 0; row < 3; ++row) {
+            now -= current.view[4 * row + axis] * current.view[4 * row + 3];
+            before -= previous.view[4 * row + axis] * previous.view[4 * row + 3];
+        }
+        step += (now - before) * (now - before);
+        alignment += current.view[8 + axis] * previous.view[8 + axis];  // direction du regard
+    }
+    return step > kMaxStep * kMaxStep || alignment < kMinAlignment;
+}
+
 }  // namespace
 
 bool parse(const void* data, std::size_t size, Block& out) {
@@ -145,6 +165,21 @@ void end_frame() {
 bool frame_reprojection(float out[16]) {
     const std::lock_guard lock(g_mutex);
     return g_has_current && g_has_previous && reprojection(g_current, g_previous, out);
+}
+
+bool recording_motion(Motion& out) {
+    const std::lock_guard lock(g_mutex);
+    if (!g_has_pending) {
+        return false;
+    }
+    // Projection à profondeur [0 ; 1] : p[10] = f / (n - f), p[11] = n f / (n - f).
+    const float* p = g_pending.projection;
+    out.near_plane = p[11] / p[10];
+    out.far_plane = std::fabs(p[10] + 1) > 1e-7f ? p[11] / (p[10] + 1) : 1e7f;
+    out.fov_y = 2 * std::atan(1 / p[5]);
+    out.continuous = g_has_current && !is_cut(g_pending, g_current) &&
+                     reprojection(g_pending, g_current, out.reprojection);
+    return true;
 }
 
 }  // namespace camera

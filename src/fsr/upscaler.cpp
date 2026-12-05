@@ -1,0 +1,475 @@
+#include "fsr/upscaler.h"
+
+#include <windows.h>
+
+#include <d3dcompiler.h>
+
+#include <dx12/ffx_api_dx12.h>
+#include <ffx_api_loader.h>
+#include <ffx_upscale.h>
+
+#include <cstring>
+#include <mutex>
+
+#include "diag/log.h"
+
+namespace fsr {
+namespace {
+
+// Recopie la profondeur en flottant et calcule d'où venait chaque pixel (mouvement de la caméra seul).
+constexpr char kShader[] = R"(
+cbuffer Constants : register(b0) {
+    row_major float4x4 reprojection;
+    float2 size;
+    float2 jitter;
+    uint moving;
+};
+Texture2D<float> depth_in : register(t0);
+RWTexture2D<float> depth_out : register(u0);
+RWTexture2D<float2> motion_out : register(u1);
+
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+    if (any(id.xy >= uint2(size))) {
+        return;
+    }
+    const float z = depth_in[id.xy];
+    depth_out[id.xy] = z;
+    float2 motion = 0;
+    if (moving) {
+        // Le pixel jittéré montre le point qui, sans jitter, tomberait en (centre - jitter).
+        const float2 uv = (float2(id.xy) + 0.5 - jitter) / size;
+        const float4 before = mul(reprojection, float4(uv.x * 2 - 1, 1 - uv.y * 2, z, 1));
+        if (before.w > 1e-6) {
+            motion = (float2(before.x, -before.y) / before.w * 0.5 + 0.5 - uv) * size;  // en pixels
+        }
+    }
+    motion_out[id.xy] = motion;
+}
+)";
+
+constexpr UINT kConstants = 21;
+constexpr int kMaxMessages = 20;
+
+struct Constants {
+    float reprojection[16];
+    float size[2];
+    float jitter[2];
+    UINT moving;
+};
+static_assert(sizeof(Constants) == kConstants * sizeof(UINT));
+
+// Tout ce qui dépend de la taille de la scène.
+struct Sized {
+    UINT width = 0;
+    UINT height = 0;
+    ffxContext context = nullptr;
+    ID3D12Resource* depth_copy = nullptr;  // R24G8, au repos en COPY_DEST
+    ID3D12Resource* depth = nullptr;       // R32F, au repos en lecture
+    ID3D12Resource* motion = nullptr;      // RG16F, au repos en lecture
+    ID3D12Resource* output = nullptr;      // au repos en UAV
+    ID3D12DescriptorHeap* heap = nullptr;
+};
+
+std::mutex g_mutex;
+std::wstring g_library;
+ffxFunctions g_ffx{};
+bool g_failed = false;
+ID3D12Device* g_device = nullptr;
+ID3D12RootSignature* g_root = nullptr;
+ID3D12PipelineState* g_pipeline = nullptr;
+Sized g_current;
+Sized g_retired;  // gardé jusqu'au changement suivant : des command lists peuvent encore s'y référer
+int g_messages = 0;
+
+constexpr auto kRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+
+// Durée de notre passage, mesurée par la carte graphique. Un emplacement est relu quand il revient,
+// plusieurs images plus tard.
+constexpr UINT kTimings = 8;
+constexpr UINT kReport = 1500;
+ID3D12QueryHeap* g_queries = nullptr;
+ID3D12Resource* g_times = nullptr;
+UINT64 g_frequency = 0;
+UINT64 g_count = 0;
+double g_sum = 0;
+double g_worst = 0;
+UINT g_samples = 0;
+
+template <typename T>
+void release(T*& object) {
+    if (object) {
+        object->Release();
+        object = nullptr;
+    }
+}
+
+void release(Sized& sized) {
+    if (sized.context) {
+        g_ffx.DestroyContext(&sized.context, nullptr);
+    }
+    release(sized.depth_copy);
+    release(sized.depth);
+    release(sized.motion);
+    release(sized.output);
+    release(sized.heap);
+    sized = Sized{};
+}
+
+bool fail(const char* step, unsigned long code) {
+    diag::log("FSR désactivé : %s (0x%08lX)", step, code);
+    g_failed = true;
+    return false;
+}
+
+void ffx_message(uint32_t type, const wchar_t* message) {
+    if (g_messages < kMaxMessages && message) {
+        ++g_messages;
+        char utf8[512] = {};
+        WideCharToMultiByte(CP_UTF8, 0, message, -1, utf8, sizeof(utf8) - 1, nullptr, nullptr);
+        diag::log("FSR %s : %s", type == FFX_API_MESSAGE_TYPE_ERROR ? "erreur" : "avertissement", utf8);
+    }
+}
+
+bool create_shared() {
+    if (g_pipeline) {
+        return true;
+    }
+    const HMODULE module = LoadLibraryExW(g_library.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+    if (module == nullptr) {
+        return fail("amd_fidelityfx_dx12.dll introuvable", GetLastError());
+    }
+    ffxLoadFunctions(&g_ffx, module);
+    if (!g_ffx.CreateContext || !g_ffx.DestroyContext || !g_ffx.Dispatch) {
+        return fail("fonctions FidelityFX absentes", 0);
+    }
+
+    D3D12_DESCRIPTOR_RANGE ranges[2] = {{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, 0},
+                                        {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 2, 0, 0, 1}};
+    D3D12_ROOT_PARAMETER parameters[2] = {};
+    parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    parameters[0].Constants = {0, 0, kConstants};
+    parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    parameters[1].DescriptorTable = {2, ranges};
+    const D3D12_ROOT_SIGNATURE_DESC root{2, parameters, 0, nullptr, D3D12_ROOT_SIGNATURE_FLAG_NONE};
+    ID3DBlob* blob = nullptr;
+    ID3DBlob* errors = nullptr;
+    HRESULT result = D3D12SerializeRootSignature(&root, D3D_ROOT_SIGNATURE_VERSION_1, &blob, nullptr);
+    if (SUCCEEDED(result)) {
+        result = g_device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(),
+                                               IID_PPV_ARGS(&g_root));
+    }
+    release(blob);
+    if (SUCCEEDED(result)) {
+        result = D3DCompile(kShader, sizeof(kShader) - 1, nullptr, nullptr, nullptr, "main", "cs_5_0", 0, 0, &blob,
+                            &errors);
+        if (FAILED(result) && errors) {
+            diag::log("shader : %s", static_cast<const char*>(errors->GetBufferPointer()));
+        }
+    }
+    if (SUCCEEDED(result)) {
+        D3D12_COMPUTE_PIPELINE_STATE_DESC desc{};
+        desc.pRootSignature = g_root;
+        desc.CS = {blob->GetBufferPointer(), blob->GetBufferSize()};
+        result = g_device->CreateComputePipelineState(&desc, IID_PPV_ARGS(&g_pipeline));
+    }
+    release(blob);
+    release(errors);
+    return SUCCEEDED(result) || fail("préparation des mouvements", static_cast<unsigned long>(result));
+}
+
+ID3D12Resource* create_texture(UINT width, UINT height, DXGI_FORMAT format, D3D12_RESOURCE_FLAGS flags,
+                               D3D12_RESOURCE_STATES state) {
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    D3D12_RESOURCE_DESC desc{};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    desc.Width = width;
+    desc.Height = height;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = 1;
+    desc.Format = format;
+    desc.SampleDesc.Count = 1;
+    desc.Flags = flags;
+    ID3D12Resource* resource = nullptr;
+    g_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, state, nullptr, IID_PPV_ARGS(&resource));
+    return resource;
+}
+
+bool create_sized(const D3D12_RESOURCE_DESC& color) {
+    const UINT width = static_cast<UINT>(color.Width);
+    const UINT height = color.Height;
+    if (g_current.width == width && g_current.height == height) {
+        return true;
+    }
+    release(g_retired);
+    g_retired = g_current;
+    g_current = Sized{};
+    Sized sized;
+    sized.width = width;
+    sized.height = height;
+
+    constexpr auto kUav = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    sized.depth_copy = create_texture(width, height, DXGI_FORMAT_R24G8_TYPELESS, D3D12_RESOURCE_FLAG_NONE,
+                                      D3D12_RESOURCE_STATE_COPY_DEST);
+    sized.depth = create_texture(width, height, DXGI_FORMAT_R32_FLOAT, kUav, kRead);
+    sized.motion = create_texture(width, height, DXGI_FORMAT_R16G16_FLOAT, kUav, kRead);
+    sized.output = create_texture(width, height, color.Format, kUav, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    const D3D12_DESCRIPTOR_HEAP_DESC heap{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 3,
+                                          D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0};
+    g_device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&sized.heap));
+    if (!sized.depth_copy || !sized.depth || !sized.motion || !sized.output || !sized.heap) {
+        release(sized);
+        return fail("textures de travail", 0);
+    }
+
+    const UINT step = g_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    D3D12_CPU_DESCRIPTOR_HANDLE handle = sized.heap->GetCPUDescriptorHandleForHeapStart();
+    D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
+    srv.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+    srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    srv.Texture2D.MipLevels = 1;
+    g_device->CreateShaderResourceView(sized.depth_copy, &srv, handle);
+    handle.ptr += step;
+    g_device->CreateUnorderedAccessView(sized.depth, nullptr, nullptr, handle);
+    handle.ptr += step;
+    g_device->CreateUnorderedAccessView(sized.motion, nullptr, nullptr, handle);
+
+    ffxCreateBackendDX12Desc backend{};
+    backend.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_DX12;
+    backend.device = g_device;
+    ffxCreateContextDescUpscale create{};
+    create.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
+    create.header.pNext = &backend.header;
+    create.flags = FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE | FFX_UPSCALE_ENABLE_AUTO_EXPOSURE |
+                   FFX_UPSCALE_ENABLE_DEBUG_CHECKING;
+    create.maxRenderSize = {width, height};
+    create.maxUpscaleSize = {width, height};
+    create.fpMessage = &ffx_message;
+    const ffxReturnCode_t code = g_ffx.CreateContext(&sized.context, &create.header, nullptr);
+    if (code != FFX_API_RETURN_OK) {
+        sized.context = nullptr;
+        release(sized);
+        return fail("création du contexte FSR", code);
+    }
+    g_current = sized;
+    diag::log("FSR : contexte créé en %ux%u (Native AA)", width, height);
+    return true;
+}
+
+void create_timer() {
+    const D3D12_QUERY_HEAP_DESC queries{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, kTimings * 2, 0};
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_READBACK;
+    D3D12_RESOURCE_DESC desc{};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    desc.Width = kTimings * 2 * sizeof(UINT64);
+    desc.Height = 1;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = 1;
+    desc.SampleDesc.Count = 1;
+    desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    if (FAILED(g_device->CreateQueryHeap(&queries, IID_PPV_ARGS(&g_queries))) ||
+        FAILED(g_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST,
+                                                 nullptr, IID_PPV_ARGS(&g_times)))) {
+        release(g_queries);
+    }
+}
+
+void read_timing(UINT slot) {
+    const D3D12_RANGE range{slot * 2 * sizeof(UINT64), (slot * 2 + 2) * sizeof(UINT64)};
+    void* data = nullptr;
+    if (FAILED(g_times->Map(0, &range, &data))) {
+        return;
+    }
+    const UINT64* times = static_cast<const UINT64*>(data) + slot * 2;
+    const double ms = times[1] > times[0] ? 1000.0 * static_cast<double>(times[1] - times[0]) /
+                                                static_cast<double>(g_frequency)
+                                          : 0;
+    const D3D12_RANGE nothing{0, 0};
+    g_times->Unmap(0, &nothing);
+    if (ms <= 0 || ms > 100) {
+        return;
+    }
+    g_sum += ms;
+    g_worst = ms > g_worst ? ms : g_worst;
+    if (++g_samples == kReport) {
+        diag::log("FSR : coût %.2f ms en moyenne, %.2f ms au pire, sur %u images", g_sum / g_samples, g_worst,
+                  g_samples);
+        g_sum = g_worst = 0;
+        g_samples = 0;
+    }
+}
+
+D3D12_RESOURCE_BARRIER transition(ID3D12Resource* resource, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after,
+                                  UINT subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES) {
+    D3D12_RESOURCE_BARRIER barrier{};
+    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    barrier.Transition.pResource = resource;
+    barrier.Transition.Subresource = subresource;
+    barrier.Transition.StateBefore = before;
+    barrier.Transition.StateAfter = after;
+    return barrier;
+}
+
+void prepare_inputs(const Inputs& in, const Sized& sized) {
+    ID3D12GraphicsCommandList* list = in.list;
+    // Plan 0 (profondeur) seul : le stencil ne sert pas.
+    D3D12_RESOURCE_BARRIER barrier = transition(in.depth, in.depth_state, D3D12_RESOURCE_STATE_COPY_SOURCE, 0);
+    list->ResourceBarrier(1, &barrier);
+    D3D12_TEXTURE_COPY_LOCATION target{};
+    target.pResource = sized.depth_copy;
+    target.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    D3D12_TEXTURE_COPY_LOCATION source = target;
+    source.pResource = in.depth;
+    list->CopyTextureRegion(&target, 0, 0, 0, &source, nullptr);
+    barrier = transition(in.depth, D3D12_RESOURCE_STATE_COPY_SOURCE, in.depth_state, 0);
+    list->ResourceBarrier(1, &barrier);
+
+    constexpr auto kUav = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+    const D3D12_RESOURCE_BARRIER before[] = {
+        transition(sized.depth_copy, D3D12_RESOURCE_STATE_COPY_DEST, kRead, 0),
+        transition(sized.depth, kRead, kUav),
+        transition(sized.motion, kRead, kUav),
+    };
+    list->ResourceBarrier(3, before);
+
+    Constants constants{};
+    if (in.camera.continuous) {
+        std::memcpy(constants.reprojection, in.camera.reprojection, sizeof(constants.reprojection));
+    }
+    constants.size[0] = static_cast<float>(sized.width);
+    constants.size[1] = static_cast<float>(sized.height);
+    constants.jitter[0] = in.jitter_x;
+    constants.jitter[1] = in.jitter_y;
+    constants.moving = in.camera.continuous ? 1 : 0;
+    ID3D12DescriptorHeap* heap = sized.heap;
+    list->SetDescriptorHeaps(1, &heap);
+    list->SetComputeRootSignature(g_root);
+    list->SetPipelineState(g_pipeline);
+    list->SetComputeRoot32BitConstants(0, kConstants, &constants, 0);
+    list->SetComputeRootDescriptorTable(1, heap->GetGPUDescriptorHandleForHeapStart());
+    list->Dispatch((sized.width + 7) / 8, (sized.height + 7) / 8, 1);
+
+    const D3D12_RESOURCE_BARRIER after[] = {
+        transition(sized.depth_copy, kRead, D3D12_RESOURCE_STATE_COPY_DEST, 0),
+        transition(sized.depth, kUav, kRead),
+        transition(sized.motion, kUav, kRead),
+    };
+    list->ResourceBarrier(3, after);
+}
+
+}  // namespace
+
+void set_library(const std::wstring& path) {
+    const std::lock_guard lock(g_mutex);
+    g_library = path;
+}
+
+bool dispatch(const Inputs& in) {
+    const std::lock_guard lock(g_mutex);
+    if (g_failed || !in.list || !in.color || !in.depth) {
+        return false;
+    }
+    if (g_device == nullptr && FAILED(in.list->GetDevice(IID_PPV_ARGS(&g_device)))) {
+        return false;
+    }
+    const D3D12_RESOURCE_DESC color = in.color->GetDesc();
+    const D3D12_RESOURCE_DESC depth = in.depth->GetDesc();
+    if (color.Format != DXGI_FORMAT_R11G11B10_FLOAT || color.MipLevels != 1 || color.SampleDesc.Count != 1 ||
+        depth.Width != color.Width || depth.Height != color.Height ||
+        (depth.Format != DXGI_FORMAT_D24_UNORM_S8_UINT && depth.Format != DXGI_FORMAT_R24G8_TYPELESS)) {
+        return false;
+    }
+    if (!create_shared() || !create_sized(color)) {
+        return false;
+    }
+    const Sized& sized = g_current;
+    if (g_frequency && !g_queries) {
+        create_timer();
+    }
+    const bool timed = g_frequency && g_queries;
+    const UINT slot = static_cast<UINT>(g_count % kTimings);
+    if (timed) {
+        if (g_count >= kTimings) {
+            read_timing(slot);
+        }
+        ++g_count;
+        in.list->EndQuery(g_queries, D3D12_QUERY_TYPE_TIMESTAMP, slot * 2);
+    }
+    prepare_inputs(in, sized);
+
+    D3D12_RESOURCE_BARRIER barrier = transition(in.color, in.color_state, kRead);
+    in.list->ResourceBarrier(1, &barrier);
+
+    ffxDispatchDescUpscale desc{};
+    desc.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
+    desc.commandList = in.list;
+    desc.color = ffxApiGetResourceDX12(in.color, FFX_API_RESOURCE_STATE_COMPUTE_READ);
+    desc.depth = ffxApiGetResourceDX12(sized.depth, FFX_API_RESOURCE_STATE_COMPUTE_READ);
+    desc.motionVectors = ffxApiGetResourceDX12(sized.motion, FFX_API_RESOURCE_STATE_COMPUTE_READ);
+    desc.output = ffxApiGetResourceDX12(sized.output, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
+    desc.jitterOffset = {in.jitter_x, in.jitter_y};
+    desc.motionVectorScale = {1, 1};  // déjà en pixels
+    desc.renderSize = {sized.width, sized.height};
+    desc.upscaleSize = {sized.width, sized.height};
+    desc.frameTimeDelta = in.frame_ms;
+    desc.preExposure = 1;
+    desc.reset = in.reset || !in.camera.continuous;
+    desc.cameraNear = in.camera.near_plane;
+    desc.cameraFar = in.camera.far_plane;
+    desc.cameraFovAngleVertical = in.camera.fov_y;
+    desc.viewSpaceToMetersFactor = 1;
+    const ffxReturnCode_t code = g_ffx.Dispatch(&g_current.context, &desc.header);
+    if (code != FFX_API_RETURN_OK) {
+        // La scène n'a pas été touchée : on lui rend son état.
+        barrier = transition(in.color, kRead, in.color_state);
+        in.list->ResourceBarrier(1, &barrier);
+        fail("lancement de FSR", code);
+        return true;  // des commandes ont été enregistrées : l'appelant doit rebrancher
+    }
+
+    const D3D12_RESOURCE_BARRIER to_copy[] = {
+        transition(sized.output, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE),
+        transition(in.color, kRead, D3D12_RESOURCE_STATE_COPY_DEST),
+    };
+    in.list->ResourceBarrier(2, to_copy);
+    in.list->CopyResource(in.color, sized.output);
+    const D3D12_RESOURCE_BARRIER back[] = {
+        transition(sized.output, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+        transition(in.color, D3D12_RESOURCE_STATE_COPY_DEST, in.color_state),
+    };
+    in.list->ResourceBarrier(2, back);
+    if (timed) {
+        in.list->EndQuery(g_queries, D3D12_QUERY_TYPE_TIMESTAMP, slot * 2 + 1);
+        in.list->ResolveQueryData(g_queries, D3D12_QUERY_TYPE_TIMESTAMP, slot * 2, 2, g_times,
+                                  slot * 2 * sizeof(UINT64));
+    }
+    return true;
+}
+
+void set_timestamp_frequency(UINT64 ticks_per_second) {
+    const std::lock_guard lock(g_mutex);
+    g_frequency = ticks_per_second;
+}
+
+bool failed() {
+    const std::lock_guard lock(g_mutex);
+    return g_failed;
+}
+
+void shutdown() {
+    const std::lock_guard lock(g_mutex);
+    release(g_retired);
+    release(g_current);
+    release(g_pipeline);
+    release(g_root);
+    release(g_queries);
+    release(g_times);
+    release(g_device);
+    g_count = 0;
+    g_failed = false;
+}
+
+}  // namespace fsr

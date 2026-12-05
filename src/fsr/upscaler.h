@@ -1,0 +1,44 @@
+// FSR 3.1 en Native AA, enregistré dans la command list du jeu : prépare la profondeur et les vecteurs
+// de mouvement, lance FSR sur la scène, puis recopie le résultat dans la texture de scène.
+//
+// Remplace le tas de descripteurs, le pipeline et la signature racine de calcul : à l'appelant de les
+// rebrancher (list_state::restore), et de poser un list_state::Ours autour de l'appel.
+#pragma once
+
+#include <d3d12.h>
+
+#include <string>
+
+#include "camera/camera.h"
+
+namespace fsr {
+
+struct Inputs {
+    ID3D12GraphicsCommandList* list;
+    ID3D12Resource* color;  // scène R11G11B10F, avant bloom ; reçoit le résultat
+    D3D12_RESOURCE_STATES color_state;
+    ID3D12Resource* depth;  // D24S8 de la scène, non inversée
+    D3D12_RESOURCE_STATES depth_state;
+    float jitter_x;  // en pixels, vers la droite et vers le bas
+    float jitter_y;
+    camera::Motion camera;
+    float frame_ms;
+    bool reset;  // oublier les images précédentes
+};
+
+// Chemin complet de amd_fidelityfx_dx12.dll.
+void set_library(const std::wstring& path);
+
+// Faux : rien n'a été enregistré (bibliothèque absente, échec de création) ; la scène est intacte.
+bool dispatch(const Inputs& inputs);
+
+// Fréquence des horodatages de la file du jeu, pour journaliser le coût. Zéro : pas de mesure.
+void set_timestamp_frequency(UINT64 ticks_per_second);
+
+// Vrai après un échec définitif : FSR ne sera plus lancé.
+bool failed();
+
+// Libère tout. La carte graphique doit avoir fini.
+void shutdown();
+
+}  // namespace fsr

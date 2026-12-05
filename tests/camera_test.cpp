@@ -37,6 +37,24 @@ camera::Block make_block(float x) {
 }  // namespace
 
 int main() {
+    {
+        camera::Motion motion;
+        CHECK(!camera::recording_motion(motion));  // rien vu
+        camera::submit(make_block(0));
+        CHECK(camera::recording_motion(motion) && !motion.continuous);
+        CHECK(std::fabs(motion.near_plane - 0.1f) < 1e-3f && motion.far_plane > 1000);
+        CHECK(std::fabs(motion.fov_y - 2 * std::atan(1 / 2.1448f)) < 1e-4f);
+        camera::end_frame();
+        camera::submit(make_block(0.5f));
+        CHECK(camera::recording_motion(motion) && motion.continuous);
+        camera::end_frame();
+        camera::submit(make_block(50));  // saut : changement de plan
+        CHECK(camera::recording_motion(motion) && !motion.continuous);
+        // Deux présentations sans caméra : la suite du test repart de zéro.
+        camera::end_frame();
+        camera::end_frame();
+        camera::end_frame();
+    }
     const camera::Block still = make_block(0);
     camera::Block parsed;
     CHECK(camera::parse(&still, sizeof(still), parsed));

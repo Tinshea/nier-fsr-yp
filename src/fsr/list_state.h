@@ -1,0 +1,46 @@
+// Mémorise ce que le jeu a branché sur une command list (tas de descripteurs, pipeline, signatures et
+// paramètres racine) pour le rebrancher après notre passage et celui de FSR, qui les remplacent.
+#pragma once
+
+#include <d3d12.h>
+
+namespace list_state {
+
+// Les fonctions de command list, telles que le jeu les appellerait sans nous.
+struct Calls {
+    void(STDMETHODCALLTYPE* heaps)(ID3D12GraphicsCommandList*, UINT, ID3D12DescriptorHeap* const*);
+    void(STDMETHODCALLTYPE* pipeline)(ID3D12GraphicsCommandList*, ID3D12PipelineState*);
+    void(STDMETHODCALLTYPE* signature[2])(ID3D12GraphicsCommandList*, ID3D12RootSignature*);
+    void(STDMETHODCALLTYPE* table[2])(ID3D12GraphicsCommandList*, UINT, D3D12_GPU_DESCRIPTOR_HANDLE);
+    void(STDMETHODCALLTYPE* constants[2])(ID3D12GraphicsCommandList*, UINT, UINT, const void*, UINT);
+    void(STDMETHODCALLTYPE* cbv[2])(ID3D12GraphicsCommandList*, UINT, D3D12_GPU_VIRTUAL_ADDRESS);
+    void(STDMETHODCALLTYPE* srv[2])(ID3D12GraphicsCommandList*, UINT, D3D12_GPU_VIRTUAL_ADDRESS);
+    void(STDMETHODCALLTYPE* uav[2])(ID3D12GraphicsCommandList*, UINT, D3D12_GPU_VIRTUAL_ADDRESS);
+};
+
+// Indice des paires de Calls et des fonctions ci-dessous.
+enum Bind : unsigned { kCompute = 0, kGraphics = 1 };
+
+// Tant qu'un objet de ce type existe sur ce thread, les appels observés sont les nôtres : ignorés.
+class Ours {
+public:
+    Ours();
+    ~Ours();
+    Ours(const Ours&) = delete;
+    Ours& operator=(const Ours&) = delete;
+};
+
+void on_reset(const void* list, ID3D12PipelineState* pipeline);
+void on_heaps(const void* list, UINT count, ID3D12DescriptorHeap* const* heaps);
+void on_pipeline(const void* list, ID3D12PipelineState* pipeline);
+void on_signature(const void* list, Bind bind, ID3D12RootSignature* signature);
+void on_table(const void* list, Bind bind, UINT root, D3D12_GPU_DESCRIPTOR_HANDLE handle);
+void on_constants(const void* list, Bind bind, UINT root, UINT count, const void* data, UINT offset);
+void on_cbv(const void* list, Bind bind, UINT root, D3D12_GPU_VIRTUAL_ADDRESS address);
+void on_srv(const void* list, Bind bind, UINT root, D3D12_GPU_VIRTUAL_ADDRESS address);
+void on_uav(const void* list, Bind bind, UINT root, D3D12_GPU_VIRTUAL_ADDRESS address);
+
+// Rebranche sur `list` tout ce qui a été observé depuis son dernier Reset.
+void restore(ID3D12GraphicsCommandList* list, const Calls& calls);
+
+}  // namespace list_state

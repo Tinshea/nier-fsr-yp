@@ -39,6 +39,20 @@ CHECK_SLOT(ID3D12GraphicsCommandList, ClearDepthStencilView, kListClearDepthSten
 CHECK_SLOT(ID3D12GraphicsCommandList, ClearRenderTargetView, kListClearRenderTargetView);
 CHECK_SLOT(ID3D12GraphicsCommandList, BeginEvent, kListBeginEvent);
 CHECK_SLOT(ID3D12GraphicsCommandList, ExecuteIndirect, kListExecuteIndirect);
+CHECK_SLOT(ID3D12GraphicsCommandList, SetPipelineState, kListSetPipelineState);
+CHECK_SLOT(ID3D12GraphicsCommandList, SetDescriptorHeaps, kListSetDescriptorHeaps);
+CHECK_SLOT(ID3D12GraphicsCommandList, SetComputeRootSignature, kListSetComputeRootSignature);
+CHECK_SLOT(ID3D12GraphicsCommandList, SetGraphicsRootSignature, kListSetGraphicsRootSignature);
+CHECK_SLOT(ID3D12GraphicsCommandList, SetComputeRootDescriptorTable, kListSetComputeRootTable);
+CHECK_SLOT(ID3D12GraphicsCommandList, SetGraphicsRootDescriptorTable, kListSetGraphicsRootTable);
+CHECK_SLOT(ID3D12GraphicsCommandList, SetComputeRoot32BitConstant, kListSetComputeRootConstant);
+CHECK_SLOT(ID3D12GraphicsCommandList, SetGraphicsRoot32BitConstant, kListSetGraphicsRootConstant);
+CHECK_SLOT(ID3D12GraphicsCommandList, SetComputeRoot32BitConstants, kListSetComputeRootConstants);
+CHECK_SLOT(ID3D12GraphicsCommandList, SetGraphicsRoot32BitConstants, kListSetGraphicsRootConstants);
+CHECK_SLOT(ID3D12GraphicsCommandList, SetComputeRootShaderResourceView, kListSetComputeRootSrv);
+CHECK_SLOT(ID3D12GraphicsCommandList, SetGraphicsRootShaderResourceView, kListSetGraphicsRootSrv);
+CHECK_SLOT(ID3D12GraphicsCommandList, SetComputeRootUnorderedAccessView, kListSetComputeRootUav);
+CHECK_SLOT(ID3D12GraphicsCommandList, SetGraphicsRootUnorderedAccessView, kListSetGraphicsRootUav);
 
 CHECK_SLOT(IDXGIFactory, CreateSwapChain, kFactoryCreateSwapChain);
 CHECK_SLOT(IDXGIFactory2, CreateSwapChainForHwnd, kFactoryCreateSwapChainForHwnd);

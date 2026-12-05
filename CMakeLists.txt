@@ -23,7 +23,17 @@ add_library(nier_fsr SHARED
     src/camera/camera.cpp
     src/view/debug_view.cpp
     src/menu/menu.cpp
-    src/fsr/jitter.cpp)
+    src/fsr/jitter.cpp
+    src/fsr/list_state.cpp
+    src/fsr/list_hooks.cpp
+    src/fsr/upscaler.cpp
+    src/fsr/control.cpp)
+# En-têtes FidelityFX (tools/fetch_ffx.py). La DLL est chargée à l'exécution.
+set(FFX_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ffx-1.1.4")
+if(NOT EXISTS "${FFX_DIR}/ffx-api/include/ffx_api/ffx_api.h")
+    message(FATAL_ERROR "FidelityFX absent : python -I tools/fetch_ffx.py")
+endif()
+target_include_directories(nier_fsr SYSTEM PRIVATE "${FFX_DIR}/ffx-api/include/ffx_api")
 target_link_libraries(nier_fsr PRIVATE d3dcompiler d3d12)
 target_include_directories(nier_fsr PRIVATE src)
 target_compile_definitions(nier_fsr PRIVATE NIER_FSR_VERSION="${PROJECT_VERSION}")
@@ -62,6 +72,18 @@ add_executable(menu_test tests/menu_test.cpp src/menu/menu.cpp src/diag/log.cpp)
 target_include_directories(menu_test PRIVATE src)
 add_test(NAME menu COMMAND menu_test ${NAMS_EXE})
 set_tests_properties(menu PROPERTIES RESOURCE_LOCK log)
+
+add_executable(list_state_test tests/list_state_test.cpp src/fsr/list_state.cpp)
+target_include_directories(list_state_test PRIVATE src)
+add_test(NAME list_state COMMAND list_state_test)
+
+# FSR réel sur la carte graphique, hors jeu.
+add_executable(upscaler_test tests/upscaler_test.cpp src/fsr/upscaler.cpp src/diag/log.cpp)
+target_include_directories(upscaler_test PRIVATE src)
+target_include_directories(upscaler_test SYSTEM PRIVATE "${FFX_DIR}/ffx-api/include/ffx_api")
+target_link_libraries(upscaler_test PRIVATE d3d12 dxgi d3dcompiler)
+add_test(NAME upscaler COMMAND upscaler_test "${FFX_DIR}/PrebuiltSignedDLL/amd_fidelityfx_dx12.dll")
+set_tests_properties(upscaler PROPERTIES RESOURCE_LOCK log)
 
 add_executable(jitter_test tests/jitter_test.cpp src/fsr/jitter.cpp)
 target_include_directories(jitter_test PRIVATE src)
