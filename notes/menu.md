@@ -39,3 +39,10 @@ enregistrements de fin de programme).
 `nier_fsr` (« FSR ») et `nier_fsr4` (« FSR 4 », Off = FSR 3.1). Le compteur d'identifiants de NAMS
 avance de 2. Réglages : `nier_fsr.settings.json` = `{"fsr": true, "fsr4": true}` ; clé absente = true.
 Affichage et changement vérifiés en jeu.
+
+## Listes et page complète (2026-12-05)
+
+- Fiche de type liste : `+00` = 1, `+08` = nombre de choix ; « lire » renvoie le numéro du choix ;
+  libellés dans `[clé.labels]` (`all = [...]`).
+- Notre page : FSR, FSR 4, FSR Sharpness (0 à 100 %), puis la fiche `render_scale` de NAMS (`0x8048d0`)
+  réutilisée telle quelle : c'est NAMS qui l'enregistre. Plus de fichier `nier_fsr_nettete.txt`.

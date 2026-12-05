@@ -133,9 +133,10 @@ int wmain(int argc, wchar_t** argv) {
     const std::uint16_t ids_before = *reinterpret_cast<const std::uint16_t*>(base + 0x930b60);
 
     CHECK(menu::install(base));
-    CHECK(*reinterpret_cast<const std::uint16_t*>(base + 0x930b60) == ids_before + 2);
+    CHECK(*reinterpret_cast<const std::uint16_t*>(base + 0x930b60) == ids_before + 3);
     CHECK(find_text(base, "nier_fsr") != nullptr);
     CHECK(find_text(base, "nier_fsr4") != nullptr);
+    CHECK(find_text(base, "nier_sharpness") != nullptr);
     CHECK(find_text(base, "fxaa") != nullptr);
     CHECK(*reinterpret_cast<std::uint32_t*>(base + 0x808648) == 0);
     CHECK(*reinterpret_cast<void**>(base + 0x808590) != page_before);
@@ -152,6 +153,28 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(added.find("[nier_fsr]") != std::string::npos);
     CHECK(added.find("[nier_fsr4]") != std::string::npos);
     CHECK(added.find("name.fr = \"FSR 4\"") != std::string::npos);
+    CHECK(added.find("[nier_sharpness.labels]\nall = [\"0%\"") != std::string::npos);
+
+    // La page contient les 4 lignes de NAMS, les 3 nôtres et son échelle de rendu.
+    struct Item {
+        const std::uint8_t* row;
+        const void* const* vtable;
+    };
+    struct RowList {
+        std::size_t capacity;
+        Item* items;
+        std::size_t count;
+    } list{};
+    (*reinterpret_cast<void* (**)(RowList*)>(base + 0x808590))(&list);
+    CHECK(list.count == 8);
+    CHECK(list.items[0].row == base + 0x804be8);
+    CHECK(list.items[7].row == base + 0x8048d0);
+    // La ligne de netteté est une liste de 5 choix, à 50 % par défaut.
+    const std::uint8_t* sharp = list.items[6].row;
+    CHECK(*reinterpret_cast<const std::uint64_t*>(sharp) == 1);
+    CHECK(*reinterpret_cast<const std::uint64_t*>(sharp + 8) == 5);
+    const auto get = *reinterpret_cast<std::uint32_t (* const*)(const void*)>(sharp + 0x20);
+    CHECK(get(nullptr) == 2 && menu::sharpness() == 0.5f);
 
     // Les libellés complets sont écrits à côté, pour les valider avec un lecteur TOML.
     std::FILE* file = nullptr;

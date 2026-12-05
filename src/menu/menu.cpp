@@ -34,20 +34,29 @@ constexpr std::size_t kRowSize = 0x50;
 constexpr std::size_t kOriginalRows = 4;
 constexpr std::size_t kVtableSize = 10;
 
-// Nos lignes, ajoutées sous celles de NAMS. Chacune est un On/Off.
+// Nos lignes, ajoutées sous celles de NAMS : On/Off, ou liste de choix.
 struct Setting {
-    const char* key;  // clé du libellé
+    const char* key;  // clé du libellé, et nom dans nier_fsr.settings.json
     const char* name;
     const char* help_english;
     const char* help_french;
+    const char* labels;       // choix d'une liste, au format TOML ; nul pour un On/Off
+    std::uint32_t choices;    // nombre de choix
+    std::uint32_t standard;   // choix par défaut (On/Off : 0 = On)
 };
 
-constexpr std::size_t kOurRows = 2;
+constexpr std::size_t kOurRows = 3;
 constexpr Setting kSettings[kOurRows] = {
-    {"nier_fsr", "FSR", "AMD FSR anti-aliasing from the nier_fsr plugin (in development).",
-     "Anticrénelage AMD FSR du plugin nier_fsr (en cours de développement)."},
-    {"nier_fsr4", "FSR 4", "On: FSR 4. Off: FSR 3.1, cheaper.", "On : FSR 4. Off : FSR 3.1, moins coûteux."},
+    {"nier_fsr", "FSR", "AMD FSR anti-aliasing and upscaling from the nier_fsr plugin.",
+     "Anticrénelage et agrandissement AMD FSR du plugin nier_fsr.", nullptr, 2, 0},
+    {"nier_fsr4", "FSR 4", "On: FSR 4. Off: FSR 3.1, cheaper.", "On : FSR 4. Off : FSR 3.1, moins coûteux.",
+     nullptr, 2, 0},
+    {"nier_sharpness", "FSR Sharpness", "Detail sharpening applied by FSR.",
+     "Renforcement des détails appliqué par FSR.", R"(["0%", "25%", "50%", "75%", "100%"])", 5, 2},
 };
+// Dernière ligne de la page : l'« Échelle de rendu » de NAMS elle-même (qualité de l'agrandissement FSR).
+constexpr std::size_t kRenderScaleRow = 0x8048d0;
+constexpr std::size_t kPageRows = kOriginalRows + kOurRows + 1;
 
 struct RowList {
     std::size_t capacity;
@@ -84,14 +93,16 @@ struct Visited {
 using RegisterPage = void (*)(const Page* page, Visited* visited);
 
 std::uint8_t* g_base = nullptr;
-alignas(8) std::uint8_t g_rows[kOriginalRows + kOurRows][kRowSize];
+alignas(8) std::uint8_t g_rows[kPageRows][kRowSize];
 const void* g_vtable[kOurRows][kVtableSize];
-std::atomic<bool> g_values[kOurRows] = {true, true};  // FSR actif, version 4
+// Numéro du choix de chaque ligne.
+std::atomic<std::uint32_t> g_values[kOurRows] = {kSettings[0].standard, kSettings[1].standard, kSettings[2].standard};
 
 std::wstring settings_path() {
     return diag::directory() + L"nier_fsr.settings.json";
 }
 
+// Dans le fichier, un On/Off s'écrit true/false et une liste par le numéro du choix.
 void load_value() {
     std::FILE* file = nullptr;
     if (_wfopen_s(&file, settings_path().c_str(), L"rb") != 0 || file == nullptr) {
@@ -100,16 +111,19 @@ void load_value() {
     char text[256] = {};
     std::fread(text, 1, sizeof(text) - 1, file);
     std::fclose(file);
-    // Valeurs absentes : On.
-    const char* const names[kOurRows] = {"\"fsr\"", "\"fsr4\""};
     for (std::size_t i = 0; i < kOurRows; ++i) {
-        const char* found = std::strstr(text, names[i]);
+        const std::string name = std::string("\"") + (kSettings[i].key + 5) + "\"";  // sans « nier_ »
+        const char* found = std::strstr(text, name.c_str());
         if (found == nullptr) {
-            continue;
+            continue;  // valeur absente : choix par défaut
         }
-        found += std::strlen(names[i]);
+        found += name.size();
         found += std::strspn(found, " :\t\r\n");
-        g_values[i] = std::strncmp(found, "false", 5) != 0;
+        if (kSettings[i].labels == nullptr) {
+            g_values[i] = std::strncmp(found, "false", 5) == 0 ? 1u : 0u;
+        } else if (*found >= '0' && static_cast<std::uint32_t>(*found - '0') < kSettings[i].choices) {
+            g_values[i] = static_cast<std::uint32_t>(*found - '0');
+        }
     }
 }
 
@@ -119,25 +133,28 @@ void save_value() {
         diag::log("menu : impossible d'écrire nier_fsr.settings.json");
         return;
     }
-    std::fprintf(file, "{\"fsr\": %s, \"fsr4\": %s}\n", g_values[0] ? "true" : "false",
-                 g_values[1] ? "true" : "false");
+    std::fprintf(file, "{\"fsr\": %s, \"fsr4\": %s, \"sharpness\": %u}\n", g_values[0] == 0 ? "true" : "false",
+                 g_values[1] == 0 ? "true" : "false", g_values[2].load());
     std::fclose(file);
 }
 
 // Fonctions appelées par NAMS (convention x64 de Windows).
-// La valeur est un numéro de choix dans la liste « On, Off » : 0 = On, 1 = Off. NAMS ne dit pas quelle
+// La valeur est un numéro de choix ; pour la liste « On, Off » : 0 = On, 1 = Off. NAMS ne dit pas quelle
 // ligne il lit : une paire de fonctions par ligne.
 template <std::size_t row>
 std::uint32_t row_get(const void* /*config*/) {
-    return g_values[row] ? 0u : 1u;
+    return g_values[row];
 }
 
 // Remplace la méthode « écrire » de NAMS, pour que rien ne soit ajouté à ses fichiers de réglages.
 template <std::size_t row>
 void row_set(const void* /*record*/, std::uint32_t value) {
-    g_values[row] = value == 0;
+    if (value >= kSettings[row].choices) {
+        return;
+    }
+    g_values[row] = value;
     save_value();
-    diag::log("menu : %s réglé sur %s", kSettings[row].name, value == 0 ? "On" : "Off");
+    diag::log("menu : %s réglé sur le choix %u", kSettings[row].name, value);
 }
 
 const void* row_blocker(const void* /*row*/) {
@@ -150,15 +167,16 @@ bool row_available(const void* /*row*/) {
 
 void* build_page(RowList* out) {
     const auto build = reinterpret_cast<BuildRows>(g_base + kBuildRows);
-    build(out, g_rows, g_rows + kOriginalRows + kOurRows);
-    if (out->count == kOriginalRows + kOurRows) {
-        // Les lignes d'origine restent les fiches de NAMS ; seules les dernières sont les nôtres.
+    build(out, g_rows, g_rows + kPageRows);
+    if (out->count == kPageRows) {
+        // Les lignes d'origine restent les fiches de NAMS, comme l'échelle de rendu ajoutée à la fin.
         for (std::size_t i = 0; i < kOriginalRows; ++i) {
             out->items[i].row = g_base + kRows + i * kRowSize;
         }
         for (std::size_t i = 0; i < kOurRows; ++i) {
             out->items[kOriginalRows + i].vtable = g_vtable[i];
         }
+        out->items[kPageRows - 1].row = g_base + kRenderScaleRow;
     }
     return out;
 }
@@ -210,7 +228,10 @@ bool matches(std::uint8_t* base) {
     std::size_t first_length = 0;
     std::memcpy(&first_row, base + kRows + 0x10, 8);
     std::memcpy(&first_length, base + kRows + 0x18, 8);
-    return std::memcmp(base + kBuildRows, build_prologue, sizeof(build_prologue)) == 0 &&
+    const char* scale_row = nullptr;
+    std::memcpy(&scale_row, base + kRenderScaleRow + 0x10, 8);
+    return std::memcmp(scale_row, "render_scale", 12) == 0 &&
+           std::memcmp(base + kBuildRows, build_prologue, sizeof(build_prologue)) == 0 &&
            std::memcmp(base + kRegisterPage, register_prologue, sizeof(register_prologue)) == 0 &&
            std::memcmp(base + kTextsLea, lea, sizeof(lea)) == 0 &&
            relative_target(base + kTextsLea, 7) == base + kTexts &&
@@ -250,6 +271,9 @@ bool add_texts(std::uint8_t* base) {
             added += std::string("name.") + language + " = \"" + setting.name + "\"\n";
             added += std::string("help.") + language + " = \"" +
                      (french ? setting.help_french : setting.help_english) + "\"\n";
+        }
+        if (setting.labels != nullptr) {
+            added += std::string("\n[") + setting.key + ".labels]\nall = " + setting.labels + "\n";
         }
     }
     const std::size_t total = kTextsSize + added.size();
@@ -312,8 +336,8 @@ bool install(std::uint8_t* base) {
     }
     using Get = std::uint32_t (*)(const void*);
     using Set = void (*)(const void*, std::uint32_t);
-    const Get gets[kOurRows] = {&row_get<0>, &row_get<1>};
-    const Set sets[kOurRows] = {&row_set<0>, &row_set<1>};
+    const Get gets[kOurRows] = {&row_get<0>, &row_get<1>, &row_get<2>};
+    const Set sets[kOurRows] = {&row_set<0>, &row_set<1>, &row_set<2>};
     for (std::size_t i = 0; i < kOurRows; ++i) {
         std::uint8_t* ours = g_rows[kOriginalRows + i];
         std::memcpy(ours, base + kRows, kRowSize);
@@ -322,6 +346,12 @@ bool install(std::uint8_t* base) {
         std::memcpy(ours + 0x10, &key, 8);
         std::memcpy(ours + 0x18, &key_length, 8);
         std::memcpy(ours + 0x20, &gets[i], 8);
+        if (kSettings[i].labels != nullptr) {
+            const std::uint64_t list = 1;  // type « liste », suivi du nombre de choix
+            const std::uint64_t choices = kSettings[i].choices;
+            std::memcpy(ours + 0x00, &list, 8);
+            std::memcpy(ours + 0x08, &choices, 8);
+        }
         // Numéro de libellé encore à attribuer (état 3) : surtout pas celui de FXAA, copié avec sa fiche.
         const std::uint64_t no_text_id = 3;
         std::memcpy(ours + 0x48, &no_text_id, 8);
@@ -331,6 +361,9 @@ bool install(std::uint8_t* base) {
         g_vtable[i][8] = reinterpret_cast<const void*>(&row_blocker);
         g_vtable[i][9] = reinterpret_cast<const void*>(&row_available);
     }
+
+    // Place de la ligne partagée dans la liste construite ; son contenu vient ensuite de la fiche de NAMS.
+    std::memcpy(g_rows[kPageRows - 1], base + kRenderScaleRow, kRowSize);
 
     const auto page = &build_page;
     if (!add_texts(base) || !write(base + kPagePointer, &page, sizeof(page), PAGE_READWRITE)) {
@@ -346,17 +379,22 @@ bool install(std::uint8_t* base) {
         Visited visited{0, 8, 0};
         reinterpret_cast<RegisterPage>(base + kRegisterPage)(&ours_only, &visited);
     }
-    diag::log("menu : réglages ajoutés à la page Anticrénelage (FSR %s, FSR 4 %s, menu %s)",
-              g_values[0] ? "On" : "Off", g_values[1] ? "On" : "Off", built ? "déjà construit" : "pas encore construit");
+    diag::log("menu : réglages ajoutés à la page Anticrénelage (FSR %s, FSR 4 %s, netteté %u/4, menu %s)",
+              fsr_enabled() ? "On" : "Off", fsr4_enabled() ? "On" : "Off", g_values[2].load(),
+              built ? "déjà construit" : "pas encore construit");
     return true;
 }
 
 bool fsr_enabled() {
-    return g_values[0];
+    return g_values[0] == 0;
 }
 
 bool fsr4_enabled() {
-    return g_values[1];
+    return g_values[1] == 0;
+}
+
+float sharpness() {
+    return static_cast<float>(g_values[2]) / static_cast<float>(kSettings[2].choices - 1);
 }
 
 }  // namespace menu
