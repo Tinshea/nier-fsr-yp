@@ -1,0 +1,631 @@
+#include "capture/frame_graph.h"
+
+#include "capture/dump.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <cstdarg>
+#include <cstdio>
+#include <mutex>
+#include <shared_mutex>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "diag/log.h"
+#include "hooks/patch.h"
+#include "hooks/slots.h"
+
+namespace capture {
+namespace {
+
+namespace slot = hooks::slot;
+
+// Nombre d'images relevées par déclenchement.
+constexpr int kCapturedFrames = 2;
+
+// Images attendues avant de lire les copies : la carte graphique a alors terminé.
+constexpr int kReadbackDelay = 20;
+
+struct Texture {
+    std::string name;  // "T012 2560x1440 R11G11B10F"
+    D3D12_RESOURCE_DESC desc{};
+    dump::Role role = dump::Role::None;
+    ID3D12Resource* paired_depth = nullptr;  // profondeur liée à la passe qui écrit le R32F
+};
+
+std::shared_mutex g_registry_mutex;
+std::unordered_map<const void*, Texture> g_resources;
+ID3D12Device* g_device = nullptr;
+UINT g_width = 0;  // taille de la swap chain
+UINT g_height = 0;
+int g_readback_wait = 0;
+std::unordered_map<SIZE_T, const void*> g_views;           // descripteur RTV/DSV -> ressource
+int g_next_resource = 0;
+UINT g_rtv_increment = 0;
+
+enum class State { Idle, Armed, Writing };
+std::atomic<State> g_state{State::Idle};
+
+// Contenu d'une command list pendant une capture.
+struct ListLog {
+    std::vector<std::string> lines;
+    std::string pass;
+    unsigned draws = 0;
+    unsigned dispatches = 0;
+    unsigned indirect = 0;
+};
+
+std::mutex g_lists_mutex;
+std::unordered_map<const void*, ListLog> g_lists;
+std::string g_report;
+int g_frames_left = 0;
+int g_capture_index = 0;
+
+std::string text(const char* format, ...) {
+    char buffer[512];
+    va_list args;
+    va_start(args, format);
+    std::vsnprintf(buffer, sizeof(buffer), format, args);
+    va_end(args);
+    return buffer;
+}
+
+const char* format_name(DXGI_FORMAT format) {
+    switch (static_cast<int>(format)) {
+        case 10: return "RGBA16F";
+        case 11: return "RGBA16_UNORM";
+        case 16: return "RG32F";
+        case 19: return "R32G8X24";
+        case 24: return "RGB10A2";
+        case 26: return "R11G11B10F";
+        case 27: return "RGBA8_TYPELESS";
+        case 28: return "RGBA8";
+        case 29: return "RGBA8_SRGB";
+        case 34: return "RG16F";
+        case 35: return "RG16_UNORM";
+        case 37: return "RG16_SNORM";
+        case 39: return "R32_TYPELESS";
+        case 40: return "D32F";
+        case 41: return "R32F";
+        case 44: return "R24G8_TYPELESS";
+        case 45: return "D24S8";
+        case 54: return "R16F";
+        case 61: return "R8";
+        case 87: return "BGRA8";
+        default: return nullptr;
+    }
+}
+
+std::string describe_desc(const D3D12_RESOURCE_DESC& desc) {
+    const char* name = format_name(desc.Format);
+    return text("%llux%u %s", desc.Width, desc.Height,
+                name ? name : text("format%d", static_cast<int>(desc.Format)).c_str());
+}
+
+std::string resource_name(const void* resource) {
+    if (resource == nullptr) {
+        return "-";
+    }
+    const std::shared_lock lock(g_registry_mutex);
+    const auto found = g_resources.find(resource);
+    return found == g_resources.end() ? text("autre(%p)", resource) : found->second.name;
+}
+
+const void* view_resource(D3D12_CPU_DESCRIPTOR_HANDLE handle) {
+    const std::shared_lock lock(g_registry_mutex);
+    const auto found = g_views.find(handle.ptr);
+    return found == g_views.end() ? nullptr : found->second;
+}
+
+std::string view_name(D3D12_CPU_DESCRIPTOR_HANDLE handle) {
+    const void* resource = view_resource(handle);
+    return resource ? resource_name(resource) : "vue inconnue";
+}
+
+// ---- reconnaissance des textures par leur usage (constaté sur les relevés de NieR)
+
+bool full_size(const D3D12_RESOURCE_DESC& desc) { return desc.Width == g_width && desc.Height == g_height; }
+
+void set_role(const void* resource, dump::Role role, const char* reason) {
+    const std::unique_lock lock(g_registry_mutex);
+    const auto found = g_resources.find(resource);
+    if (found != g_resources.end() && found->second.role != role) {
+        found->second.role = role;
+        diag::log("rôle %s : %s (%s)", dump::role_name(role), found->second.name.c_str(), reason);
+    }
+}
+
+// Vitesse : effacée à (0.5, 0.5, 0, 0). Scène : R11G11B10F plein écran effacée à (0, 0, 0, 1).
+void classify_clear(const void* resource, const FLOAT* color) {
+    D3D12_RESOURCE_DESC desc{};
+    {
+        const std::shared_lock lock(g_registry_mutex);
+        const auto found = g_resources.find(resource);
+        if (found == g_resources.end() || found->second.role != dump::Role::None) {
+            return;
+        }
+        desc = found->second.desc;
+    }
+    // Le jeu n'efface pas à 0.5 exactement : on tolère l'écart d'un niveau sur 255.
+    const auto near_to = [](float value, float target) { return value > target - 0.005f && value < target + 0.005f; };
+    if (desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM && near_to(color[0], 0.5f) && near_to(color[1], 0.5f) &&
+        color[2] == 0.0f && color[3] == 0.0f) {
+        diag::log("effacement de vitesse : %.6f %.6f", color[0], color[1]);
+        set_role(resource, dump::Role::Velocity, "effacée au neutre");
+    } else if (desc.Format == DXGI_FORMAT_R11G11B10_FLOAT && full_size(desc) && color[0] == 0.0f &&
+               color[1] == 0.0f && color[2] == 0.0f && color[3] == 1.0f) {
+        set_role(resource, dump::Role::Scene, "effacée à 0 0 0 1");
+    }
+}
+
+// Pré-passe de profondeur : cible R32F plein écran liée à une profondeur.
+void classify_targets(const void* color, const void* depth) {
+    bool matches = false;
+    {
+        const std::shared_lock lock(g_registry_mutex);
+        const auto c = g_resources.find(color);
+        const auto d = g_resources.find(depth);
+        matches = c != g_resources.end() && d != g_resources.end() && c->second.desc.Format == DXGI_FORMAT_R32_FLOAT &&
+                  full_size(c->second.desc) && full_size(d->second.desc) && c->second.paired_depth != depth;
+    }
+    if (matches) {
+        set_role(color, dump::Role::LinearDepth, "pré-passe de profondeur");
+        const std::unique_lock lock(g_registry_mutex);
+        g_resources[color].paired_depth = static_cast<ID3D12Resource*>(const_cast<void*>(depth));
+    }
+}
+
+bool recording() { return g_state.load(std::memory_order_relaxed) != State::Idle; }
+
+void flush_pass(ListLog& list) {
+    if (list.draws || list.dispatches || list.indirect) {
+        list.lines.push_back(text("      -> %u dessins, %u dispatch, %u indirects", list.draws, list.dispatches,
+                                  list.indirect));
+    }
+    list.draws = list.dispatches = list.indirect = 0;
+}
+
+template <typename Action>
+void with_list(const void* object, Action action) {
+    const std::lock_guard lock(g_lists_mutex);
+    action(g_lists[object]);
+}
+
+void add_line(const void* object, std::string line) {
+    with_list(object, [&](ListLog& list) {
+        flush_pass(list);
+        list.lines.push_back(std::move(line));
+    });
+}
+
+// ---------------------------------------------------------------- command list
+
+using ResetFn = HRESULT(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, ID3D12CommandAllocator*,
+                                            ID3D12PipelineState*);
+using DrawFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, UINT, UINT, UINT, UINT);
+using DrawIndexedFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, UINT, UINT, UINT, INT, UINT);
+using DispatchFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, UINT, UINT, UINT);
+using CopyTextureFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, const D3D12_TEXTURE_COPY_LOCATION*, UINT,
+                                               UINT, UINT, const D3D12_TEXTURE_COPY_LOCATION*, const D3D12_BOX*);
+using CopyResourceFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, ID3D12Resource*, ID3D12Resource*);
+using ResolveFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, ID3D12Resource*, UINT, ID3D12Resource*, UINT,
+                                           DXGI_FORMAT);
+using ViewportsFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, UINT, const D3D12_VIEWPORT*);
+using BarrierFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, UINT, const D3D12_RESOURCE_BARRIER*);
+using SetTargetsFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, UINT, const D3D12_CPU_DESCRIPTOR_HANDLE*,
+                                              BOOL, const D3D12_CPU_DESCRIPTOR_HANDLE*);
+using ClearDepthFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, D3D12_CPU_DESCRIPTOR_HANDLE,
+                                              D3D12_CLEAR_FLAGS, FLOAT, UINT8, UINT, const D3D12_RECT*);
+using ClearTargetFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, D3D12_CPU_DESCRIPTOR_HANDLE, const FLOAT*,
+                                               UINT, const D3D12_RECT*);
+using BeginEventFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, UINT, const void*, UINT);
+using IndirectFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, ID3D12CommandSignature*, UINT,
+                                            ID3D12Resource*, UINT64, ID3D12Resource*, UINT64);
+
+#define ORIGINAL(type, index) hooks::original_cached<type>(self, index)
+
+HRESULT STDMETHODCALLTYPE reset_hook(ID3D12GraphicsCommandList* self, ID3D12CommandAllocator* allocator,
+                                     ID3D12PipelineState* state) {
+    if (recording()) {
+        with_list(self, [](ListLog& list) { list = ListLog{}; });
+    }
+    return ORIGINAL(ResetFn, slot::kListReset)(self, allocator, state);
+}
+
+void STDMETHODCALLTYPE draw_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b, UINT c, UINT d) {
+    if (recording()) {
+        with_list(self, [](ListLog& list) { ++list.draws; });
+    }
+    ORIGINAL(DrawFn, slot::kListDrawInstanced)(self, a, b, c, d);
+}
+
+void STDMETHODCALLTYPE draw_indexed_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b, UINT c, INT d, UINT e) {
+    if (recording()) {
+        with_list(self, [](ListLog& list) { ++list.draws; });
+    }
+    ORIGINAL(DrawIndexedFn, slot::kListDrawIndexedInstanced)(self, a, b, c, d, e);
+}
+
+void STDMETHODCALLTYPE dispatch_hook(ID3D12GraphicsCommandList* self, UINT x, UINT y, UINT z) {
+    if (recording()) {
+        with_list(self, [](ListLog& list) { ++list.dispatches; });
+    }
+    ORIGINAL(DispatchFn, slot::kListDispatch)(self, x, y, z);
+}
+
+void STDMETHODCALLTYPE indirect_hook(ID3D12GraphicsCommandList* self, ID3D12CommandSignature* signature, UINT count,
+                                     ID3D12Resource* arguments, UINT64 offset, ID3D12Resource* counter,
+                                     UINT64 counter_offset) {
+    if (recording()) {
+        with_list(self, [](ListLog& list) { ++list.indirect; });
+    }
+    ORIGINAL(IndirectFn, slot::kListExecuteIndirect)(self, signature, count, arguments, offset, counter,
+                                                     counter_offset);
+}
+
+void STDMETHODCALLTYPE copy_texture_hook(ID3D12GraphicsCommandList* self, const D3D12_TEXTURE_COPY_LOCATION* target,
+                                         UINT x, UINT y, UINT z, const D3D12_TEXTURE_COPY_LOCATION* source,
+                                         const D3D12_BOX* box) {
+    if (recording() && target && source) {
+        // Les envois de textures du jeu (tampon -> texture non suivie) ne sont pas utiles ici.
+        const std::string from = resource_name(source->pResource);
+        const std::string to = resource_name(target->pResource);
+        if (from[0] == 'T' || to[0] == 'T') {
+            add_line(self, "    copie région " + from + " => " + to);
+        }
+    }
+    ORIGINAL(CopyTextureFn, slot::kListCopyTextureRegion)(self, target, x, y, z, source, box);
+}
+
+void STDMETHODCALLTYPE copy_resource_hook(ID3D12GraphicsCommandList* self, ID3D12Resource* target,
+                                          ID3D12Resource* source) {
+    if (recording()) {
+        add_line(self, "    copie " + resource_name(source) + " => " + resource_name(target));
+    }
+    ORIGINAL(CopyResourceFn, slot::kListCopyResource)(self, target, source);
+}
+
+void STDMETHODCALLTYPE resolve_hook(ID3D12GraphicsCommandList* self, ID3D12Resource* target, UINT target_index,
+                                    ID3D12Resource* source, UINT source_index, DXGI_FORMAT format) {
+    if (recording()) {
+        add_line(self, "    resolve " + resource_name(source) + " => " + resource_name(target));
+    }
+    ORIGINAL(ResolveFn, slot::kListResolveSubresource)(self, target, target_index, source, source_index, format);
+}
+
+void STDMETHODCALLTYPE viewports_hook(ID3D12GraphicsCommandList* self, UINT count, const D3D12_VIEWPORT* viewports) {
+    if (recording() && count && viewports) {
+        const D3D12_VIEWPORT& v = viewports[0];
+        add_line(self, text("      viewport %.2f,%.2f %.2fx%.2f", v.TopLeftX, v.TopLeftY, v.Width, v.Height));
+    }
+    ORIGINAL(ViewportsFn, slot::kListRSSetViewports)(self, count, viewports);
+}
+
+void copy_finished_targets(ID3D12GraphicsCommandList* self, UINT count, const D3D12_RESOURCE_BARRIER* barriers) {
+    const dump::Calls calls{ORIGINAL(BarrierFn, slot::kListResourceBarrier),
+                            ORIGINAL(CopyTextureFn, slot::kListCopyTextureRegion)};
+    for (UINT i = 0; i < count; ++i) {
+        const D3D12_RESOURCE_BARRIER& b = barriers[i];
+        if (b.Type != D3D12_RESOURCE_BARRIER_TYPE_TRANSITION || b.Flags != D3D12_RESOURCE_BARRIER_FLAG_NONE ||
+            b.Transition.StateBefore != D3D12_RESOURCE_STATE_RENDER_TARGET) {
+            continue;
+        }
+        dump::Role role = dump::Role::None;
+        ID3D12Resource* depth = nullptr;
+        {
+            const std::shared_lock lock(g_registry_mutex);
+            const auto found = g_resources.find(b.Transition.pResource);
+            if (found != g_resources.end()) {
+                role = found->second.role;
+                depth = found->second.paired_depth;
+            }
+        }
+        if (role == dump::Role::None) {
+            continue;
+        }
+        add_line(self, std::string("    copie vers le disque : ") + dump::role_name(role));
+        dump::copy_texture(self, calls, role, b.Transition.pResource, b.Transition.StateAfter);
+        // Sur les relevés, la profondeur D24S8 n'a aucune transition : elle reste en DEPTH_WRITE.
+        if (role == dump::Role::LinearDepth && depth) {
+            dump::copy_texture(self, calls, dump::Role::Depth, depth, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        }
+    }
+}
+
+void STDMETHODCALLTYPE barrier_hook(ID3D12GraphicsCommandList* self, UINT count,
+                                    const D3D12_RESOURCE_BARRIER* barriers) {
+    if (recording() && barriers) {
+        for (UINT i = 0; i < count; ++i) {
+            if (barriers[i].Type != D3D12_RESOURCE_BARRIER_TYPE_TRANSITION) {
+                continue;
+            }
+            const auto& t = barriers[i].Transition;
+            const std::string name = resource_name(t.pResource);
+            if (name[0] == 'T' || name[0] == 'B') {
+                add_line(self, text("    barrière %s : 0x%X -> 0x%X", name.c_str(),
+                                    static_cast<unsigned>(t.StateBefore), static_cast<unsigned>(t.StateAfter)));
+            }
+        }
+    }
+    ORIGINAL(BarrierFn, slot::kListResourceBarrier)(self, count, barriers);
+    if (recording() && barriers) {
+        copy_finished_targets(self, count, barriers);
+    }
+}
+
+void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT count,
+                                        const D3D12_CPU_DESCRIPTOR_HANDLE* targets, BOOL contiguous,
+                                        const D3D12_CPU_DESCRIPTOR_HANDLE* depth) {
+    if (count == 1 && targets && depth) {
+        classify_targets(view_resource(targets[0]), view_resource(*depth));
+    }
+    if (recording()) {
+        std::string line = "    cibles :";
+        for (UINT i = 0; targets && i < count; ++i) {
+            D3D12_CPU_DESCRIPTOR_HANDLE handle = targets[contiguous ? 0 : i];
+            if (contiguous) {
+                handle.ptr += static_cast<SIZE_T>(i) * g_rtv_increment;
+            }
+            line += text(" [%u] ", i) + view_name(handle);
+        }
+        line += " | profondeur " + (depth ? view_name(*depth) : std::string("-"));
+        add_line(self, std::move(line));
+    }
+    ORIGINAL(SetTargetsFn, slot::kListOMSetRenderTargets)(self, count, targets, contiguous, depth);
+}
+
+void STDMETHODCALLTYPE clear_depth_hook(ID3D12GraphicsCommandList* self, D3D12_CPU_DESCRIPTOR_HANDLE view,
+                                        D3D12_CLEAR_FLAGS flags, FLOAT depth, UINT8 stencil, UINT count,
+                                        const D3D12_RECT* rects) {
+    if (recording()) {
+        add_line(self, text("    efface profondeur %s à %.3f", view_name(view).c_str(), depth));
+    }
+    ORIGINAL(ClearDepthFn, slot::kListClearDepthStencilView)(self, view, flags, depth, stencil, count, rects);
+}
+
+void STDMETHODCALLTYPE clear_target_hook(ID3D12GraphicsCommandList* self, D3D12_CPU_DESCRIPTOR_HANDLE view,
+                                         const FLOAT* color, UINT count, const D3D12_RECT* rects) {
+    if (color) {
+        classify_clear(view_resource(view), color);
+    }
+    if (recording() && color) {
+        add_line(self, text("    efface %s à (%.2f %.2f %.2f %.2f)", view_name(view).c_str(), color[0], color[1],
+                            color[2], color[3]));
+    }
+    ORIGINAL(ClearTargetFn, slot::kListClearRenderTargetView)(self, view, color, count, rects);
+}
+
+void STDMETHODCALLTYPE begin_event_hook(ID3D12GraphicsCommandList* self, UINT metadata, const void* data, UINT size) {
+    // Marqueurs PIX : 0 = UTF-16, 1 = ANSI. Les autres encodages sont ignorés.
+    if (recording() && data && size && metadata <= 1) {
+        if (metadata == 1) {
+            add_line(self, "    marqueur " + std::string(static_cast<const char*>(data), strnlen_s(
+                                                             static_cast<const char*>(data), size)));
+        } else {
+            char utf8[256] = {};
+            WideCharToMultiByte(CP_UTF8, 0, static_cast<const wchar_t*>(data), static_cast<int>(size / 2), utf8,
+                                sizeof(utf8) - 1, nullptr, nullptr);
+            add_line(self, std::string("    marqueur ") + utf8);
+        }
+    }
+    ORIGINAL(BeginEventFn, slot::kListBeginEvent)(self, metadata, data, size);
+}
+
+void patch_list(void* list) {
+    const auto patch = [list](unsigned index, auto* detour) {
+        hooks::patch_vtable(list, index, reinterpret_cast<void*>(detour));
+    };
+    patch(slot::kListReset, &reset_hook);
+    patch(slot::kListDrawInstanced, &draw_hook);
+    patch(slot::kListDrawIndexedInstanced, &draw_indexed_hook);
+    patch(slot::kListDispatch, &dispatch_hook);
+    patch(slot::kListExecuteIndirect, &indirect_hook);
+    patch(slot::kListCopyTextureRegion, &copy_texture_hook);
+    patch(slot::kListCopyResource, &copy_resource_hook);
+    patch(slot::kListResolveSubresource, &resolve_hook);
+    patch(slot::kListRSSetViewports, &viewports_hook);
+    patch(slot::kListResourceBarrier, &barrier_hook);
+    patch(slot::kListOMSetRenderTargets, &set_targets_hook);
+    patch(slot::kListClearDepthStencilView, &clear_depth_hook);
+    patch(slot::kListClearRenderTargetView, &clear_target_hook);
+    patch(slot::kListBeginEvent, &begin_event_hook);
+}
+
+// ---------------------------------------------------------------- device et queue
+
+using CreateListFn = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, UINT, D3D12_COMMAND_LIST_TYPE,
+                                                 ID3D12CommandAllocator*, ID3D12PipelineState*, REFIID, void**);
+using CreateList1Fn = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device4*, UINT, D3D12_COMMAND_LIST_TYPE,
+                                                  D3D12_COMMAND_LIST_FLAGS, REFIID, void**);
+using CreateRtvFn = void(STDMETHODCALLTYPE*)(ID3D12Device*, ID3D12Resource*, const D3D12_RENDER_TARGET_VIEW_DESC*,
+                                             D3D12_CPU_DESCRIPTOR_HANDLE);
+using CreateDsvFn = void(STDMETHODCALLTYPE*)(ID3D12Device*, ID3D12Resource*, const D3D12_DEPTH_STENCIL_VIEW_DESC*,
+                                             D3D12_CPU_DESCRIPTOR_HANDLE);
+using ExecuteFn = void(STDMETHODCALLTYPE*)(ID3D12CommandQueue*, UINT, ID3D12CommandList* const*);
+
+// Patche la vtable si l'objet est bien une command list graphique.
+void patch_if_graphics_list(void* object) {
+    ID3D12GraphicsCommandList* list = nullptr;
+    if (SUCCEEDED(static_cast<IUnknown*>(object)->QueryInterface(__uuidof(ID3D12GraphicsCommandList),
+                                                                 reinterpret_cast<void**>(&list)))) {
+        patch_list(list);
+        list->Release();
+    }
+}
+
+HRESULT STDMETHODCALLTYPE create_list_hook(ID3D12Device* self, UINT node, D3D12_COMMAND_LIST_TYPE type,
+                                           ID3D12CommandAllocator* allocator, ID3D12PipelineState* state, REFIID riid,
+                                           void** list) {
+    const HRESULT result =
+        ORIGINAL(CreateListFn, slot::kDeviceCreateCommandList)(self, node, type, allocator, state, riid, list);
+    if (SUCCEEDED(result) && list && *list) {
+        patch_if_graphics_list(*list);
+    }
+    return result;
+}
+
+HRESULT STDMETHODCALLTYPE create_list1_hook(ID3D12Device4* self, UINT node, D3D12_COMMAND_LIST_TYPE type,
+                                            D3D12_COMMAND_LIST_FLAGS flags, REFIID riid, void** list) {
+    const HRESULT result =
+        ORIGINAL(CreateList1Fn, slot::kDeviceCreateCommandList1)(self, node, type, flags, riid, list);
+    if (SUCCEEDED(result) && list && *list) {
+        patch_if_graphics_list(*list);
+    }
+    return result;
+}
+
+void remember_view(D3D12_CPU_DESCRIPTOR_HANDLE handle, const void* resource) {
+    const std::unique_lock lock(g_registry_mutex);
+    g_views[handle.ptr] = resource;
+}
+
+void STDMETHODCALLTYPE create_rtv_hook(ID3D12Device* self, ID3D12Resource* resource,
+                                       const D3D12_RENDER_TARGET_VIEW_DESC* desc, D3D12_CPU_DESCRIPTOR_HANDLE handle) {
+    remember_view(handle, resource);
+    ORIGINAL(CreateRtvFn, slot::kDeviceCreateRenderTargetView)(self, resource, desc, handle);
+}
+
+void STDMETHODCALLTYPE create_dsv_hook(ID3D12Device* self, ID3D12Resource* resource,
+                                       const D3D12_DEPTH_STENCIL_VIEW_DESC* desc, D3D12_CPU_DESCRIPTOR_HANDLE handle) {
+    remember_view(handle, resource);
+    ORIGINAL(CreateDsvFn, slot::kDeviceCreateDepthStencilView)(self, resource, desc, handle);
+}
+
+void STDMETHODCALLTYPE execute_hook(ID3D12CommandQueue* self, UINT count, ID3D12CommandList* const* lists) {
+    if (g_state.load() == State::Writing) {
+        const std::lock_guard lock(g_lists_mutex);
+        for (UINT i = 0; lists && i < count; ++i) {
+            const auto found = g_lists.find(lists[i]);
+            g_report += text("  command list %p (queue %p)\n", static_cast<void*>(lists[i]),
+                             static_cast<void*>(self));
+            if (found == g_lists.end()) {
+                continue;
+            }
+            flush_pass(found->second);
+            for (const std::string& line : found->second.lines) {
+                g_report += line + "\n";
+            }
+        }
+    }
+    ORIGINAL(ExecuteFn, slot::kQueueExecuteCommandLists)(self, count, lists);
+}
+
+// ---------------------------------------------------------------- déclenchement
+
+bool capture_requested() {
+    static bool key_was_down = false;
+    static ULONGLONG last_flag_check = 0;
+
+    DWORD foreground = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &foreground);
+    const bool key_down = foreground == GetCurrentProcessId() && (GetAsyncKeyState(VK_END) & 0x8000) != 0;
+    const bool pressed = key_down && !key_was_down;
+    key_was_down = key_down;
+    if (pressed) {
+        return true;
+    }
+    const ULONGLONG now = GetTickCount64();
+    if (now - last_flag_check >= 500) {
+        last_flag_check = now;
+        // La suppression réussit seulement si le fichier existe.
+        return DeleteFileW((diag::directory() + L"nier_fsr_capture.flag").c_str()) != 0;
+    }
+    return false;
+}
+
+void write_report() {
+    const std::wstring path = diag::directory() + L"nier_fsr_frame_" + std::to_wstring(++g_capture_index) + L".txt";
+    FILE* file = nullptr;
+    if (_wfopen_s(&file, path.c_str(), L"wb") != 0 || file == nullptr) {
+        diag::log("capture : impossible d'écrire le relevé");
+        return;
+    }
+    std::fwrite(g_report.data(), 1, g_report.size(), file);
+    std::fclose(file);
+    diag::log("capture %d écrite (%zu octets)", g_capture_index, g_report.size());
+}
+
+}  // namespace
+
+void on_device(ID3D12Device* device) {
+    g_device = device;
+    g_rtv_increment = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+    hooks::patch_vtable(device, slot::kDeviceCreateCommandList, reinterpret_cast<void*>(&create_list_hook));
+    hooks::patch_vtable(device, slot::kDeviceCreateRenderTargetView, reinterpret_cast<void*>(&create_rtv_hook));
+    hooks::patch_vtable(device, slot::kDeviceCreateDepthStencilView, reinterpret_cast<void*>(&create_dsv_hook));
+    ID3D12Device4* device4 = nullptr;
+    if (SUCCEEDED(device->QueryInterface(__uuidof(ID3D12Device4), reinterpret_cast<void**>(&device4)))) {
+        hooks::patch_vtable(device4, slot::kDeviceCreateCommandList1, reinterpret_cast<void*>(&create_list1_hook));
+        device4->Release();
+    }
+}
+
+void on_queue(ID3D12CommandQueue* queue) {
+    hooks::patch_vtable(queue, slot::kQueueExecuteCommandLists, reinterpret_cast<void*>(&execute_hook));
+}
+
+void on_swap_chain(IDXGISwapChain* chain) {
+    DXGI_SWAP_CHAIN_DESC desc{};
+    if (FAILED(chain->GetDesc(&desc))) {
+        return;
+    }
+    g_width = desc.BufferDesc.Width;
+    g_height = desc.BufferDesc.Height;
+    for (UINT i = 0; i < desc.BufferCount; ++i) {
+        ID3D12Resource* buffer = nullptr;
+        if (SUCCEEDED(chain->GetBuffer(i, __uuidof(ID3D12Resource), reinterpret_cast<void**>(&buffer)))) {
+            const std::unique_lock lock(g_registry_mutex);
+            g_resources[buffer] = Texture{text("BACKBUFFER%u", i)};
+            // Aucune référence gardée : le jeu doit pouvoir redimensionner la swap chain.
+            buffer->Release();
+        }
+    }
+}
+
+void on_texture(ID3D12Resource* resource, const D3D12_RESOURCE_DESC& desc) {
+    const std::unique_lock lock(g_registry_mutex);
+    g_resources[resource] = Texture{text("T%03d %s", g_next_resource++, describe_desc(desc).c_str()), desc};
+}
+
+void on_present(IDXGISwapChain* chain) {
+    if (g_readback_wait > 0 && --g_readback_wait == 0) {
+        dump::write(g_capture_index);
+    }
+    switch (g_state.load()) {
+        case State::Idle:
+            if (g_readback_wait == 0 && g_device && capture_requested()) {
+                dump::begin(g_device);
+                const std::lock_guard lock(g_lists_mutex);
+                g_lists.clear();
+                g_report.clear();
+                g_frames_left = kCapturedFrames;
+                g_state = State::Armed;
+                diag::log("capture demandée");
+            }
+            break;
+        case State::Armed: {
+            // Les listes enregistrées depuis le Present précédent sont complètes : on commence à écrire.
+            on_swap_chain(chain);
+            const std::lock_guard lock(g_lists_mutex);
+            g_report += "==== image ====\n";
+            g_state = State::Writing;
+            break;
+        }
+        case State::Writing: {
+            const std::lock_guard lock(g_lists_mutex);
+            g_report += "==== Present ====\n";
+            if (--g_frames_left == 0) {
+                g_state = State::Idle;
+                write_report();
+                g_readback_wait = kReadbackDelay;
+                g_lists.clear();
+                g_report.clear();
+            }
+            break;
+        }
+    }
+}
+
+}  // namespace capture

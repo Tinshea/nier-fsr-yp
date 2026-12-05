@@ -2,6 +2,7 @@
 
 #include "diag/log.h"
 #include "entry/nams_abi.h"
+#include "hooks/d3d12_hooks.h"
 
 namespace {
 
@@ -10,7 +11,7 @@ nams::PluginTable g_table{};
 
 }  // namespace
 
-// Phase 0 : on s'annonce à NAMS, on écrit le journal, on ne touche à rien d'autre.
+// Appelée par NAMS avant la création du device : le bon moment pour poser les hooks.
 extern "C" __declspec(dllexport) const nams::PluginTable* nams_plugin_entry(const nams::HostHeader* host) {
     diag::open_log();
     diag::log("nier_fsr %s : nams_plugin_entry appelée (pid %lu)", NIER_FSR_VERSION, GetCurrentProcessId());
@@ -36,6 +37,7 @@ extern "C" __declspec(dllexport) const nams::PluginTable* nams_plugin_entry(cons
     g_table.name = "nier_fsr";
     g_table.version = NIER_FSR_VERSION;
     g_table.requested_threads = nams::kRequestedThreads;
-    diag::log("table du plugin renvoyée à NAMS (phase 0 : aucun hook installé)");
+    hooks::install_d3d12_hooks();
+    diag::log("table du plugin renvoyée à NAMS");
     return &g_table;
 }

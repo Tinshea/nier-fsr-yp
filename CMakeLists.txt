@@ -13,7 +13,12 @@ add_compile_options(/W4 /utf-8 /permissive-)
 
 add_library(nier_fsr SHARED
     src/entry/plugin.cpp
-    src/diag/log.cpp)
+    src/diag/log.cpp
+    src/hooks/patch.cpp
+    src/hooks/d3d12_hooks.cpp
+    src/hooks/slots_check.cpp
+    src/capture/frame_graph.cpp
+    src/capture/dump.cpp)
 target_include_directories(nier_fsr PRIVATE src)
 target_compile_definitions(nier_fsr PRIVATE NIER_FSR_VERSION="${PROJECT_VERSION}")
 
@@ -22,3 +27,10 @@ enable_testing()
 add_executable(entry_test tests/entry_test.cpp)
 target_include_directories(entry_test PRIVATE src)
 add_test(NAME entry COMMAND entry_test $<TARGET_FILE:nier_fsr>)
+
+add_executable(hooks_test tests/hooks_test.cpp)
+target_include_directories(hooks_test PRIVATE src)
+target_link_libraries(hooks_test PRIVATE d3d12 dxgi user32)
+add_test(NAME hooks COMMAND hooks_test $<TARGET_FILE:nier_fsr>)
+# Les deux tests écrivent le même journal.
+set_tests_properties(entry hooks PROPERTIES RESOURCE_LOCK log)

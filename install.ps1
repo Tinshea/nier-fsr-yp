@@ -20,3 +20,7 @@ if (Test-Path -LiteralPath $target) {
 }
 Copy-Item -LiteralPath $Dll -Destination $target -Force
 Write-Output "Installé : $target"
+# Descripteur des réglages, lu par NAMS à côté de la DLL.
+$descriptor = Join-Path $PSScriptRoot 'settings\nier_fsr.config.json'
+Copy-Item -LiteralPath $descriptor -Destination $plugins -Force
+Write-Output "Installé : $(Join-Path $plugins 'nier_fsr.config.json')"

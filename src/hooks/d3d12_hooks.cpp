@@ -1,0 +1,222 @@
+#include "hooks/d3d12_hooks.h"
+
+#include <windows.h>
+
+#include <d3d12.h>
+#include <dxgi1_6.h>
+
+#include <atomic>
+
+#include "capture/frame_graph.h"
+#include "diag/log.h"
+#include "hooks/patch.h"
+#include "hooks/slots.h"
+
+namespace hooks {
+namespace {
+
+namespace slot = hooks::slot;
+
+// Limite le journal si le jeu recrée ses cibles en boucle.
+constexpr int kMaxResourceLines = 1500;
+
+using CreateDeviceFn = HRESULT(WINAPI*)(IUnknown*, D3D_FEATURE_LEVEL, REFIID, void**);
+using CreateFactoryFn = HRESULT(WINAPI*)(REFIID, void**);
+using SetNameFn = HRESULT(STDMETHODCALLTYPE*)(ID3D12Object*, LPCWSTR);
+using CreateCommittedFn = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, const D3D12_HEAP_PROPERTIES*, D3D12_HEAP_FLAGS,
+                                                      const D3D12_RESOURCE_DESC*, D3D12_RESOURCE_STATES,
+                                                      const D3D12_CLEAR_VALUE*, REFIID, void**);
+using CreatePlacedFn = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, ID3D12Heap*, UINT64, const D3D12_RESOURCE_DESC*,
+                                                   D3D12_RESOURCE_STATES, const D3D12_CLEAR_VALUE*, REFIID, void**);
+using CreateSwapChainFn = HRESULT(STDMETHODCALLTYPE*)(IDXGIFactory*, IUnknown*, DXGI_SWAP_CHAIN_DESC*,
+                                                      IDXGISwapChain**);
+using CreateSwapChainForHwndFn = HRESULT(STDMETHODCALLTYPE*)(IDXGIFactory2*, IUnknown*, HWND,
+                                                             const DXGI_SWAP_CHAIN_DESC1*,
+                                                             const DXGI_SWAP_CHAIN_FULLSCREEN_DESC*, IDXGIOutput*,
+                                                             IDXGISwapChain1**);
+using PresentFn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
+using Present1Fn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain1*, UINT, UINT, const DXGI_PRESENT_PARAMETERS*);
+
+CreateDeviceFn g_create_device = nullptr;
+CreateFactoryFn g_create_factory = nullptr;
+std::atomic<int> g_resource_lines{0};
+std::atomic<unsigned long long> g_frames{0};
+std::atomic<ULONGLONG> g_last_report{0};
+std::atomic<unsigned long long> g_frames_at_report{0};
+
+HRESULT STDMETHODCALLTYPE set_name_hook(ID3D12Object* object, LPCWSTR name) {
+    if (name != nullptr && g_resource_lines < kMaxResourceLines) {
+        ++g_resource_lines;
+        char utf8[256] = {};
+        WideCharToMultiByte(CP_UTF8, 0, name, -1, utf8, sizeof(utf8) - 1, nullptr, nullptr);
+        diag::log("nom : ressource %p = \"%s\"", static_cast<void*>(object), utf8);
+    }
+    return original_of<SetNameFn>(object, slot::kObjectSetName)(object, name);
+}
+
+// Ne journalise que les textures où la carte graphique écrit (cibles de rendu, profondeur, UAV).
+void record_resource(const char* kind, const D3D12_RESOURCE_DESC* desc, void** resource) {
+    if (desc == nullptr || resource == nullptr || *resource == nullptr) {
+        return;
+    }
+    constexpr auto kWritable = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL |
+                               D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    if (desc->Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || (desc->Flags & kWritable) == 0) {
+        return;
+    }
+    // `*resource` est une interface dérivée de ID3D12Object.
+    patch_vtable(*resource, slot::kObjectSetName, reinterpret_cast<void*>(&set_name_hook));
+    capture::on_texture(static_cast<ID3D12Resource*>(*resource), *desc);
+    if (g_resource_lines < kMaxResourceLines) {
+        ++g_resource_lines;
+        diag::log("texture %s %p : %llux%u format %d mips %u msaa %u flags 0x%X", kind, *resource, desc->Width,
+                  desc->Height, static_cast<int>(desc->Format), desc->MipLevels, desc->SampleDesc.Count,
+                  static_cast<unsigned>(desc->Flags));
+    }
+}
+
+HRESULT STDMETHODCALLTYPE create_committed_hook(ID3D12Device* device, const D3D12_HEAP_PROPERTIES* heap,
+                                                D3D12_HEAP_FLAGS heap_flags, const D3D12_RESOURCE_DESC* desc,
+                                                D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE* clear,
+                                                REFIID riid, void** resource) {
+    const HRESULT result = original_of<CreateCommittedFn>(device, slot::kDeviceCreateCommittedResource)(
+        device, heap, heap_flags, desc, state, clear, riid, resource);
+    if (SUCCEEDED(result)) {
+        record_resource("committed", desc, resource);
+    }
+    return result;
+}
+
+HRESULT STDMETHODCALLTYPE create_placed_hook(ID3D12Device* device, ID3D12Heap* heap, UINT64 offset,
+                                             const D3D12_RESOURCE_DESC* desc, D3D12_RESOURCE_STATES state,
+                                             const D3D12_CLEAR_VALUE* clear, REFIID riid, void** resource) {
+    const HRESULT result = original_of<CreatePlacedFn>(device, slot::kDeviceCreatePlacedResource)(
+        device, heap, offset, desc, state, clear, riid, resource);
+    if (SUCCEEDED(result)) {
+        record_resource("placed", desc, resource);
+    }
+    return result;
+}
+
+HRESULT WINAPI create_device_hook(IUnknown* adapter, D3D_FEATURE_LEVEL level, REFIID riid, void** device) {
+    const HRESULT result = g_create_device(adapter, level, riid, device);
+    // `device` nul : simple test de compatibilité.
+    if (SUCCEEDED(result) && device != nullptr && *device != nullptr) {
+        diag::log("D3D12CreateDevice : device %p (niveau 0x%X)", *device, static_cast<unsigned>(level));
+        capture::on_device(static_cast<ID3D12Device*>(*device));
+        patch_vtable(*device, slot::kDeviceCreateCommittedResource, reinterpret_cast<void*>(&create_committed_hook));
+        patch_vtable(*device, slot::kDeviceCreatePlacedResource, reinterpret_cast<void*>(&create_placed_hook));
+    }
+    return result;
+}
+
+void count_frame(IDXGISwapChain* chain) {
+    const unsigned long long frame = ++g_frames;
+    const ULONGLONG now = GetTickCount64();
+    if (frame == 1) {
+        g_last_report = now;
+        g_frames_at_report = frame;
+        diag::log("Present : première image sur la swap chain %p", static_cast<void*>(chain));
+        return;
+    }
+    ULONGLONG last = g_last_report;
+    if (now - last >= 10000 && g_last_report.compare_exchange_strong(last, now)) {
+        const unsigned long long before = g_frames_at_report.exchange(frame);
+        diag::log("Present : %llu images, %.1f FPS sur les 10 dernières secondes", frame,
+                  static_cast<double>(frame - before) * 1000.0 / static_cast<double>(now - last));
+    }
+}
+
+HRESULT STDMETHODCALLTYPE present_hook(IDXGISwapChain* chain, UINT interval, UINT flags) {
+    if ((flags & DXGI_PRESENT_TEST) == 0) {
+        count_frame(chain);
+        capture::on_present(chain);
+    }
+    return original_of<PresentFn>(chain, slot::kSwapChainPresent)(chain, interval, flags);
+}
+
+HRESULT STDMETHODCALLTYPE present1_hook(IDXGISwapChain1* chain, UINT interval, UINT flags,
+                                        const DXGI_PRESENT_PARAMETERS* parameters) {
+    if ((flags & DXGI_PRESENT_TEST) == 0) {
+        count_frame(chain);
+        capture::on_present(chain);
+    }
+    return original_of<Present1Fn>(chain, slot::kSwapChainPresent1)(chain, interval, flags, parameters);
+}
+
+// En D3D12, le "device" passé à la création d'une swap chain est la command queue.
+void record_swap_chain(IUnknown* queue, IDXGISwapChain* chain) {
+    DXGI_SWAP_CHAIN_DESC desc{};
+    chain->GetDesc(&desc);
+    ID3D12CommandQueue* d3d12_queue = nullptr;
+    const bool is_d3d12 = SUCCEEDED(queue->QueryInterface(__uuidof(ID3D12CommandQueue),
+                                                          reinterpret_cast<void**>(&d3d12_queue)));
+    diag::log("swap chain %p : %ux%u format %d, %u tampons, queue D3D12 %p", static_cast<void*>(chain),
+              desc.BufferDesc.Width, desc.BufferDesc.Height, static_cast<int>(desc.BufferDesc.Format),
+              desc.BufferCount, static_cast<void*>(d3d12_queue));
+    if (is_d3d12) {
+        capture::on_queue(d3d12_queue);
+        capture::on_swap_chain(chain);
+        d3d12_queue->Release();
+        patch_vtable(chain, slot::kSwapChainPresent, reinterpret_cast<void*>(&present_hook));
+        IDXGISwapChain1* chain1 = nullptr;
+        if (SUCCEEDED(chain->QueryInterface(__uuidof(IDXGISwapChain1), reinterpret_cast<void**>(&chain1)))) {
+            patch_vtable(chain1, slot::kSwapChainPresent1, reinterpret_cast<void*>(&present1_hook));
+            chain1->Release();
+        }
+    }
+}
+
+HRESULT STDMETHODCALLTYPE create_swap_chain_hook(IDXGIFactory* factory, IUnknown* device, DXGI_SWAP_CHAIN_DESC* desc,
+                                                 IDXGISwapChain** chain) {
+    const HRESULT result =
+        original_of<CreateSwapChainFn>(factory, slot::kFactoryCreateSwapChain)(factory, device, desc, chain);
+    if (SUCCEEDED(result) && chain != nullptr && *chain != nullptr) {
+        record_swap_chain(device, *chain);
+    }
+    return result;
+}
+
+HRESULT STDMETHODCALLTYPE create_swap_chain_for_hwnd_hook(IDXGIFactory2* factory, IUnknown* device, HWND window,
+                                                          const DXGI_SWAP_CHAIN_DESC1* desc,
+                                                          const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* fullscreen,
+                                                          IDXGIOutput* output, IDXGISwapChain1** chain) {
+    const HRESULT result = original_of<CreateSwapChainForHwndFn>(factory, slot::kFactoryCreateSwapChainForHwnd)(
+        factory, device, window, desc, fullscreen, output, chain);
+    if (SUCCEEDED(result) && chain != nullptr && *chain != nullptr) {
+        record_swap_chain(device, *chain);
+    }
+    return result;
+}
+
+HRESULT WINAPI create_factory_hook(REFIID riid, void** factory) {
+    const HRESULT result = g_create_factory(riid, factory);
+    if (SUCCEEDED(result) && factory != nullptr && *factory != nullptr) {
+        auto* unknown = static_cast<IUnknown*>(*factory);
+        patch_vtable(unknown, slot::kFactoryCreateSwapChain, reinterpret_cast<void*>(&create_swap_chain_hook));
+        IDXGIFactory2* factory2 = nullptr;
+        if (SUCCEEDED(unknown->QueryInterface(__uuidof(IDXGIFactory2), reinterpret_cast<void**>(&factory2)))) {
+            patch_vtable(factory2, slot::kFactoryCreateSwapChainForHwnd,
+                         reinterpret_cast<void*>(&create_swap_chain_for_hwnd_hook));
+            factory2->Release();
+        }
+    }
+    return result;
+}
+
+}  // namespace
+
+void install_d3d12_hooks() {
+    static std::atomic<bool> installed{false};
+    if (installed.exchange(true)) {
+        return;
+    }
+    const bool device = patch_import("d3d12.dll", "D3D12CreateDevice", reinterpret_cast<void*>(&create_device_hook),
+                                     reinterpret_cast<void**>(&g_create_device));
+    const bool factory = patch_import("dxgi.dll", "CreateDXGIFactory1", reinterpret_cast<void*>(&create_factory_hook),
+                                      reinterpret_cast<void**>(&g_create_factory));
+    diag::log("hooks : D3D12CreateDevice %s, CreateDXGIFactory1 %s", device ? "ok" : "ABSENT",
+              factory ? "ok" : "ABSENT");
+}
+
+}  // namespace hooks

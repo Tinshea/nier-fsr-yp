@@ -1,0 +1,16 @@
+{
+  "descriptor_version": 1,
+  "plugin": "nier_fsr",
+  "title": "NieR FSR",
+  "store": { "path": "_internal/nier_fsr.json", "format": "json" },
+  "settings": [
+    {
+      "key": "debug_overlay",
+      "label": "FSR debug view",
+      "type": "bool",
+      "default": false,
+      "group": "graphics",
+      "description": "Test setting of the NieR FSR plugin. It does nothing visible yet."
+    }
+  ]
+}

@@ -14,10 +14,10 @@ std::mutex g_mutex;
 FILE* g_file = nullptr;
 
 // Chemin de notre DLL, pas du processus (qui est NAMS.exe).
-std::wstring log_path() {
+std::wstring module_directory() {
     HMODULE self = nullptr;
     if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                            reinterpret_cast<LPCWSTR>(&log_path), &self)) {
+                            reinterpret_cast<LPCWSTR>(&module_directory), &self)) {
         return {};
     }
     std::wstring path(32768, L'\0');
@@ -26,19 +26,21 @@ std::wstring log_path() {
         return {};
     }
     path.resize(length);
-    return path.substr(0, path.find_last_of(L'\\') + 1) + L"nier_fsr.log";
+    return path.substr(0, path.find_last_of(L"\\/") + 1);
 }
 
 }  // namespace
+
+std::wstring directory() { return module_directory(); }
 
 void open_log() {
     const std::lock_guard lock(g_mutex);
     if (g_file != nullptr) {
         return;
     }
-    const std::wstring path = log_path();
-    if (!path.empty()) {
-        g_file = _wfsopen(path.c_str(), L"wb", _SH_DENYWR);
+    const std::wstring folder = module_directory();
+    if (!folder.empty()) {
+        g_file = _wfsopen((folder + L"nier_fsr.log").c_str(), L"wb", _SH_DENYWR);
     }
 }
 

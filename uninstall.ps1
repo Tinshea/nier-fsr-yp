@@ -6,10 +6,13 @@ $ErrorActionPreference = 'Stop'
 
 if (Get-Process NAMS -ErrorAction SilentlyContinue) { throw 'Ferme le jeu avant de désinstaller.' }
 $plugins = Join-Path $Launcher 'assets\bins\plugins'
-foreach ($name in 'nier_fsr.dll', 'nier_fsr.log') {
+foreach ($name in 'nier_fsr.dll', 'nier_fsr.config.json', 'nier_fsr.log') {
     $file = Join-Path $plugins $name
     if (Test-Path -LiteralPath $file) {
         Remove-Item -LiteralPath $file
         Write-Output "Retiré : $file"
     }
 }
+# Relevés d'image produits par le plugin.
+Get-ChildItem -LiteralPath $plugins -Filter 'nier_fsr_frame_*.txt' | ForEach-Object { Remove-Item -LiteralPath $_.FullName }
+Get-ChildItem -LiteralPath $plugins -Filter 'nier_fsr_dump_*.raw' | ForEach-Object { Remove-Item -LiteralPath $_.FullName }

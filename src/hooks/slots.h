@@ -1,0 +1,37 @@
+// Positions des méthodes dans les vtables COM. Vérifiées à la compilation par slots_check.cpp.
+#pragma once
+
+namespace hooks::slot {
+
+constexpr unsigned kObjectSetName = 6;
+
+constexpr unsigned kDeviceCreateCommandList = 12;
+constexpr unsigned kDeviceCreateRenderTargetView = 20;
+constexpr unsigned kDeviceCreateDepthStencilView = 21;
+constexpr unsigned kDeviceCreateCommittedResource = 27;
+constexpr unsigned kDeviceCreatePlacedResource = 29;
+constexpr unsigned kDeviceCreateCommandList1 = 51;
+
+constexpr unsigned kQueueExecuteCommandLists = 10;
+
+constexpr unsigned kListReset = 10;
+constexpr unsigned kListDrawInstanced = 12;
+constexpr unsigned kListDrawIndexedInstanced = 13;
+constexpr unsigned kListDispatch = 14;
+constexpr unsigned kListCopyTextureRegion = 16;
+constexpr unsigned kListCopyResource = 17;
+constexpr unsigned kListResolveSubresource = 19;
+constexpr unsigned kListRSSetViewports = 21;
+constexpr unsigned kListResourceBarrier = 26;
+constexpr unsigned kListOMSetRenderTargets = 46;
+constexpr unsigned kListClearDepthStencilView = 47;
+constexpr unsigned kListClearRenderTargetView = 48;
+constexpr unsigned kListBeginEvent = 57;
+constexpr unsigned kListExecuteIndirect = 59;
+
+constexpr unsigned kFactoryCreateSwapChain = 10;
+constexpr unsigned kFactoryCreateSwapChainForHwnd = 15;
+constexpr unsigned kSwapChainPresent = 8;
+constexpr unsigned kSwapChainPresent1 = 22;
+
+}  // namespace hooks::slot
