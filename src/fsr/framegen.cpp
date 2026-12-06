@@ -1,4 +1,5 @@
 #include "fsr/framegen.h"
+#include "fsr/hudless.h"
 
 #include <windows.h>
 
@@ -51,7 +52,6 @@ thread_local bool t_creating = false;
 // P5 : image sans interface. La texture est créée avec le contexte, au repos en NON_PIXEL_SHADER_RESOURCE (l'état
 // que FidelityFX attend), et n'est transmise qu'une fois qu'une copie a réussi.
 diag::Flag g_p5{L"nier_fsr_p5.flag"};
-std::atomic<ID3D12Resource*> g_hudless{nullptr};
 std::atomic<bool> g_hudless_ready{false};
 std::atomic<unsigned> g_hudless_passed{0};
 
@@ -98,7 +98,7 @@ void configure(bool enabled) {
                  (g_reset_indicators.read() ? FFX_FRAMEGENERATION_FLAG_DRAW_DEBUG_RESET_INDICATORS : 0);
     desc.frameID = g_frame;
     if (g_hudless_ready) {
-        if (ID3D12Resource* hudless = g_hudless.load()) {
+        if (ID3D12Resource* hudless = hudless::output()) {
             desc.HUDLessColor = ffxApiGetResourceDX12(hudless, FFX_API_RESOURCE_STATE_COMPUTE_READ);
             ++g_hudless_passed;
         }
@@ -138,9 +138,7 @@ void destroy_context() {
         }
         g_context = nullptr;
         g_hudless_ready = false;
-        if (ID3D12Resource* hudless = g_hudless.exchange(nullptr)) {
-            hudless->Release();
-        }
+        hudless::destroy();
     }
 }
 
@@ -172,14 +170,7 @@ bool create_context(UINT render_width, UINT render_height, UINT width, UINT heig
     desc.displaySize = {width, height};
     desc.maxRenderSize = {width, height};
     desc.backBufferFormat = FFX_API_SURFACE_FORMAT_R8G8B8A8_UNORM;
-    // P5 : l'image sans interface est en R11G11B10F, pas en R8G8B8A8 comme la swap chain.
-    ffxCreateContextDescFrameGenerationHudless hudless{};
-    hudless.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION_HUDLESS;
-    hudless.hudlessBackBufferFormat = FFX_API_SURFACE_FORMAT_R11G11B10_FLOAT;
     const bool hudless_wanted_here = g_p5.read();
-    if (hudless_wanted_here) {
-        backend.header.pNext = &hudless.header;
-    }
     const bool checked = GetFileAttributesW((diag::directory() + L"nier_fsr_debugcheck.flag").c_str()) !=
                          INVALID_FILE_ATTRIBUTES;
     if (checked) {
@@ -195,22 +186,9 @@ bool create_context(UINT render_width, UINT render_height, UINT width, UINT heig
     }
     diag::log("génération d'images : contexte %ux%u (scène %ux%u)", width, height, render_width, render_height);
     if (hudless_wanted_here) {
-        D3D12_HEAP_PROPERTIES heap{};
-        heap.Type = D3D12_HEAP_TYPE_DEFAULT;
-        D3D12_RESOURCE_DESC texture{};
-        texture.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-        texture.Width = width;
-        texture.Height = height;
-        texture.DepthOrArraySize = 1;
-        texture.MipLevels = 1;
-        texture.Format = DXGI_FORMAT_R11G11B10_FLOAT;
-        texture.SampleDesc.Count = 1;
-        ID3D12Resource* created = nullptr;
-        const HRESULT made = g_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &texture,
-                                                               D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr,
-                                                               IID_PPV_ARGS(&created));
-        diag::log("P5 : texture de l'image sans interface %ux%u R11G11B10F (0x%08lX)", width, height, made);
-        g_hudless = SUCCEEDED(made) ? created : nullptr;
+        const bool made = hudless::create(g_device, width, height);
+        diag::log("P5 : image sans interface %ux%u R8G8B8A8 (copie R11G11B10F, conversion à la présentation) : %s",
+                  width, height, made ? "prête" : "indisponible");
     }
     if (checked) {
         ffxConfigureDescGlobalDebug1 debug{};
@@ -349,38 +327,17 @@ std::unique_lock<std::recursive_mutex> present() {
 
 unsigned take_generated() { return g_generated.exchange(0); }
 
-bool hudless_wanted() { return g_hudless.load() != nullptr && g_enabled; }
+bool hudless_wanted() { return hudless::output() != nullptr && g_enabled; }
 
 bool capture_hudless(ID3D12GraphicsCommandList* list, ID3D12Resource* image, D3D12_RESOURCE_STATES state) {
-    ID3D12Resource* target = g_hudless.load();
-    if (!target || !list || !image || !g_enabled) {
-        return false;
+    return g_enabled && hudless::record_copy(list, image, state);
+}
+
+// Avant la présentation du jeu : l'image sans interface de cette image devient utilisable.
+void submit_hudless(ID3D12CommandQueue* queue) {
+    if (hudless::convert(queue)) {
+        g_hudless_ready = true;
     }
-    const D3D12_RESOURCE_DESC wanted = target->GetDesc();
-    const D3D12_RESOURCE_DESC given = image->GetDesc();
-    if (given.Format != wanted.Format || given.Width != wanted.Width || given.Height != wanted.Height) {
-        return false;
-    }
-    const auto transition = [](ID3D12Resource* resource, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after) {
-        D3D12_RESOURCE_BARRIER barrier{};
-        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-        barrier.Transition.pResource = resource;
-        barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-        barrier.Transition.StateBefore = before;
-        barrier.Transition.StateAfter = after;
-        return barrier;
-    };
-    D3D12_RESOURCE_BARRIER before[2] = {transition(image, state, D3D12_RESOURCE_STATE_COPY_SOURCE),
-                                        transition(target, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                                                   D3D12_RESOURCE_STATE_COPY_DEST)};
-    list->ResourceBarrier(2, before);
-    list->CopyResource(target, image);
-    D3D12_RESOURCE_BARRIER after[2] = {transition(image, D3D12_RESOURCE_STATE_COPY_SOURCE, state),
-                                       transition(target, D3D12_RESOURCE_STATE_COPY_DEST,
-                                                  D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)};
-    list->ResourceBarrier(2, after);
-    g_hudless_ready = true;
-    return true;
 }
 
 unsigned take_hudless_passed() { return g_hudless_passed.exchange(0); }

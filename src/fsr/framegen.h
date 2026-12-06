@@ -51,6 +51,8 @@ bool hudless_wanted();
 bool capture_hudless(ID3D12GraphicsCommandList* list, ID3D12Resource* image, D3D12_RESOURCE_STATES state);
 // Images où la texture a été transmise à FidelityFX depuis le dernier appel.
 unsigned take_hudless_passed();
+// Avant la présentation : convertit l'image sans interface copiée pendant cette image (voir fsr/hudless.h).
+void submit_hudless(ID3D12CommandQueue* queue);
 
 // Coupe la génération, attend l'affichage en cours et libère le contexte. La swap chain doit être libérée
 // par son propriétaire avant release_swap_chain().

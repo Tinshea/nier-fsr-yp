@@ -37,6 +37,7 @@ add_library(nier_fsr SHARED
     src/fsr/control.cpp
     src/present/proxy.cpp
     src/fsr/mip_bias.cpp
+    src/fsr/hudless.cpp
     src/fsr/framegen.cpp)
 # En-têtes FidelityFX (tools/fetch_ffx.py). La DLL est chargée à l'exécution.
 set(FFX_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ffx-1.1.4")
@@ -96,10 +97,10 @@ target_link_libraries(upscaler_test PRIVATE d3d12 dxgi d3dcompiler)
 add_test(NAME upscaler COMMAND upscaler_test "${FFX_DIR}/PrebuiltSignedDLL/amd_fidelityfx_dx12.dll")
 set_tests_properties(upscaler PROPERTIES RESOURCE_LOCK log)
 
-add_executable(framegen_test tests/framegen_test.cpp src/fsr/framegen.cpp src/diag/log.cpp)
+add_executable(framegen_test tests/framegen_test.cpp src/fsr/framegen.cpp src/fsr/hudless.cpp src/diag/log.cpp)
 target_include_directories(framegen_test PRIVATE src)
 target_include_directories(framegen_test SYSTEM PRIVATE "${FFX_DIR}/ffx-api/include/ffx_api")
-target_link_libraries(framegen_test PRIVATE d3d12 dxgi user32)
+target_link_libraries(framegen_test PRIVATE d3d12 dxgi d3dcompiler user32)
 add_test(NAME framegen COMMAND framegen_test "${FFX_DIR}/PrebuiltSignedDLL/amd_fidelityfx_dx12.dll")
 set_tests_properties(framegen PROPERTIES RESOURCE_LOCK log)
 

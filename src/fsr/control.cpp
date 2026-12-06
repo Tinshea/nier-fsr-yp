@@ -300,6 +300,7 @@ void on_targets(ID3D12GraphicsCommandList* list, const D3D12_RESOURCE_DESC& targ
 }
 
 void on_present(ID3D12CommandQueue* queue) {
+    framegen::submit_hudless(queue);
     if (!g_prepared.exchange(true)) {
         const std::wstring library = diag::directory() + L"nier_fsr_ffx\\amd_fidelityfx_dx12.dll";
         if (GetFileAttributesW(library.c_str()) == INVALID_FILE_ATTRIBUTES) {
