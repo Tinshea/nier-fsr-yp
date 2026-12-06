@@ -1,4 +1,4 @@
-﻿param([string]$Name, [string]$Scale = '0.6667', [string]$Fsr4 = 'true', [int]$Sharp = 2, [string]$Fg = 'false', [switch]$AltTab, [switch]$Move, [switch]$Views, [switch]$Inventory, [switch]$Menu, [switch]$P5, [switch]$P5Async, [string]$P5Format = '', [switch]$P4, [switch]$Run, [switch]$Bench, [string]$Region = '', [string]$Skip = '', [string]$Mode = '', [switch]$Check, [switch]$Passtime, [switch]$P3, [int]$Slot = 0, [string]$Script = '', [switch]$Park, [switch]$Toggle)
+﻿param([string]$Name, [string]$Scale = '0.6667', [string]$Fsr4 = 'true', [int]$Sharp = 2, [string]$Fg = 'false', [switch]$AltTab, [switch]$Move, [switch]$Views, [switch]$Inventory, [switch]$Menu, [switch]$P5, [switch]$P5Async, [string]$P5Format = '', [switch]$P4, [switch]$Run, [switch]$Bench, [string]$Region = '', [string]$Skip = '', [string]$Mode = '', [switch]$Check, [switch]$Passtime, [switch]$P3, [int]$Slot = 0, [string]$Script = '', [switch]$Park, [switch]$Toggle, [switch]$Strafe)
 # Lance le jeu, charge la partie (camp de la Résistance), capture (et relève des images), puis ferme et restaure.
 # Les sauvegardes sont copiées avant et comparées après. Mesures et journal : out\<Name>.txt et .log.
 # -Views : captures des vues de débogage d'AMD (fichiers drapeaux), une par une.
@@ -93,6 +93,22 @@ try {
                 if ($LASTEXITCODE) { "rafale interrompue"; return }
             }
         }
+    }
+    # -Strafe : 2B court de côté, caméra fixe (D puis A en alternance pour rester sur place), quatre fois :
+    # vitesse des objets coupée, active, coupée, active ; une rafale de 10 captures pendant chaque course.
+    if ($Strafe) {
+        $pause = "$plug\nier_fsr_p4_pause.flag"
+        $side = 'd'
+        foreach ($round in 1..2) {
+            foreach ($state in 'off', 'on') {
+                if ($state -eq 'off') { New-Item -ItemType File $pause -Force | Out-Null } else { Remove-Item -LiteralPath $pause -ErrorAction SilentlyContinue }
+                $burst = "sleep 2500; hold $side; sleep 900; " + ((1..10 | ForEach-Object { 'shot ' + $S + '/' + $Name + '_' + $state + $round + '_' + $_.ToString('00') + '.png full; sleep 120' }) -join '; ') + "; release $side; sleep 800"
+                & $py $g ("focus; " + $burst)
+                if ($LASTEXITCODE) { "rafale interrompue"; return }
+                $side = if ($side -eq 'd') { 'a' } else { 'd' }
+            }
+        }
+        Remove-Item -LiteralPath $pause -ErrorAction SilentlyContinue
     }
     if ($Script) { & $py $g ("focus; " + $Script.Replace('{S}', $S).Replace('{N}', $Name)) }
     if ($Views) {
