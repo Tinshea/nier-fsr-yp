@@ -115,4 +115,19 @@ Cible `T156`, RGBA8 1280x720 (demi-résolution de la scène 2560x1440), seuls R 
 - **Décodage** : `d = (octet - 128) / 255 / 20`. Déplacement attendu par FSR (précédente moins courante), en pixels de la zone de rendu `W x H` : `(-d.x x W / 2, +d.y x H / 2)`. Un pas d'octet vaut environ 0,25 pixel en x sur 2560 ; plage environ ±32 pixels ; au-delà, le pixel est écrêté.
 - **Zone réduite (P2)** : la cible est dessinée dans la même fraction de son coin que la scène ; texel lu = `uv x taille de la cible / ratio`.
 - **Caméra** : le PS `4f81d3c6` (atténué par `(z/100)^2`) est neutralisé par le plugin, la cible ne contient alors que les objets ; un pixel est « objet » s'il s'écarte du neutre de plus d'un octet.
-- **Non vérifié** : le signe et l'échelle par calibration (2B qui court, caméra immobile), la précision aux bords d'objets en demi-résolution, les valeurs au-delà de ±32 pixels.
+- **Non vérifié** : la précision aux bords d'objets en demi-résolution, les valeurs au-delà de ±32 pixels.
+
+### Calibration hors jeu (2026-12-06), `tools/calibrate_velocity.py`, relevé `p4w` n° 3 (2B qui court)
+
+Méthode : pour les texels de vitesse hors neutre dont le mouvement décodé fait au moins 3 px (1358 échantillonnés), écart moyen de couleur entre un bloc de 13x13 pixels de l'image 2 et le bloc de l'image 1 décalé de `k x mouvement décodé`.
+
+| k | -2 | -1,5 | -1 | -0,5 | 0 | 0,5 | 1 | 1,5 | 2 |
+|---|---|---|---|---|---|---|---|---|---|
+| écart moyen | 10,74 | 9,79 | 8,80 | 7,72 | 6,90 | **6,46** | 7,78 | 8,95 | 9,88 |
+
+- **Signe** : les facteurs positifs font mieux que les négatifs (k = +1 : 7,78 ; k = -1 : 8,80). Inverser y seul à k = 1 empire (8,76 contre 7,78) : **le sens de y décodé est le bon**. Inverser x seul ne change presque rien (7,82) : **le sens de x n'est pas tranché**.
+- **Échelle** : le minimum est vers **k = 0,25 à 0,5, pas 1**. Il est peu marqué (6,46 contre 6,90 à k = 0). Avec les texels de 8 px et plus : 0 → 6,45 ; 0,5 → 6,33 ; 1 → 9,17. **Le déplacement décodé est donc plus grand que le déplacement mesuré entre les deux images.**
+- **Hypothèse non vérifiée** : le jeu calcule la vitesse sur un pas de simulation (environ 60 Hz) alors que les images sont rendues plus vite (environ 150 par seconde) ; le rapport 6,7 ms sur 16,7 ms vaut 0,4, ce qui colle avec le minimum. Autre indice : au repos (relevé 1) les deux images de la scène sont strictement identiques (écart 0,00) alors que 8100 texels de vitesse sont hors neutre dont 114 à 3 px et plus.
+- **Conséquence si l'hypothèse est juste** : FSR reçoit un mouvement trop grand de 2 à 4 fois aux fréquences élevées, et un mouvement non nul sur des images où rien n'a bougé. L'effet visible n'a pas été montré (essai `p4r`).
+- **Limites** : un seul relevé en course, caméra quasi immobile (déplacement du décor 0,01 px), 2B qui bouge ses membres, minimum peu marqué, appariement par blocs sans interpolation.
+- **Essai qui trancherait** : le même relevé avec le jeu limité à 60 images par seconde. Si le minimum passe à k = 1, l'hypothèse est juste et la vitesse doit être ramenée au temps entre deux images. Le jeu n'est pas limité par le plugin aujourd'hui.

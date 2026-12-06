@@ -18,7 +18,7 @@ P4 de `SPEC_AMD.md` : mouvements des objets. Détails et mesures : `passes.md` (
 |---|---|
 | 1. `Blur` ne commande que le flou de mouvement ; passe de vitesse sans l'option | **Non vérifié** : je n'ai pas cherché si l'option commande aussi la profondeur de champ, ni essayé de faire tourner la passe sans l'option. Constaté seulement : sans Blur il n'y a pas de passe de vitesse, avec Blur il y en a une. L'option est donc **requise**. L'aide du menu ne le dit pas encore. |
 | 2. Neutraliser le flou de mouvement, aucun flou visible | **Oui** : captures `p4h` et `p4r` sans flou de mouvement visible. |
-| 3. Décoder échelle et signe par calibration | **Partiel** : échelle lue dans les constantes du jeu (`cb3[0].y` = 10), signe déduit du shader (courante moins précédente, y vers le haut). **Pas de calibration par 2B qui court.** Voir `rendu.md`. |
+| 3. Décoder échelle et signe par calibration | **Partiel, non concluant** : calibration hors jeu sur le relevé en course (`tools/calibrate_velocity.py`, détail dans `rendu.md`). Signe de y confirmé ; signe de x non tranché ; **l'échelle mesurée est de 0,25 à 0,5 fois le décodage**, avec un minimum peu marqué. Hypothèse non vérifiée : vitesse calculée par pas de 60 Hz alors que le jeu rend à environ 150 images par seconde. |
 | 4. `mouvement = caméra + objet`, bilinéaire, zone réduite | **Partiel** : remplacement, pas addition (la cible ne contient plus la caméra) ; échantillonnage au plus proche ; zone réduite gérée, mais seul le cas Quality (1,5) est vu. Vitesse en demi-résolution : donnée du jeu, limite connue (bords d'objets à 0,5 pixel de la vitesse près). Saturation vers ±32 pixels en course. |
 | 5. Génération d'images reçoit les mêmes mouvements | **Par construction, non essayé** : le rappel de préparation reçoit la même texture de mouvements. Aucun lancement avec génération d'images. |
 | Moins de traînées sur 2B et les ennemis | **Non démontré** : mesure `p4r` non concluante (aucune tendance, aucune traînée visible dans les quatre états), pas de combat ni d'ennemi. |
@@ -30,7 +30,7 @@ P4 de `SPEC_AMD.md` : mouvements des objets. Détails et mesures : `passes.md` (
 1. **Aucun gain montré.** Un essai valable demande un objet qui se déplace à l'écran (ennemi, machine du parc) et une séquence répétée à l'identique.
 2. **Blur requis dans le jeu** alors que l'utilisateur l'avait coupé à cause du flou. Pas de moyen trouvé de s'en passer.
 3. **FSR 4, génération d'images, combat, vue de débogage d'AMD** : non essayés avec la vitesse des objets.
-4. **Calibration** de l'échelle et du signe par 2B qui court (SPEC point 3) : non faite.
+4. **Calibration** : faite hors jeu, non concluante (voir ci-dessus). Pour trancher, il faut le même relevé avec le jeu limité à 60 images par seconde, ce que le plugin ne sait pas faire (limiteur de diagnostic à écrire) ; sinon, accepter que l'échelle soit inconnue.
 5. **Aide du menu** : dire que Blur doit rester activé ; **réglage dans le menu** pour la vitesse des objets (aujourd'hui un fichier drapeau, lu au lancement).
 6. **Cause du 60 FPS** vu sur l'essai à l'image cassée : non établie (attribuée à l'image cassée, sans preuve).
 7. **Par défaut** : la vitesse des objets est un réglage du menu « FSR Object Velocity », coupé par défaut (redémarrage nécessaire) ; `nier_fsr_p4.flag` force toujours l'activation. Je ne recommande pas de l'activer : gain non montré, et elle oblige à activer Blur.
