@@ -92,6 +92,15 @@ int main(int argc, char** argv) {
     ComPtr<ID3D12PipelineState> pipeline;
     CHECK(SUCCEEDED(device->CreateGraphicsPipelineState(&state, IID_PPV_ARGS(&pipeline))));
 
+    // Vertex shader du masque d'ombres : compilé, il garde les trois sorties et applique l'échelle à TEXCOORD0 seul.
+    std::vector<uint8_t> shadow;
+    CHECK(patch::compile_shadow_mask_vertex(0.5f, shadow));
+    ComPtr<ID3DBlob> shadow_text;
+    CHECK(SUCCEEDED(D3DDisassemble(shadow.data(), shadow.size(), 0, nullptr, &shadow_text)));
+    const std::string shadow_listing(static_cast<const char*>(shadow_text->GetBufferPointer()), shadow_text->GetBufferSize());
+    CHECK(shadow_listing.find("SV_Position") != std::string::npos && shadow_listing.find("TEXCOORD                 1") != std::string::npos);
+    CHECK(shadow_listing.find("0.5") != std::string::npos);
+
     // Refus propres : pas du DXBC, ou rien à retoucher.
     CHECK(!patch::scale_input_uv("pas un shader", 13, 0.5f, {}, out));
     CHECK(!patch::scale_input_uv(original, 20, 0.5f, {}, out));

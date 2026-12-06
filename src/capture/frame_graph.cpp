@@ -865,6 +865,28 @@ HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_G
                                                REFIID riid, void** pipeline) {
     const HRESULT result = ORIGINAL(CreatePipelineFn, slot::kDeviceCreateGraphicsPipelineState)(self, desc, riid,
                                                                                                pipeline);
+    if (SUCCEEDED(result) && region::enabled() && desc && pipeline && *pipeline && desc->VS.pShaderBytecode &&
+        shader_patch::fingerprint(desc->VS.pShaderBytecode, desc->VS.BytecodeLength) == 0xc23e3f4c4e25a4daull) {
+        // Masque d'ombres : le vertex shader porte les deux jeux de coordonnées.
+        std::vector<uint8_t> vertex;
+        if (shader_patch::compile_shadow_mask_vertex(1.0f / region::ratio(), vertex)) {
+            D3D12_GRAPHICS_PIPELINE_STATE_DESC replaced = *desc;
+            replaced.VS = {vertex.data(), vertex.size()};
+            ID3D12PipelineState* variant = nullptr;
+            const HRESULT made = ORIGINAL(CreatePipelineFn, slot::kDeviceCreateGraphicsPipelineState)(
+                self, &replaced, IID_PPV_ARGS(&variant));
+            if (SUCCEEDED(made)) {
+                static_cast<ID3D12PipelineState*>(*pipeline)->AddRef();
+                list_state::set_region_variant(static_cast<ID3D12PipelineState*>(*pipeline), variant);
+                diag::log("P2 : masque d'ombres : version pour la zone réduite prête");
+            } else {
+                diag::log("P2 : masque d'ombres : version pour la zone réduite refusée (0x%08x)",
+                          static_cast<unsigned>(made));
+            }
+        } else {
+            diag::log("P2 : masque d'ombres : compilation du vertex shader impossible");
+        }
+    }
     if (SUCCEEDED(result) && region::enabled() && desc && pipeline && *pipeline && desc->PS.pShaderBytecode) {
         const uint64_t print = shader_patch::fingerprint(desc->PS.pShaderBytecode, desc->PS.BytecodeLength);
         for (const RegionShader& shader : kRegionShaders) {
