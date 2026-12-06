@@ -108,7 +108,8 @@ int main(int argc, char** argv) {
     if (argc == 2) {
         std::ifstream game(argv[1], std::ios::binary);
         const std::string source((std::istreambuf_iterator<char>(game)), std::istreambuf_iterator<char>());
-        CHECK(patch::fingerprint(source.data(), source.size()) == 0xa6a0b6a1647b4269ull);
+        const uint64_t print = patch::fingerprint(source.data(), source.size());
+        CHECK(print == 0xa6a0b6a1647b4269ull || print == 0xe82de664a3f059a0ull);
         CHECK(patch::scale_input_uv(source.data(), source.size(), 0.5f, {}, out, &changed, true));
         std::ofstream(std::string(argv[1]) + ".fit", std::ios::binary).write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size()));
         std::printf("occlusion ambiante : %u lectures de l'écran, %zu octets\n", changed, out.size());

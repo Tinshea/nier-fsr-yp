@@ -870,6 +870,7 @@ const RegionShader kRegionShaders[] = {
     {0xc33cefcf549abb2eull, {3}, "flou de peau, horizontal"},
     {0xbb0283bd7ce758e2ull, {3}, "flou de peau, vertical"},
     {0xa6a0b6a1647b4269ull, {}, "occlusion ambiante", true},
+    {0xe82de664a3f059a0ull, {}, "brouillard volumétrique", true},
 };
 
 HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_GRAPHICS_PIPELINE_STATE_DESC* desc,

@@ -207,8 +207,19 @@ bool scale_input_uv(const void* code, size_t size, float scale, const std::set<u
             if (!is_mad && !is_ge) {
                 continue;
             }
-            for (size_t i = inst.at + 1; i + 4 < inst.at + inst.length; ++i) {
-                if (tokens[i] != (2u | (4u << 12))) {
+            for (size_t i = inst.at + 1; i + 1 < inst.at + inst.length; ++i) {
+                if (is_mad && tokens[i] == (1u | (4u << 12))) {
+                    // Immédiat scalaire.
+                    float value;
+                    std::memcpy(&value, &tokens[i + 1], 4);
+                    if (std::fabs(value) == 2.0f) {
+                        value /= scale;
+                        std::memcpy(&tokens[i + 1], &value, 4);
+                    }
+                    ++i;
+                    continue;
+                }
+                if (tokens[i] != (2u | (4u << 12)) || i + 4 >= inst.at + inst.length) {
                     continue;
                 }
                 for (size_t k = 1; k <= 4; ++k) {
