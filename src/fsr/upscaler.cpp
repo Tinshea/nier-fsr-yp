@@ -337,7 +337,10 @@ bool create_sized(Sized& current, Sized& retired, UINT width, UINT height, UINT 
         diag::log("FSR : vérificateur AMD activé");
     }
     if (native) {
-        diag::log("FSR : contexte créé en %ux%u (Native AA), version %s", width, height, version);
+        // « native » veut dire : FSR est enregistré dans la liste du jeu sur la scène HDR, sortie dans une texture du plugin.
+        // Ce n'est pas le mode Native AA (ratio 1) : la taille de rendu max est celle des cibles du jeu, la zone réellement
+        // rendue vient du mode choisi (région réduite).
+        diag::log("FSR : contexte créé dans la liste du jeu, rendu max %ux%u, version %s", width, height, version);
     } else {
         diag::log("FSR : contexte créé de %ux%u vers %ux%u (agrandissement), version %s", width, height, out_width,
                   out_height, version);
