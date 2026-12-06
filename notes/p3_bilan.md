@@ -17,11 +17,11 @@ P3 de `SPEC_AMD.md` : masque réactif pour les effets transparents. Détails et 
 |---|---|
 | Traînées réduites sur étincelles, fumée, effets d'attaque | **Partiel** : étincelles de feux d'artifice seulement. Masque coupé puis actif dans un même lancement : surface lumineuse environ 12 % plus petite, pixels lumineux environ 25 % plus nets, sur 2 tours. Pas de différence nette à l'œil ; la mesure ne distingue pas une traînée d'un halo. Fumée et attaques : non essayées |
 | Coût ajouté mesuré | Oui : +0,06 ms (camp), +0,08 ms (parc), FSR 3.1 Quality. FSR 4 non mesuré |
-| Vérificateur d'AMD sans avertissement | **Non vérifié avec le masque** : aucun lancement P3 n'a eu `nier_fsr_debugcheck.flag` (0 activation dans les journaux). Aucun avertissement du moteur de journal, mais ce n'est pas le vérificateur |
+| Vérificateur d'AMD sans avertissement | Oui pour FSR 3.1 Quality au parc, sans génération d'images (voir le complément en bas) ; avant ce lancement, aucun essai P3 n'avait activé le vérificateur |
 
 ## Ouvert
 
-1. **Vérificateur d'AMD avec le masque** : un lancement `-Check -P3` à faire avant de passer le masque par défaut.
+1. **Vérificateur d'AMD avec le masque** : fait pour FSR 3.1 Quality au parc ; reste avec la génération d'images et en combat.
 2. **Fumée et effets d'attaque** : demande une sauvegarde sur de la fumée ou un combat.
 3. **FSR 4 avec le masque** : peut refuser la génération ; le plugin continue alors sans masque, non vu en jeu.
 4. **Génération d'images avec le masque** : non essayée.
@@ -37,3 +37,7 @@ Rafales de captures vides (accolades dans un `-f` PowerShell) et chemin cassé (
 ## Suite
 
 P4 (mouvements des objets) ne commence qu'avec l'accord de l'utilisateur.
+
+## Complément : vérificateur d'AMD avec le masque (2026-12-06, essai `p3v`)
+
+FSR 3.1.4, Quality, échelle 1, parc, `-Check -P3`. Le journal contient « FSR : vérificateur AMD activé », puis le masque généré sur 433 à 1500 images par tranche de 1500 (844 à 1500 ensuite), et **aucun** message « FSR avertissement » ni « FSR erreur » (le rappel du vérificateur écrit sous ce libellé, `upscaler.cpp`). Critère « vérificateur sans avertissement » : rempli pour FSR 3.1, Quality, parc, sans génération d'images. Coût de FSR 1,02 ms à l'arrêt devant les feux, 1,33 ms au début du lancement (même valeur dans les autres essais, non expliquée : scène différente ?). Non vérifié : génération d'images avec le masque et le vérificateur, autres modes, combat. Le journal dit « contexte créé ... (Native AA) » alors que le mode est 2 (Quality, ratio 1,5) : libellé ou état à vérifier, non étudié.
