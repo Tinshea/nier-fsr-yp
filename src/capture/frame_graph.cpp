@@ -846,6 +846,7 @@ struct RegionShader {
     uint64_t fingerprint;
     std::set<unsigned> keep;
     const char* name;
+    bool fit_screen = false;  // rebâtit une position 3D : conversion en -1..1 et bords à adapter
 };
 const RegionShader kRegionShaders[] = {
     {0x3174281474b6d949ull, {}, "réduction de la profondeur"},
@@ -859,6 +860,7 @@ const RegionShader kRegionShaders[] = {
     {0x5dd069a9c80cedd2ull, {}, "copie de la scène"},
     {0xc33cefcf549abb2eull, {3}, "flou de peau, horizontal"},
     {0xbb0283bd7ce758e2ull, {3}, "flou de peau, vertical"},
+    {0xa6a0b6a1647b4269ull, {}, "occlusion ambiante", true},
 };
 
 HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_GRAPHICS_PIPELINE_STATE_DESC* desc,
@@ -896,7 +898,7 @@ HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_G
             std::vector<uint8_t> patched;
             unsigned changed = 0;
             if (shader_patch::scale_input_uv(desc->PS.pShaderBytecode, desc->PS.BytecodeLength, 1.0f / region::ratio(),
-                                             shader.keep, patched, &changed)) {
+                                             shader.keep, patched, &changed, shader.fit_screen)) {
                 D3D12_GRAPHICS_PIPELINE_STATE_DESC replaced = *desc;
                 replaced.PS = {patched.data(), patched.size()};
                 ID3D12PipelineState* variant = nullptr;

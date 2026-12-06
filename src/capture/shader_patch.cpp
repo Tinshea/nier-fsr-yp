@@ -9,7 +9,7 @@
 namespace capture::shader_patch {
 namespace {
 
-constexpr uint32_t kCustomData = 0x35, kTemps = 0x68, kMul = 0x38, kFirstDeclaration = 0x58;
+constexpr uint32_t kCustomData = 0x35, kTemps = 0x68, kMul = 0x38, kMad = 0x32, kGe = 0x1D, kFirstDeclaration = 0x58;
 constexpr uint32_t kInput = 1, kTemp = 0;
 
 uint32_t rotl(uint32_t x, int n) { return (x << n) | (x >> (32 - n)); }
@@ -110,7 +110,7 @@ void container_checksum(const uint8_t* data, size_t size, uint8_t out[16]) {
 }
 
 bool scale_input_uv(const void* code, size_t size, float scale, const std::set<unsigned>& keep,
-                    std::vector<uint8_t>& out, unsigned* changed) {
+                    std::vector<uint8_t>& out, unsigned* changed, bool fit_screen) {
     const auto* data = static_cast<const uint8_t*>(code);
     if (size < 36 || std::memcmp(data, "DXBC", 4) != 0) {
         return false;
@@ -198,6 +198,34 @@ bool scale_input_uv(const void* code, size_t size, float scale, const std::set<u
     }
     if (count == 0) {
         return false;
+    }
+    if (fit_screen) {
+        // Immédiats à 4 composantes : jeton 0x4002 puis quatre flottants.
+        for (size_t n = start; n < all.size(); ++n) {
+            const Instruction& inst = all[n];
+            const bool is_mad = inst.opcode == kMad, is_ge = inst.opcode == kGe;
+            if (!is_mad && !is_ge) {
+                continue;
+            }
+            for (size_t i = inst.at + 1; i + 4 < inst.at + inst.length; ++i) {
+                if (tokens[i] != (2u | (4u << 12))) {
+                    continue;
+                }
+                for (size_t k = 1; k <= 4; ++k) {
+                    float value;
+                    std::memcpy(&value, &tokens[i + k], 4);
+                    if (is_mad && std::fabs(value) == 2.0f) {
+                        value /= scale;
+                    } else if (is_ge && value == 1.0f) {
+                        value = scale;
+                    } else {
+                        continue;
+                    }
+                    std::memcpy(&tokens[i + k], &value, 4);
+                }
+                i += 4;
+            }
+        }
     }
     uint32_t scale_bits;
     std::memcpy(&scale_bits, &scale, 4);

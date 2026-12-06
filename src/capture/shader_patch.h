@@ -17,8 +17,10 @@ uint64_t fingerprint(const void* code, size_t size);
 void container_checksum(const uint8_t* data, size_t size, uint8_t out[16]);
 
 // Renvoie false si le shader n'a pas la forme attendue (rien n'est alors modifié).
+// `fit_screen` : pour un shader qui rebâtit une position 3D depuis ses coordonnées, les constantes « ×2 » de la
+// conversion coordonnées -> -1..1 sont divisées par `scale`, et les tests de bord « <= 1 » comparent à `scale`.
 bool scale_input_uv(const void* code, size_t size, float scale, const std::set<unsigned>& keep,
-                    std::vector<uint8_t>& out, unsigned* changed = nullptr);
+                    std::vector<uint8_t>& out, unsigned* changed = nullptr, bool fit_screen = false);
 
 // Vertex shader du masque d'ombres (`c23e3f4c4e25a4da`, DXIL) refait : mêmes sorties, mais le TEXCOORD0 lu pour la
 // profondeur est divisé par `ratio` ; le rayon de vue (TEXCOORD1) ne l'est pas. Faux si ce ratio n'est pas précompilé.

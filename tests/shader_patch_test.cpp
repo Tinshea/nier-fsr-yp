@@ -104,6 +104,15 @@ int main(int argc, char** argv) {
     CHECK(!patch::scale_input_uv("pas un shader", 13, 0.5f, {}, out));
     CHECK(!patch::scale_input_uv(original, 20, 0.5f, {}, out));
 
+    // Optionnel : l'occlusion ambiante du jeu (un seul argument : son chemin), écrite en <chemin>.fit pour relecture.
+    if (argc == 2) {
+        std::ifstream game(argv[1], std::ios::binary);
+        const std::string source((std::istreambuf_iterator<char>(game)), std::istreambuf_iterator<char>());
+        CHECK(patch::fingerprint(source.data(), source.size()) == 0xa6a0b6a1647b4269ull);
+        CHECK(patch::scale_input_uv(source.data(), source.size(), 0.5f, {}, out, &changed, true));
+        std::ofstream(std::string(argv[1]) + ".fit", std::ios::binary).write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size()));
+        std::printf("occlusion ambiante : %u lectures de l'écran, %zu octets\n", changed, out.size());
+    }
     // Optionnel : le vrai flou du jeu (chemin en argument) doit donner exactement la sortie de l'outil Python.
     if (argc == 4) {
         std::ifstream game(argv[1], std::ios::binary), reference(argv[2], std::ios::binary);
