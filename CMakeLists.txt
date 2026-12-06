@@ -151,3 +151,9 @@ add_test(NAME transparents COMMAND transparents_test)
 add_executable(jitter_test tests/jitter_test.cpp src/fsr/jitter.cpp)
 target_include_directories(jitter_test PRIVATE src)
 add_test(NAME jitter COMMAND jitter_test)
+
+# P6 : la suite de jitter du plugin contre celle de la vraie DLL d'AMD.
+add_executable(jitter_ffx_test tests/jitter_ffx_test.cpp src/fsr/jitter.cpp)
+target_include_directories(jitter_ffx_test PRIVATE src)
+target_include_directories(jitter_ffx_test SYSTEM PRIVATE "${FFX_DIR}/ffx-api/include/ffx_api")
+add_test(NAME jitter_ffx COMMAND jitter_ffx_test "${FFX_DIR}/PrebuiltSignedDLL/amd_fidelityfx_dx12.dll")
