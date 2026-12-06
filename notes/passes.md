@@ -211,3 +211,25 @@ FSR 3.1.4, Quality, échelle 1, camp : `p2d_upscale_debug*.png` (à l'arrêt, en
 ## P2, Alt+Tab ×6 (2026-12-06)
 
 Échelle 1, camp : FSR 3.1.4 Quality (ratio 1,5) puis FSR 4.1.2 Performance (ratio 2) avec génération d'images : 6 réductions / rétablissements chacun, aucun blocage (`IsHungAppWindow` faux à chaque cycle), pas de piles relevées, sauvegardes identiques, réglages restaurés. Le dernier crashdump (03:12) est antérieur aux essais. Non vérifié : image correcte après chaque rétablissement (pas de capture), fermeture propre du jeu (fermé par le script), autres modes.
+
+## P2, comparaison avec P0 (2026-12-06)
+
+Série `tools/trial/p2_compare.ps1` : échelle NAMS 1, mode FSR du plugin, camp, 2560x1440, à l'arrêt, 12 lancements, aucun incident, sauvegardes identiques. FPS = lignes `Present :` (calculées, comme `reference.md`). P0 = `render_scale` 0,75 (ratio 1,33) ou 1.
+
+| FSR | mode (ratio) | FPS P2 | coût FSR P2 | finesse | référence P0 |
+|---|---|---|---|---|---|
+| 4 | Native AA (1,0) | 113 | 2,64 ms | 22,58 | échelle 1 : 110 FPS, 2,63 ms, 20,49 |
+| 4 | Quality (1,5) | 136 | 2,41 ms | 19,84 | échelle 0,75 : 125 FPS, 2,49 ms, 22,35 |
+| 4 | Balanced (1,7) | 141 | 2,37 ms | 19,26 | |
+| 4 | Performance (2,0) | 146 | 2,32 ms | 18,20 | |
+| 4 | Ultra Performance (3,0) | 154 | 2,28 ms | 13,58 | |
+| 3.1 | Native AA (1,0) | 126 | 1,65 ms | 22,25 | échelle 1 : 125 FPS, 1,64 ms, 26,66 |
+| 3.1 | Quality (1,5) | 171 | 0,94 ms | 21,23 | échelle 0,75 : 171 FPS, 1,01 ms, 23,34 |
+| 3.1 | Balanced (1,7) | 180 | 0,84 ms | 13,74 | |
+| 3.1 | Performance (2,0) | 190 | 0,75 ms | 14,85 | |
+| 3.1 | Ultra Performance (3,0) | 204 | 0,63 ms | 9,45 | |
+| 4 + génération | Quality | 111 calculées | 2,55 ms | 19,89 | échelle 0,75 : 111, 2,65 ms, 22,23 |
+| 3.1 + génération | Quality | 132 calculées | 1,06 ms | 21,64 | échelle 0,75 : 132, 1,09 ms, 15,17 (voir reference.md) |
+
+Lecture : aucune perte de FPS supérieure à 10 % par rapport à P0 ; Native AA égale ou un peu au-dessus. À Quality (ratio 1,5, plus bas que les 1,33 de P0) FSR 4 gagne 9 %, FSR 3.1 est à égalité, malgré 21 % de pixels rendus en moins : le gain attendu n'apparaît pas pleinement (cause non cherchée : cibles pleine taille, passes pas encore réduites, limite CPU ?). Finesse : 9 à 11 % plus basse à Quality qu'à 0,75 d'après les captures, ce qui est cohérent avec un rendu plus petit ; les chutes de FSR 3.1 Balanced (13,74) et Performance (14,85), plus fortes que celles de FSR 4, ne sont pas expliquées (une capture par ligne, 2B et la caméra bougent un peu).
+Non vérifié : mouvement (captures `_rotation.png` non regardées), netteté « au moins aussi bonne » que P0 à ratio égal (aucun mode à 1,33), autres lieux, bords de la zone, passes de calcul `3d6ebaa8` / `11e63974`, passes après le bloom.
