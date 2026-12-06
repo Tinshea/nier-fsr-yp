@@ -67,6 +67,11 @@ thread_local std::unordered_map<const void*, std::pair<UINT, UINT>> t_target;
 
 }  // namespace
 
+float ratio_for_mode(int mode) {
+    static const float kRatios[] = {1.0f, 1.5f, 1.7f, 2.0f, 3.0f};
+    return mode >= 0 && mode < 5 ? kRatios[mode] : 0.0f;
+}
+
 void configure(float ratio) { g_ratio = ratio >= 1.0f ? ratio : 1.0f; }
 float ratio() { return g_ratio.load(); }
 bool enabled() { return g_ratio.load() > 1.0f; }

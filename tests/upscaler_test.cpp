@@ -163,6 +163,16 @@ int main(int argc, char** argv) {
     std::printf("FSR %d en %ux%u : %.2f ms (preparation %.2f, FSR %.2f, recopie %.2f), %u mesures\n",
                 versions[pass], kWidth, kHeight, cost.total(), cost.prepare, cost.fsr, cost.copy, cost.samples);
     CHECK(cost.samples > 0);
+    // Les ratios des modes, tels que FidelityFX les donne (region::ratio_for_mode doit être identique).
+    {
+        const float expected[5] = {1.0f, 1.5f, 1.7f, 2.0f, 3.0f};
+        for (int mode = 0; mode < 5; ++mode) {
+            float ratio = 0;
+            CHECK(fsr::quality_ratio(mode, ratio));
+            CHECK(std::fabs(ratio - expected[mode]) < 0.001f);
+        }
+        std::printf("ratios des modes : identiques à FidelityFX\n");
+    }
     }
 
     // Relecture de la scène.

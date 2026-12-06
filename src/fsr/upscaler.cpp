@@ -715,6 +715,17 @@ Cost take_cost() {
     return cost;
 }
 
+bool quality_ratio(int mode, float& ratio) {
+    if (!g_ffx.Query) {
+        return false;
+    }
+    ffxQueryDescUpscaleGetUpscaleRatioFromQualityMode query{};
+    query.header.type = FFX_API_QUERY_DESC_TYPE_UPSCALE_GETUPSCALERATIOFROMQUALITYMODE;
+    query.qualityMode = static_cast<uint32_t>(mode);
+    query.pOutUpscaleRatio = &ratio;
+    return g_ffx.Query(nullptr, &query.header) == FFX_API_RETURN_OK;
+}
+
 bool failed() {
     const std::lock_guard lock(g_mutex);
     return g_failed;

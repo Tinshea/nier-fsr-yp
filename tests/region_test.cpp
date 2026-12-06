@@ -13,6 +13,9 @@
 
 int main() {
     int list = 0;
+    CHECK(region::ratio_for_mode(0) == 1.0f && region::ratio_for_mode(1) == 1.5f && region::ratio_for_mode(2) == 1.7f &&
+          region::ratio_for_mode(3) == 2.0f && region::ratio_for_mode(4) == 3.0f);
+    CHECK(region::ratio_for_mode(-1) == 0.0f && region::ratio_for_mode(5) == 0.0f);
     CHECK(!region::enabled());
     region::configure(2.0f);
     CHECK(region::enabled());

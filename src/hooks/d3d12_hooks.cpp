@@ -12,6 +12,7 @@
 #include "diag/log.h"
 #include "fsr/framegen.h"
 #include "fsr/mip_bias.h"
+#include "fsr/region.h"
 #include "menu/menu.h"
 #include "hooks/patch.h"
 #include "hooks/slots.h"
@@ -277,6 +278,12 @@ HRESULT STDMETHODCALLTYPE create_swap_chain_for_hwnd_hook(IDXGIFactory2* factory
     // Les textures du jeu sont créées après : leur netteté se règle dès maintenant.
     MONITORINFO monitor{};
     monitor.cbSize = sizeof(monitor);
+    if (wrapped && region::enabled()) {
+        // Les deux façons de réduire le rendu ne se cumulent pas : l'échelle de rendu de NAMS l'emporte.
+        diag::log("FSR mode ignoré : l'échelle de rendu de NAMS n'est pas 1 (mettre 1 pour utiliser un mode)");
+        region::configure(1.0f);
+        mip_bias::set(0.0f);
+    }
     if (wrapped && GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor)) {
         const float bias = mip_bias::for_widths(
             desc->Width, static_cast<unsigned>(monitor.rcMonitor.right - monitor.rcMonitor.left));

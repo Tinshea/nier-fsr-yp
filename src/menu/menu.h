@@ -18,5 +18,8 @@ bool fsr_enabled();
 bool fsr4_enabled();  // version 4 plutôt que 3.1
 float sharpness();    // 0 à 1
 bool frame_generation_enabled();  // Off par défaut
+// Mode de résolution de rendu (P2) : 0 Off (échelle de rendu de NAMS), 1 Native AA, 2 Quality, 3 Balanced,
+// 4 Performance, 5 Ultra Performance. Lu au lancement du jeu.
+int mode();
 
 }  // namespace menu

@@ -9,6 +9,9 @@ namespace mip_bias {
 
 float for_widths(unsigned render_width, unsigned display_width);
 
+// Même formule d'après le ratio d'agrandissement, appliquée aussi à 1,0 (Native AA : -1).
+float for_ratio(float ratio);
+
 // Décalage appliqué aux samplers et signatures racine créés ensuite. 0 : aucun.
 void set(float bias);
 

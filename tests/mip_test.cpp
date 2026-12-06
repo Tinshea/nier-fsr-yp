@@ -23,6 +23,8 @@ int main() {
     CHECK(std::fabs(mip_bias::for_widths(1280, 2560) + 2.0f) < 1e-4f);
     CHECK(std::fabs(mip_bias::for_widths(1706, 2560) + 1.5855f) < 1e-3f);
     CHECK(mip_bias::for_widths(2560, 2560) == 0);
+    CHECK(std::fabs(mip_bias::for_ratio(1.0f) + 1.0f) < 1e-4f && std::fabs(mip_bias::for_ratio(2.0f) + 2.0f) < 1e-4f);
+    CHECK(std::fabs(mip_bias::for_ratio(1.5f) + 1.585f) < 1e-3f && mip_bias::for_ratio(0.5f) == 0);
 
     constexpr auto kWrap = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
     constexpr auto kClamp = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;

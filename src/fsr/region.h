@@ -12,6 +12,10 @@ void configure(float ratio);
 float ratio();
 bool enabled();
 
+// Ratio de chaque mode (0 Native AA, 1 Quality, 2 Balanced, 3 Performance, 4 Ultra Performance), les mêmes que
+// ceux de FidelityFX (FFX_UPSCALE_QUALITY_MODE_*, vérifié par upscaler_test). 0 si le mode n'existe pas.
+float ratio_for_mode(int mode);
+
 // Taille de la zone de rendu pour un affichage W x H.
 void render_size(UINT width, UINT height, UINT& render_width, UINT& render_height);
 

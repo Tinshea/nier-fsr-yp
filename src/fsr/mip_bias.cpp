@@ -98,6 +98,8 @@ float for_widths(unsigned render_width, unsigned display_width) {
     return std::log2(static_cast<float>(render_width) / static_cast<float>(display_width)) - 1.0f;
 }
 
+float for_ratio(float ratio) { return ratio >= 1.0f ? -std::log2(ratio) - 1.0f : 0.0f; }
+
 void set(float bias) { g_bias = bias; }
 
 void set_root_observer(void (*observer)(const void*, const void*, size_t)) { g_observer = observer; }

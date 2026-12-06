@@ -84,6 +84,10 @@ void set_timestamp_frequency(UINT64 ticks_per_second);
 // Vrai après un échec définitif : FSR ne sera plus lancé.
 bool failed();
 
+// Ratio d'agrandissement d'un mode de qualité (0 Native AA ... 4 Ultra Performance) d'après FidelityFX ; faux si
+// la bibliothèque n'est pas chargée.
+bool quality_ratio(int mode, float& ratio);
+
 // Libère tout. La carte graphique doit avoir fini.
 void shutdown();
 

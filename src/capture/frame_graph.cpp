@@ -11,6 +11,7 @@
 #include "fsr/list_hooks.h"
 #include "fsr/region.h"
 #include "fsr/mip_bias.h"
+#include "menu/menu.h"
 #include "view/debug_view.h"
 
 #include <windows.h>
@@ -839,6 +840,16 @@ using CreatePipelineFn = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, const D3D12_
 void read_region_flag() {
     FILE* file = nullptr;
     if (_wfopen_s(&file, (diag::directory() + L"nier_fsr_p2.flag").c_str(), L"rb") != 0 || !file) {
+        // Sans fichier d'essai : le mode choisi dans le menu ou le launcher (nier_fsr.json), s'il y en a un.
+        menu::refresh();
+        const int mode = menu::mode();
+        if (mode >= 1 && menu::fsr_enabled()) {
+            const float ratio = region::ratio_for_mode(mode - 1);
+            region::configure(ratio);
+            mip_bias::set(mip_bias::for_ratio(ratio));
+            diag::log("FSR mode %d : zone de rendu réduite, ratio %.2f, décalage de mipmap %.2f", mode, ratio,
+                      mip_bias::for_ratio(ratio));
+        }
         return;
     }
     char text[32] = {};
@@ -846,7 +857,9 @@ void read_region_flag() {
     std::fclose(file);
     const float ratio = static_cast<float>(std::atof(text));
     region::configure(ratio >= 1.0f && ratio <= 4.0f ? ratio : 1.0f);
-    diag::log("essai P2 : zone de rendu réduite, ratio %.2f", region::ratio());
+    mip_bias::set(mip_bias::for_ratio(region::ratio()));
+    diag::log("essai P2 : zone de rendu réduite, ratio %.2f, décalage de mipmap %.2f", region::ratio(),
+              mip_bias::for_ratio(region::ratio()));
 }
 
 // P2 : pixel shaders de classe U (voir notes/passes.md). Les lectures de l'écran au TEXCOORD0 sont ramenées à la

@@ -126,7 +126,19 @@ int wmain(int argc, wchar_t** argv) {
     DeleteFileA("menu_store.json");
     CHECK(write_store("{}"));
     menu::refresh();
-    CHECK(menu::fsr_enabled());
+    CHECK(menu::fsr_enabled() && menu::mode() == 0);
+    CHECK(write_store("{\n  \"mode\": \"balanced\"\n}"));
+    menu::refresh();
+    CHECK(menu::mode() == 3);
+    CHECK(write_store("{\n  \"mode\": \"ultra\"\n}"));
+    menu::refresh();
+    CHECK(menu::mode() == 5);
+    CHECK(write_store("{\n  \"mode\": \"native\"\n}"));
+    menu::refresh();
+    CHECK(menu::mode() == 1);
+    CHECK(write_store("{}"));
+    menu::refresh();
+    CHECK(menu::mode() == 0);
     DeleteFileA("menu_store.json");
 
     auto* self = reinterpret_cast<std::uint8_t*>(GetModuleHandleW(nullptr));
@@ -158,7 +170,7 @@ int wmain(int argc, wchar_t** argv) {
     const std::uint16_t ids_before = *reinterpret_cast<const std::uint16_t*>(base + 0x930b60);
 
     CHECK(menu::install(base));
-    CHECK(*reinterpret_cast<const std::uint16_t*>(base + 0x930b60) == ids_before + 4);
+    CHECK(*reinterpret_cast<const std::uint16_t*>(base + 0x930b60) == ids_before + 5);
     CHECK(find_text(base, "nier_fsr") != nullptr);
     CHECK(find_text(base, "nier_fsr4") != nullptr);
     CHECK(find_text(base, "nier_sharpness") != nullptr);
@@ -193,9 +205,9 @@ int wmain(int argc, wchar_t** argv) {
         std::size_t count;
     } list{};
     (*reinterpret_cast<void* (**)(RowList*)>(base + 0x808590))(&list);
-    CHECK(list.count == 9);
+    CHECK(list.count == 10);
     CHECK(list.items[0].row == base + 0x804be8);
-    CHECK(list.items[8].row == base + 0x8048d0);
+    CHECK(list.items[9].row == base + 0x8048d0);
     // La ligne de netteté est une liste de 5 choix, à 50 % par défaut.
     const std::uint8_t* sharp = list.items[6].row;
     CHECK(*reinterpret_cast<const std::uint64_t*>(sharp) == 1);

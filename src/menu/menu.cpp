@@ -50,7 +50,7 @@ struct Setting {
     std::uint32_t standard;   // choix par défaut (On/Off : 0 = On)
 };
 
-constexpr std::size_t kOurRows = 4;
+constexpr std::size_t kOurRows = 5;
 constexpr Setting kSettings[kOurRows] = {
     {"nier_fsr", "FSR", "AMD FSR anti-aliasing and upscaling from the nier_fsr plugin.",
      "Anticrénelage et agrandissement AMD FSR du plugin nier_fsr.", nullptr, 2, 0},
@@ -61,6 +61,12 @@ constexpr Setting kSettings[kOurRows] = {
     {"nier_fg", "Frame Generation",
      "FSR frame generation (experimental). Needs a restart. Keep AFMF off.",
      "Génération d'images FSR (expérimental). Demande un redémarrage. Laisser AFMF coupé.", nullptr, 2, 1},
+    {"nier_mode", "FSR Mode",
+     "Render resolution mode (needs a restart). Off keeps the NAMS render scale; the others render a smaller area "
+     "and need the NAMS render scale at 1.",
+     "Mode de résolution de rendu (demande un redémarrage). Off garde l'échelle de rendu de NAMS ; les autres "
+     "dessinent une zone plus petite et demandent l'échelle de rendu de NAMS à 1.",
+     R"(["Off", "Native AA", "Quality", "Balanced", "Performance", "Ultra Performance"])", 6, 0},
 };
 // Dernière ligne de la page : l'« Échelle de rendu » de NAMS elle-même (qualité de l'agrandissement FSR).
 constexpr std::size_t kRenderScaleRow = 0x8048d0;
@@ -105,7 +111,7 @@ alignas(8) std::uint8_t g_rows[kPageRows][kRowSize];
 const void* g_vtable[kOurRows][kVtableSize];
 // Numéro du choix de chaque ligne.
 std::atomic<std::uint32_t> g_values[kOurRows] = {kSettings[0].standard, kSettings[1].standard, kSettings[2].standard,
-                                               kSettings[3].standard};
+                                               kSettings[3].standard, kSettings[4].standard};
 
 // Réglages partagés avec le launcher YP : NAMS écrit ce fichier d'après notre descripteur
 // (settings/nier_fsr.config.json), le menu du jeu aussi.
@@ -150,6 +156,10 @@ const char* value_of(const char* text, const char* name) {
     return found + std::strspn(found, " :\t\r\n\"");
 }
 
+// Valeurs de « mode » dans nier_fsr.json, dans l'ordre des choix.
+constexpr std::uint32_t kModeCount = 6;
+constexpr const char* kModeNames[kModeCount] = {"off", "native", "quality", "balanced", "performance", "ultra"};
+
 // Une valeur absente reprend le choix par défaut : NAMS n'écrit que ce qui a été réglé.
 void apply(const char* text) {
     std::uint32_t values[kOurRows];
@@ -170,6 +180,13 @@ void apply(const char* text) {
     }
     if (const char* v = value_of(text, "frame_generation")) {
         values[3] = std::strncmp(v, "true", 4) == 0 ? 0u : 1u;
+    }
+    if (const char* v = value_of(text, "mode")) {
+        for (std::uint32_t i = 0; i < kModeCount; ++i) {
+            if (std::strncmp(v, kModeNames[i], std::strlen(kModeNames[i])) == 0) {
+                values[4] = i;
+            }
+        }
     }
     for (std::size_t i = 0; i < kOurRows; ++i) {
         g_values[i] = values[i];
@@ -207,9 +224,9 @@ void save_value() {
         return;
     }
     std::fprintf(file,
-                 "{\n  \"fsr\": %s,\n  \"upscaler\": \"%s\",\n  \"sharpness\": \"%u\",\n  \"frame_generation\": %s\n}\n",
+                 "{\n  \"fsr\": %s,\n  \"upscaler\": \"%s\",\n  \"sharpness\": \"%u\",\n  \"frame_generation\": %s,\n  \"mode\": \"%s\"\n}\n",
                  g_values[0] == 0 ? "true" : "false", g_values[1] == 0 ? "4" : "3.1", g_values[2].load() * 25,
-                 g_values[3] == 0 ? "true" : "false");
+                 g_values[3] == 0 ? "true" : "false", kModeNames[g_values[4].load() < kModeCount ? g_values[4].load() : 0]);
     std::fclose(file);
     if (!MoveFileExW(temporary.c_str(), g_store.c_str(), MOVEFILE_REPLACE_EXISTING)) {
         diag::log("menu : impossible d'écrire les réglages (0x%08lX)", GetLastError());
@@ -435,8 +452,8 @@ bool install(std::uint8_t* base) {
     }
     using Get = std::uint32_t (*)(const void*);
     using Set = void (*)(const void*, std::uint32_t);
-    const Get gets[kOurRows] = {&row_get<0>, &row_get<1>, &row_get<2>, &row_get<3>};
-    const Set sets[kOurRows] = {&row_set<0>, &row_set<1>, &row_set<2>, &row_set<3>};
+    const Get gets[kOurRows] = {&row_get<0>, &row_get<1>, &row_get<2>, &row_get<3>, &row_get<4>};
+    const Set sets[kOurRows] = {&row_set<0>, &row_set<1>, &row_set<2>, &row_set<3>, &row_set<4>};
     for (std::size_t i = 0; i < kOurRows; ++i) {
         std::uint8_t* ours = g_rows[kOriginalRows + i];
         std::memcpy(ours, base + kRows, kRowSize);
@@ -494,6 +511,10 @@ bool fsr4_enabled() {
 
 bool frame_generation_enabled() {
     return g_values[3] == 0;
+}
+
+int mode() {
+    return static_cast<int>(g_values[4].load());
 }
 
 float sharpness() {

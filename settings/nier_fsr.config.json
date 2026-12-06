@@ -47,6 +47,23 @@
       "restart_required": true,
       "group": "graphics",
       "description": "FSR frame generation (experimental). Turning it on needs a game restart. Keep AFMF off."
+    },
+    {
+      "key": "mode",
+      "label": "FSR mode",
+      "type": "enum",
+      "default": "off",
+      "choices": [
+        { "value": "off", "label": "Off" },
+        { "value": "native", "label": "Native AA" },
+        { "value": "quality", "label": "Quality" },
+        { "value": "balanced", "label": "Balanced" },
+        { "value": "performance", "label": "Performance" },
+        { "value": "ultra", "label": "Ultra Performance" }
+      ],
+      "restart_required": true,
+      "group": "graphics",
+      "description": "Render resolution mode. Off keeps the NAMS render scale; the others render a smaller area, with NAMS render scale at 1."
     }
   ]
 }
