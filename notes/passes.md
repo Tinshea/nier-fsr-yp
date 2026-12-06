@@ -181,3 +181,13 @@ Camp de la Résistance, 2560x1440, génération d'images coupée, zone réduite,
 Aucun plantage, image entière et en place, plus de zone sombre, sauvegardes et réglages identiques à chaque lancement. Constat : le coût de FSR 4 (≈2,3 ms) varie peu avec le ratio, FSR 3.1 coûte environ quatre fois moins.
 
 Non vérifié : mouvement et netteté en déplacement, autres lieux, génération d'images, bords de la zone, comparaison fine d'image avec P0 (une seule capture fixe par ligne).
+
+## P2, étape 4 : réglage « FSR mode » (2026-12-06)
+
+- `nier_fsr.json` : clé `mode` (`off`, `native`, `quality`, `balanced`, `performance`, `ultra`), ajoutée au descripteur du launcher (`settings/nier_fsr.config.json`, redémarrage requis) et au menu de NAMS (5e ligne, liste de 6 choix, défaut Off). Lue au lancement (`read_region_flag`), le fichier d'essai `nier_fsr_p2.flag` garde la priorité.
+- Ratios : Native AA 1,0 / Quality 1,5 / Balanced 1,7 / Performance 2,0 / Ultra Performance 3,0 (`region::ratio_for_mode`), identiques à `ffxQueryDescUpscaleGetUpscaleRatioFromQualityMode` (vérifié dans `upscaler_test`, qui interroge la vraie bibliothèque).
+- Décalage de mipmap : `-log2(ratio) - 1`, y compris en Native AA (-1) : -1,00 / -1,58 / -2,00 vus dans le journal.
+- Off : comportement d'avant (échelle de rendu de NAMS). Un mode avec l'échelle de rendu de NAMS différente de 1 est ignoré et journalisé (« FSR mode ignoré »), les deux réductions ne se cumulent pas.
+- Essais en jeu (`trial.ps1 -Mode`) : Quality 138 FPS (coût FSR 2,39 ms), Performance 145 FPS (2,35 ms), Native AA 111 FPS (2,63 ms). Image entière et en place, sauvegardes identiques, réglages restaurés.
+
+Non vérifié : la ligne du menu de NAMS en jeu (seulement `menu_test` sur le vrai NAMS.exe), le launcher YP réel, le cas « échelle de rendu de NAMS ≠ 1 avec un mode » en jeu, Balanced et Ultra Performance en jeu, le changement de mode sans redémarrage.
