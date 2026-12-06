@@ -27,7 +27,7 @@ P3 de `SPEC_AMD.md` : masque réactif pour les effets transparents. Détails et 
 4. **Génération d'images avec le masque** : non essayée.
 5. **Contenu du masque** : marque environ 3000 pixels autour des feux d'artifice et 50 à 70 hors effets ; l'hypothèse que les octets utiles de l'export sont les derniers 2560x1440 n'est pas vérifiée.
 6. **Marche automatique** : arrivée à ±6 m d'un lancement à l'autre ; deux lancements séparés ne sont donc pas comparables, seule la bascule dans un lancement l'est.
-7. **Par défaut** : le masque reste derrière le drapeau tant que 1 à 4 ne sont pas faits.
+7. **Par défaut** : le masque est un réglage du menu « FSR Reactive Mask » (Auto : actif avec FSR 3.1, coupé avec FSR 4, décidé le 2026-12-06 malgré les points 1 à 4 encore ouverts). Le fichier `nier_fsr_p3.flag` force toujours l'activation.
 8. Hérité de P2 : écart de 1,1 ms à Quality (P6), `render_scale` 0,75 depuis le retrait de l'ancien chemin, passes après le bloom, netteté en mouvement.
 
 ## Incidents d'outillage

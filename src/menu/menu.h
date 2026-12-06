@@ -21,5 +21,9 @@ bool frame_generation_enabled();  // Off par défaut
 // Mode de résolution de rendu (P2) : 0 Off (échelle de rendu de NAMS), 1 Native AA, 2 Quality, 3 Balanced,
 // 4 Performance, 5 Ultra Performance. Lu au lancement du jeu.
 int mode();
+// Masque réactif (P3) : choix Auto / On / Off ; Auto = actif avec FSR 3.1, coupé avec FSR 4. Lu au lancement du jeu.
+bool reactive_mask_wanted();
+// Vitesse des objets du jeu envoyée à FSR (P4). Demande l'option Blur du jeu ; lu au lancement du jeu.
+bool object_velocity_enabled();
 
 }  // namespace menu

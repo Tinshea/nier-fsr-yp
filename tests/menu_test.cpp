@@ -139,6 +139,20 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(write_store("{}"));
     menu::refresh();
     CHECK(menu::mode() == 0);
+    // Masque réactif : Auto = actif avec FSR 3.1 seulement ; vitesse des objets coupée par défaut.
+    CHECK(menu::reactive_mask_wanted() == false && !menu::object_velocity_enabled());  // FSR 4 par défaut
+    CHECK(write_store("{\n  \"upscaler\": \"3.1\"\n}"));
+    menu::refresh();
+    CHECK(menu::reactive_mask_wanted());
+    CHECK(write_store("{\n  \"upscaler\": \"3.1\",\n  \"reactive_mask\": \"off\"\n}"));
+    menu::refresh();
+    CHECK(!menu::reactive_mask_wanted());
+    CHECK(write_store("{\n  \"upscaler\": \"4\",\n  \"reactive_mask\": \"on\",\n  \"object_velocity\": true\n}"));
+    menu::refresh();
+    CHECK(menu::reactive_mask_wanted() && menu::object_velocity_enabled());
+    CHECK(write_store("{}"));
+    menu::refresh();
+    CHECK(!menu::reactive_mask_wanted() && !menu::object_velocity_enabled());
     DeleteFileA("menu_store.json");
 
     auto* self = reinterpret_cast<std::uint8_t*>(GetModuleHandleW(nullptr));
@@ -170,11 +184,13 @@ int wmain(int argc, wchar_t** argv) {
     const std::uint16_t ids_before = *reinterpret_cast<const std::uint16_t*>(base + 0x930b60);
 
     CHECK(menu::install(base));
-    CHECK(*reinterpret_cast<const std::uint16_t*>(base + 0x930b60) == ids_before + 5);
+    CHECK(*reinterpret_cast<const std::uint16_t*>(base + 0x930b60) == ids_before + 7);
     CHECK(find_text(base, "nier_fsr") != nullptr);
     CHECK(find_text(base, "nier_fsr4") != nullptr);
     CHECK(find_text(base, "nier_sharpness") != nullptr);
     CHECK(find_text(base, "nier_fg") != nullptr);
+    CHECK(find_text(base, "nier_mask") != nullptr);
+    CHECK(find_text(base, "nier_velocity") != nullptr);
     CHECK(!menu::frame_generation_enabled());
     CHECK(find_text(base, "fxaa") != nullptr);
     CHECK(*reinterpret_cast<std::uint32_t*>(base + 0x808648) == 0);
@@ -194,7 +210,7 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(added.find("name.fr = \"FSR 4\"") != std::string::npos);
     CHECK(added.find("[nier_sharpness.labels]\nall = [\"0%\"") != std::string::npos);
 
-    // La page contient les 4 lignes de NAMS, les 3 nôtres et son échelle de rendu.
+    // La page contient les 4 lignes de NAMS, les 7 nôtres et son échelle de rendu.
     struct Item {
         const std::uint8_t* row;
         const void* const* vtable;
@@ -205,9 +221,9 @@ int wmain(int argc, wchar_t** argv) {
         std::size_t count;
     } list{};
     (*reinterpret_cast<void* (**)(RowList*)>(base + 0x808590))(&list);
-    CHECK(list.count == 10);
+    CHECK(list.count == 12);
     CHECK(list.items[0].row == base + 0x804be8);
-    CHECK(list.items[9].row == base + 0x8048d0);
+    CHECK(list.items[11].row == base + 0x8048d0);
     // La ligne de netteté est une liste de 5 choix, à 50 % par défaut.
     const std::uint8_t* sharp = list.items[6].row;
     CHECK(*reinterpret_cast<const std::uint64_t*>(sharp) == 1);

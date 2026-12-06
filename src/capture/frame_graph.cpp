@@ -978,7 +978,7 @@ HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_G
         }
     }
     static diag::Flag s_velocity_flag{L"nier_fsr_p4.flag"};
-    if (SUCCEEDED(result) && desc && pipeline && *pipeline && s_velocity_flag.read()) {
+    if (SUCCEEDED(result) && desc && pipeline && *pipeline && (s_velocity_flag.read() || menu::object_velocity_enabled())) {
         // P4 : les trois shaders du jeu qui font la vitesse et le flou de mouvement (voir notes/passes.md).
         struct VelocityShader {
             uint64_t fingerprint;
@@ -1030,8 +1030,8 @@ HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_G
             }
         }
     }
-    if (SUCCEEDED(result) && transparents::enabled() && desc && pipeline && *pipeline &&
-        desc->PS.pShaderBytecode) {
+    // Toujours reconnu (peu coûteux) : le masque peut être activé ou coupé sans recréer les pipelines.
+    if (SUCCEEDED(result) && desc && pipeline && *pipeline && desc->PS.pShaderBytecode) {
         transparents::on_pipeline(static_cast<ID3D12PipelineState*>(*pipeline), *desc,
                                   shader_patch::fingerprint(desc->PS.pShaderBytecode, desc->PS.BytecodeLength));
     }

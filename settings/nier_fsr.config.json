@@ -64,6 +64,29 @@
       "restart_required": true,
       "group": "graphics",
       "description": "Render resolution mode. Off keeps the NAMS render scale; the others render a smaller area, with NAMS render scale at 1."
+    },
+    {
+      "key": "reactive_mask",
+      "label": "FSR reactive mask",
+      "type": "enum",
+      "default": "auto",
+      "choices": [
+        { "value": "auto", "label": "Auto" },
+        { "value": "on", "label": "On" },
+        { "value": "off", "label": "Off" }
+      ],
+      "restart_required": true,
+      "group": "graphics",
+      "description": "Less ghosting on transparent effects (sparks, smoke). Auto: On with FSR 3.1, Off with FSR 4."
+    },
+    {
+      "key": "object_velocity",
+      "label": "FSR object velocity",
+      "type": "bool",
+      "default": false,
+      "restart_required": true,
+      "group": "graphics",
+      "description": "Gives FSR the game's own object motion. Needs the game's Blur option On; the plugin removes the game's motion blur. No visible gain shown so far."
     }
   ]
 }

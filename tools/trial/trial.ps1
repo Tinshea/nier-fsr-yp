@@ -32,8 +32,9 @@ try {
     $text = [IO.File]::ReadAllText($toml)
     [IO.File]::WriteAllText($toml, ($text -replace '(?m)^render_scale = [0-9.]+(\r?)$', "render_scale = $Scale`$1"), $utf8)
     $up = if ($Fsr4 -eq 'true') { '4' } else { '3.1' }
+    $maskValue = if ($P3) { 'on' } else { 'off' }  # sans -P3, le masque reste coupé comme avant le menu
     $modeLine = if ($Mode) { ",`n  `"mode`": `"$Mode`"" } else { '' }
-    [IO.File]::WriteAllText($set, "{`n  `"fsr`": true,`n  `"upscaler`": `"$up`",`n  `"sharpness`": `"$($Sharp * 25)`",`n  `"frame_generation`": $Fg$modeLine`n}`n", $utf8)
+    [IO.File]::WriteAllText($set, "{`n  `"fsr`": true,`n  `"upscaler`": `"$up`",`n  `"sharpness`": `"$($Sharp * 25)`",`n  `"frame_generation`": $Fg$modeLine,`n  `"reactive_mask`": `"$maskValue`"`n}`n", $utf8)
     # Doit exister avant que le jeu crée son device.
     if ($Region) { [IO.File]::WriteAllText((Join-Path $plug 'nier_fsr_p2.flag'), $Region) }
     if ($Check) { [IO.File]::WriteAllText((Join-Path $plug 'nier_fsr_debugcheck.flag'), '') }

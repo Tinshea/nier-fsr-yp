@@ -88,7 +88,7 @@ void run(ID3D12GraphicsCommandList* list) {
                              elapsed_ms(),
                              g_reset.exchange(false)};
     fsr::Inputs sized_inputs = inputs;
-    if (t_scene.velocity != nullptr && g_p4.read() && !g_p4_pause.read()) {
+    if (t_scene.velocity != nullptr && (g_p4.read() || menu::object_velocity_enabled()) && !g_p4_pause.read()) {
         sized_inputs.velocity = t_scene.velocity;
         sized_inputs.velocity_state = t_scene.velocity_state;
         ++g_velocity_runs;
@@ -147,7 +147,8 @@ void on_other_target(const void* list) {
 }
 
 void on_draw(ID3D12GraphicsCommandList* list, const ID3D12PipelineState* pipeline) {
-    if (t_scene.list != list || t_scene.color == nullptr || t_scene.captured || !transparents::enabled() ||
+    if (t_scene.list != list || t_scene.color == nullptr || t_scene.captured ||
+        !(transparents::enabled() || menu::reactive_mask_wanted()) ||
         !g_active.load(std::memory_order_relaxed) || transparents::paused()) {
         return;
     }
@@ -234,10 +235,10 @@ void on_present(ID3D12CommandQueue* queue) {
         diag::log("FSR : sur %u images, pré-passe vue %u fois, bloom reconnu %u fois, lancé %u fois", presents,
                   g_prepasses.exchange(0), g_blooms.exchange(0), launched);
         presents = launched = 0;
-        if (g_p4.read()) {
+        if (g_p4.read() || menu::object_velocity_enabled()) {
             diag::log("P4 : sur 1500 images, vitesse des objets du jeu envoyée à FSR %u fois", g_velocity_runs.exchange(0));
         }
-        if (transparents::enabled()) {
+        if (transparents::enabled() || menu::reactive_mask_wanted()) {
             diag::log("P3 : sur 1500 images, scène copiée au début des transparents %u fois, masque réactif généré "
                       "%u fois", g_captures.exchange(0), fsr::take_reactive_count());
         }

@@ -33,4 +33,4 @@ P4 de `SPEC_AMD.md` : mouvements des objets. Détails et mesures : `passes.md` (
 4. **Calibration** de l'échelle et du signe par 2B qui court (SPEC point 3) : non faite.
 5. **Aide du menu** : dire que Blur doit rester activé ; **réglage dans le menu** pour la vitesse des objets (aujourd'hui un fichier drapeau, lu au lancement).
 6. **Cause du 60 FPS** vu sur l'essai à l'image cassée : non établie (attribuée à l'image cassée, sans preuve).
-7. **Par défaut** : la vitesse des objets reste derrière `nier_fsr_p4.flag`. Je ne recommande pas de l'activer : gain non montré, et elle oblige à activer Blur.
+7. **Par défaut** : la vitesse des objets est un réglage du menu « FSR Object Velocity », coupé par défaut (redémarrage nécessaire) ; `nier_fsr_p4.flag` force toujours l'activation. Je ne recommande pas de l'activer : gain non montré, et elle oblige à activer Blur.

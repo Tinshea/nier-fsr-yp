@@ -56,3 +56,14 @@ Affichage et changement vérifiés en jeu.
 ier_fsr.settings.json`. L'échelle de rendu est déjà un réglage de NAMS (`lodmod.render_scale`).
 
 À vérifier : affichage dans la fenêtre du launcher, et chemin trouvé en jeu (ligne « menu : réglages dans »).
+
+## Masque réactif et vitesse des objets (2026-12-06)
+
+Deux lignes de plus (7 au total, 12 lignes sur la page) et deux clés dans `nier_fsr.json` / le descripteur :
+`reactive_mask` (`auto`, `on`, `off`, défaut `auto` = actif avec FSR 3.1, coupé avec FSR 4) et `object_velocity`
+(booléen, défaut `false`, demande l'option Blur du jeu). Les deux demandent un redémarrage : la vitesse est
+décidée à la création des pipelines ; le masque est lu en cours de partie, mais la version FSR peut changer.
+Les fichiers `nier_fsr_p3.flag` et `nier_fsr_p4.flag` restent valables (ils forcent l'activation, pour les essais) ;
+`trial.ps1` écrit `reactive_mask` à `off` sauf avec `-P3`, pour que les essais gardent leur état d'avant le menu.
+Vérifié hors jeu : 17 tests, descripteur accepté par `NAMS.exe config validate` et visible dans `config schema`
+(`plugins.nier_fsr.reactive_mask`, `plugins.nier_fsr.object_velocity`). **Affichage en jeu non encore vérifié.**

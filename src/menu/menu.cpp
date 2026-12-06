@@ -50,7 +50,7 @@ struct Setting {
     std::uint32_t standard;   // choix par défaut (On/Off : 0 = On)
 };
 
-constexpr std::size_t kOurRows = 5;
+constexpr std::size_t kOurRows = 7;
 constexpr Setting kSettings[kOurRows] = {
     {"nier_fsr", "FSR", "AMD FSR anti-aliasing and upscaling from the nier_fsr plugin.",
      "Anticrénelage et agrandissement AMD FSR du plugin nier_fsr.", nullptr, 2, 0},
@@ -67,6 +67,18 @@ constexpr Setting kSettings[kOurRows] = {
      "Mode de résolution de rendu (demande un redémarrage). Off garde l'échelle de rendu de NAMS ; les autres "
      "dessinent une zone plus petite et demandent l'échelle de rendu de NAMS à 1.",
      R"(["Off", "Native AA", "Quality", "Balanced", "Performance", "Ultra Performance"])", 6, 0},
+    {"nier_mask", "FSR Reactive Mask",
+     "Reactive mask for transparent effects (sparks, smoke): less ghosting. Auto: On with FSR 3.1, Off with FSR 4. "
+     "Needs a restart.",
+     "Masque réactif pour les effets transparents (étincelles, fumée) : moins de traînées. Auto : actif avec "
+     "FSR 3.1, coupé avec FSR 4. Demande un redémarrage.",
+     R"(["Auto", "On", "Off"])", 3, 0},
+    {"nier_velocity", "FSR Object Velocity",
+     "Gives FSR the game's own motion of objects (needs the game's Blur option On; the plugin removes the game's "
+     "motion blur). No visible gain shown so far. Needs a restart.",
+     "Donne à FSR la vitesse des objets calculée par le jeu (demande l'option Blur du jeu activée ; le plugin "
+     "retire le flou de mouvement du jeu). Aucun gain visible montré pour l'instant. Demande un redémarrage.",
+     nullptr, 2, 1},
 };
 // Dernière ligne de la page : l'« Échelle de rendu » de NAMS elle-même (qualité de l'agrandissement FSR).
 constexpr std::size_t kRenderScaleRow = 0x8048d0;
@@ -111,7 +123,8 @@ alignas(8) std::uint8_t g_rows[kPageRows][kRowSize];
 const void* g_vtable[kOurRows][kVtableSize];
 // Numéro du choix de chaque ligne.
 std::atomic<std::uint32_t> g_values[kOurRows] = {kSettings[0].standard, kSettings[1].standard, kSettings[2].standard,
-                                               kSettings[3].standard, kSettings[4].standard};
+                                               kSettings[3].standard, kSettings[4].standard, kSettings[5].standard,
+                                               kSettings[6].standard};
 
 // Réglages partagés avec le launcher YP : NAMS écrit ce fichier d'après notre descripteur
 // (settings/nier_fsr.config.json), le menu du jeu aussi.
@@ -159,6 +172,9 @@ const char* value_of(const char* text, const char* name) {
 // Valeurs de « mode » dans nier_fsr.json, dans l'ordre des choix.
 constexpr std::uint32_t kModeCount = 6;
 constexpr const char* kModeNames[kModeCount] = {"off", "native", "quality", "balanced", "performance", "ultra"};
+// Valeurs de « reactive_mask » : Auto, On, Off.
+constexpr std::uint32_t kMaskCount = 3;
+constexpr const char* kMaskNames[kMaskCount] = {"auto", "on", "off"};
 
 // Une valeur absente reprend le choix par défaut : NAMS n'écrit que ce qui a été réglé.
 void apply(const char* text) {
@@ -187,6 +203,16 @@ void apply(const char* text) {
                 values[4] = i;
             }
         }
+    }
+    if (const char* v = value_of(text, "reactive_mask")) {
+        for (std::uint32_t i = 0; i < kMaskCount; ++i) {
+            if (std::strncmp(v, kMaskNames[i], std::strlen(kMaskNames[i])) == 0) {
+                values[5] = i;
+            }
+        }
+    }
+    if (const char* v = value_of(text, "object_velocity")) {
+        values[6] = std::strncmp(v, "true", 4) == 0 ? 0u : 1u;
     }
     for (std::size_t i = 0; i < kOurRows; ++i) {
         g_values[i] = values[i];
@@ -224,9 +250,11 @@ void save_value() {
         return;
     }
     std::fprintf(file,
-                 "{\n  \"fsr\": %s,\n  \"upscaler\": \"%s\",\n  \"sharpness\": \"%u\",\n  \"frame_generation\": %s,\n  \"mode\": \"%s\"\n}\n",
+                 "{\n  \"fsr\": %s,\n  \"upscaler\": \"%s\",\n  \"sharpness\": \"%u\",\n  \"frame_generation\": %s,\n  \"mode\": \"%s\",\n  \"reactive_mask\": \"%s\",\n  \"object_velocity\": %s\n}\n",
                  g_values[0] == 0 ? "true" : "false", g_values[1] == 0 ? "4" : "3.1", g_values[2].load() * 25,
-                 g_values[3] == 0 ? "true" : "false", kModeNames[g_values[4].load() < kModeCount ? g_values[4].load() : 0]);
+                 g_values[3] == 0 ? "true" : "false", kModeNames[g_values[4].load() < kModeCount ? g_values[4].load() : 0],
+                 kMaskNames[g_values[5].load() < kMaskCount ? g_values[5].load() : 0],
+                 g_values[6] == 0 ? "true" : "false");
     std::fclose(file);
     if (!MoveFileExW(temporary.c_str(), g_store.c_str(), MOVEFILE_REPLACE_EXISTING)) {
         diag::log("menu : impossible d'écrire les réglages (0x%08lX)", GetLastError());
@@ -452,8 +480,8 @@ bool install(std::uint8_t* base) {
     }
     using Get = std::uint32_t (*)(const void*);
     using Set = void (*)(const void*, std::uint32_t);
-    const Get gets[kOurRows] = {&row_get<0>, &row_get<1>, &row_get<2>, &row_get<3>, &row_get<4>};
-    const Set sets[kOurRows] = {&row_set<0>, &row_set<1>, &row_set<2>, &row_set<3>, &row_set<4>};
+    const Get gets[kOurRows] = {&row_get<0>, &row_get<1>, &row_get<2>, &row_get<3>, &row_get<4>, &row_get<5>, &row_get<6>};
+    const Set sets[kOurRows] = {&row_set<0>, &row_set<1>, &row_set<2>, &row_set<3>, &row_set<4>, &row_set<5>, &row_set<6>};
     for (std::size_t i = 0; i < kOurRows; ++i) {
         std::uint8_t* ours = g_rows[kOriginalRows + i];
         std::memcpy(ours, base + kRows, kRowSize);
@@ -515,6 +543,15 @@ bool frame_generation_enabled() {
 
 int mode() {
     return static_cast<int>(g_values[4].load());
+}
+
+bool reactive_mask_wanted() {
+    const std::uint32_t choice = g_values[5];
+    return choice == 1 || (choice == 0 && g_values[1] != 0);  // Auto : actif avec FSR 3.1 seulement
+}
+
+bool object_velocity_enabled() {
+    return g_values[6] == 0;
 }
 
 float sharpness() {
