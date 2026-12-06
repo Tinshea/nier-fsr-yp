@@ -74,7 +74,10 @@ try {
         $n = 0
         foreach ($set in @('') + ($Skip -split ';')) {
             [IO.File]::WriteAllText((Join-Path $plug 'nier_fsr_p2skip.txt'), $set, $utf8)
-            & $py $g "focus; sleep 5000; shot $S/$($Name)_skip$n.png full"
+            & $py $g "focus; sleep 22000; shot $S/$($Name)_skip$n.png full"
+            # Une fenêtre de 10 s entièrement postérieure au changement d'ensemble (22 s d'attente).
+            $fpsLine = Get-Content -LiteralPath "$plug\nier_fsr.log" -Encoding UTF8 -Tail 40 | Where-Object { $_ -match 'Present :' } | Select-Object -Last 1
+            $fps = if ($fpsLine -match '([\d.]+) FPS sur') { $Matches[1] } else { '?' }
             $img = New-Object Drawing.Bitmap "$S\$($Name)_skip$n.png"
             $q = @()
             foreach ($box in @(@(0, 0), @(1280, 0), @(0, 720), @(1280, 720))) {
@@ -88,7 +91,7 @@ try {
                 $q += [math]::Round($sum / $count, 1)
             }
             $img.Dispose()
-            "skip[$n] '$set' : haut-gauche $($q[0]), haut-droit $($q[1]), bas-gauche $($q[2]), bas-droit $($q[3])"
+            "skip[$n] '$set' : $fps FPS, haut-gauche $($q[0]), haut-droit $($q[1]), bas-gauche $($q[2]), bas-droit $($q[3])"
             $n++
         }
         [IO.File]::WriteAllText((Join-Path $plug 'nier_fsr_p2skip.txt'), '', $utf8)

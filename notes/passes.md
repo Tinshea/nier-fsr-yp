@@ -235,3 +235,17 @@ Lecture : aucune perte de FPS supérieure à 10 % par rapport à P0 ; Native AA 
 Non vérifié : mouvement (captures `_rotation.png` non regardées), netteté « au moins aussi bonne » que P0 à ratio égal (aucun mode à 1,33), autres lieux, bords de la zone, passes de calcul `3d6ebaa8` / `11e63974`, passes après le bloom.
 
 Captures regardées après la série (`p2c_fsr4_quality_fgoff_rotation.png`, `p0_s075_fsr4_fgoff_rotation.png`, `p2c_fsr31_balanced_fgoff.png`) : images entières, sans zone sombre, bande ni décalage ; ombres, lueurs et brume à leur place. Les deux rotations ne montrent pas exactement le même point de vue (la caméra n'est pas au même angle), donc pas de comparaison de netteté pixel à pixel. Sur la capture FSR 3.1 Balanced, 2B est en pleine animation (pose différente de la capture Quality) : la chute de « finesse » 13,7 n'est donc pas forcément due au mode. Les captures de rotation des autres modes, les autres points de vue et le mouvement continu ne sont pas regardés.
+
+## P2, recherche du gain manquant à Quality (2026-12-06)
+
+Constat : FSR 3.1 à Quality (ratio 1,5, 171 FPS) ne fait pas mieux que P0 à 0,75 (171 FPS) malgré 21 % de pixels en moins. Ajustement du temps de scène (image moins coût FSR) selon le ratio, FSR 3.1 : une part fixe d'environ 4,0 ms et une part qui suit les pixels d'environ 2,3 ms, contre environ 2,9 ms et 3,4 ms pour P0 : la zone réduite garde environ 1,1 ms de travail plein écran en plus. Hypothèse testée : les passes de calcul non corrigées (`3d6ebaa8`, `11e63974`) travaillent sur tout l'écran. Méthode : `trial.ps1 -Skip` (FPS d'une fenêtre de 10 s par ensemble ignoré), FSR 3.1, camp, échelle 1.
+
+| Ignoré | Quality (FPS) | Native AA (FPS) |
+|---|---|---|
+| rien | 172,0 | 126,5 |
+| `3d6ebaa8` | 169,2 | 127,2 |
+| `11e63974` | 188,5 | 132,7 |
+| les deux | 162,9 (anormal) | 139,7 |
+
+Lecture : `11e63974` coûte environ 0,5 ms à Quality et environ 0,36 ms en Native AA : en zone réduite il coûte plus qu'en plein écran, signe qu'il travaille encore sur tout l'écran (ou pire). `3d6ebaa8` ne montre aucun effet mesurable. Cela explique au plus la moitié de l'écart (≈ 0,5 ms sur ≈ 1,1 ms). La ligne « les deux » à Quality (162,9, plus bas que la référence) contredit les autres : bruit ou effet que je n'explique pas, une seule mesure par ensemble.
+Non vérifié : le reste de l'écart (nettoyages de cibles pleine taille ? passes dont le viewport n'est pas réduit ?), gain réel après correction de `11e63974` (pas faite).
