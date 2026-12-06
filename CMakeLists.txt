@@ -19,6 +19,7 @@ add_library(nier_fsr SHARED
     src/hooks/d3d12_hooks.cpp
     src/hooks/slots_check.cpp
     src/capture/frame_graph.cpp
+    src/capture/shader_patch.cpp
     src/capture/dump.cpp
     src/capture/constants.cpp
     src/capture/shaders.cpp
@@ -125,6 +126,11 @@ add_executable(bench_test tests/bench_test.cpp src/diag/bench.cpp src/diag/log.c
 target_include_directories(bench_test PRIVATE src)
 add_test(NAME bench COMMAND bench_test)
 set_tests_properties(bench PROPERTIES RESOURCE_LOCK log)
+
+add_executable(shader_patch_test tests/shader_patch_test.cpp src/capture/shader_patch.cpp)
+target_include_directories(shader_patch_test PRIVATE src)
+target_link_libraries(shader_patch_test PRIVATE d3d12 d3dcompiler)
+add_test(NAME shader_patch COMMAND shader_patch_test)
 
 add_executable(jitter_test tests/jitter_test.cpp src/fsr/jitter.cpp)
 target_include_directories(jitter_test PRIVATE src)

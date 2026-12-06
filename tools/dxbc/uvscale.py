@@ -33,7 +33,11 @@ def retarget(shader, scale, keep, input_reg=1):
     temps_at = next(p for p, op, n in insts if op == 0x68)
     temp = tokens[temps_at + 1]
     tokens[temps_at + 1] = temp + 1
-    body = [(p, op, n) for p, op, n in insts if not is_declaration(op)]
+    # Les déclarations forment le début du shader ; tout ce qui suit est une instruction.
+    start = 0
+    while start < len(insts) and is_declaration(insts[start][1]):
+        start += 1
+    body = insts[start:]
     first = body[0][0]
     changed = []
     for number, (p, op, n) in enumerate(body):

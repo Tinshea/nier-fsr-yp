@@ -4,6 +4,7 @@
 #include "capture/constants.h"
 #include "capture/dump.h"
 #include "capture/inventory.h"
+#include "capture/shader_patch.h"
 #include "capture/shaders.h"
 #include "fsr/control.h"
 #include "fsr/jitter.h"
@@ -16,6 +17,7 @@
 #include <atomic>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <set>
@@ -770,8 +772,40 @@ void remember_view(D3D12_CPU_DESCRIPTOR_HANDLE handle, const void* resource) {
 using CreatePipelineFn = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, const D3D12_GRAPHICS_PIPELINE_STATE_DESC*, REFIID,
                                                      void**);
 
+// Essai P2 : fichier nier_fsr_p2test.flag présent au lancement. Son contenu est l'échelle appliquée aux UV de
+// lecture du flou `c33cefcf` (1 = identique à l'original).
+float g_p2_scale = 0;
+
+void read_p2_flag() {
+    FILE* file = nullptr;
+    if (_wfopen_s(&file, (diag::directory() + L"nier_fsr_p2test.flag").c_str(), L"rb") != 0 || !file) {
+        return;
+    }
+    char text[32] = {};
+    std::fread(text, 1, sizeof(text) - 1, file);
+    std::fclose(file);
+    const float scale = static_cast<float>(std::atof(text));
+    g_p2_scale = scale > 0.05f && scale <= 1.0f ? scale : 1.0f;
+    diag::log("essai P2 : remplacement du flou c33cefcf, échelle %.3f", g_p2_scale);
+}
+
 HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_GRAPHICS_PIPELINE_STATE_DESC* desc,
                                                REFIID riid, void** pipeline) {
+    std::vector<uint8_t> patched;
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC replaced;
+    if (g_p2_scale > 0 && desc && desc->PS.pShaderBytecode &&
+        shader_patch::fingerprint(desc->PS.pShaderBytecode, desc->PS.BytecodeLength) == 0xc33cefcf549abb2eull) {
+        unsigned changed = 0;
+        if (shader_patch::scale_input_uv(desc->PS.pShaderBytecode, desc->PS.BytecodeLength, g_p2_scale, {3}, patched,
+                                         &changed)) {
+            replaced = *desc;
+            replaced.PS = {patched.data(), patched.size()};
+            desc = &replaced;
+            diag::log("essai P2 : flou c33cefcf remplacé (%u lectures, échelle %.3f)", changed, g_p2_scale);
+        } else {
+            diag::log("essai P2 : flou c33cefcf reconnu mais retouche impossible");
+        }
+    }
     const HRESULT result = ORIGINAL(CreatePipelineFn, slot::kDeviceCreateGraphicsPipelineState)(self, desc, riid,
                                                                                                pipeline);
     if (SUCCEEDED(result) && desc && pipeline && *pipeline) {
@@ -904,6 +938,7 @@ void on_device(ID3D12Device* device) {
         hooks::patch_vtable(device4, slot::kDeviceCreateCommandList1, reinterpret_cast<void*>(&create_list1_hook));
         device4->Release();
     }
+    read_p2_flag();
     inventory::install(device, &tracked_name);
     if (inventory::active()) {
         mip_bias::set_root_observer(&inventory::on_root_signature);
