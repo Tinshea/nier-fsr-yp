@@ -26,7 +26,7 @@ fichiers `nams\*.toml` inchangés.
 - Notre « écrire » remplace celui de NAMS : sinon il ajouterait notre clé dans ses fichiers.
 
 Le plugin vérifie les octets de toutes ces adresses ; après une mise à jour de NAMS qui les déplace,
-il n'ajoute rien et l'écrit dans `nier_fsr.log`. La valeur est dans `plugins\nier_fsr.settings.json`.
+il n'ajoute rien et l'écrit dans `nier_fsr.log`. La valeur est dans le fichier partagé avec le launcher (voir plus bas).
 
 ## Test hors jeu
 
@@ -50,9 +50,7 @@ Affichage et changement vérifiés en jeu.
 ## Réglages dans le launcher YP (2026-12-06)
 
 `settings/nier_fsr.config.json` décrit `fsr`, `upscaler`, `sharpness`, `frame_generation` à NAMS (validé par
-`NAMS.exe config schema/set/validate`). Fichier partagé : `<jeu>
-ams\_internal
-ier_fsr.json`, écrit par NAMS
+`NAMS.exe config schema/set/validate`). Fichier partagé : `<jeu>\nams\_internal\nier_fsr.json`, écrit par NAMS
 (seulement les valeurs réglées) et par le menu du jeu ; relu toutes les 60 images. Il remplace
 `plugins
 ier_fsr.settings.json`. L'échelle de rendu est déjà un réglage de NAMS (`lodmod.render_scale`).
