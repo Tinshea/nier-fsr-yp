@@ -1,7 +1,8 @@
-﻿param([string]$Name, [string]$Scale = '0.6667', [string]$Fsr4 = 'true', [switch]$Dump, [int]$Sharp = 2, [string]$Fg = 'false', [switch]$AltTab, [switch]$Move, [switch]$Views, [switch]$Inventory)
+﻿param([string]$Name, [string]$Scale = '0.6667', [string]$Fsr4 = 'true', [switch]$Dump, [int]$Sharp = 2, [string]$Fg = 'false', [switch]$AltTab, [switch]$Move, [switch]$Views, [switch]$Inventory, [switch]$Bench)
 # Lance le jeu, charge la partie (camp de la Résistance), capture (et relève des images), puis ferme et restaure.
 # Les sauvegardes sont copiées avant et comparées après. Mesures et journal : out\<Name>.txt et .log.
 # -Views : captures des vues de débogage d'AMD (fichiers drapeaux), une par une.
+# -Bench : benchmark en trois segments (arrêt 20 s, rotation, course) ; résumé comparé aux passages précédents.
 # -Inventory : inventaire des passes à l'arrêt, après rotation et en courant ; fichiers dans out\<Name>\.
 if (Get-Process NAMS -ErrorAction SilentlyContinue) { "JEU OUVERT : arrêt"; exit 1 }
 $S = Join-Path $PSScriptRoot "out"; New-Item -ItemType Directory -Force $S | Out-Null
@@ -64,6 +65,12 @@ try {
         & $py $g "focus; mouse 700 0 800; sleep 2000; shot $S/$($Name)_vue2.png full; flag $plug; sleep 8000"
         & $py $g "focus; hold w; sleep 700; flag $plug; sleep 2500; release w; sleep 6000; shot $S/$($Name)_vue3.png full"
     }
+    if ($Bench) {
+        Remove-Item -LiteralPath "$plug\nier_fsr_bench.csv" -ErrorAction SilentlyContinue
+        & $py $g "focus; bench arret $plug; sleep 20000; benchend $plug"
+        & $py $g "focus; bench rotation $plug; mouse 2500 0 4000; mouse -2500 0 4000; benchend $plug"
+        & $py $g "focus; bench course $plug; hold w; sleep 5000; release w; hold s; sleep 5000; release s; benchend $plug"
+    }
     if ($AltTab) { $env:PYTHONIOENCODING='utf-8'; & $py "$PSScriptRoot\alttab.py" }
     if ($Move) { & $py "$PSScriptRoot\move.py" "$S\$Name" $Fg }
     if ($Dump) {
@@ -85,6 +92,11 @@ finally {
     }
     if ($p) { $p.CloseMainWindow() | Out-Null; $p.WaitForExit(30000) | Out-Null }
     Remove-Item -Path "$plug\nier_fsr_*.flag" -Force -ErrorAction SilentlyContinue
+    if ($Bench -and (Test-Path "$plug\nier_fsr_bench.csv")) {
+        Move-Item -LiteralPath "$plug\nier_fsr_bench.csv" -Destination "$S\$Name.bench.csv" -Force
+        $env:PYTHONIOENCODING = 'utf-8'
+        & $py -I "$PSScriptRoot\bench_report.py" $Name "$S\$Name.bench.csv"
+    } elseif ($Bench) { "BENCHMARK : aucune mesure écrite" }
     if ($Inventory) {
         $d = "$S\$Name"; New-Item -ItemType Directory -Force $d | Out-Null
         Get-ChildItem -LiteralPath $plug -Filter 'nier_fsr_*' |

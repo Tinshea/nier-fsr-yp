@@ -8,6 +8,7 @@ Usage : python tools/gamectl.py "<action>; <action>; ..."
   mouse <dx> <dy> <ms>       mouvement relatif étalé sur la durée
   click                      clic gauche
   flag <dossier>             demande un relevé au plugin (nier_fsr_capture.flag)
+  bench <segment> <dossier>  début d'un segment de benchmark ; benchend <dossier> pour le terminer
   sleep <ms>
 
 Sécurité : aucune entrée ni capture si la fenêtre au premier plan n'est pas celle de NAMS.
@@ -195,6 +196,11 @@ def main():
                 time.sleep(int(args[0]) / 1000)
             elif verb == 'shot':
                 shot(args[0], 1 if args[1:] == ['full'] else 2)
+            elif verb == 'bench':
+                # bench <segment> <dossier des plugins> : le plugin mesure tant que le fichier existe.
+                (pathlib.Path(' '.join(args[1:])) / 'nier_fsr_bench.flag').write_text(args[0])
+            elif verb == 'benchend':
+                (pathlib.Path(' '.join(args)) / 'nier_fsr_bench.flag').unlink(missing_ok=True)
             elif verb == 'flag':
                 (pathlib.Path(' '.join(args)) / 'nier_fsr_capture.flag').write_bytes(b'')
             else:

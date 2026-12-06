@@ -8,6 +8,7 @@
 #include <atomic>
 
 #include "capture/frame_graph.h"
+#include "diag/bench.h"
 #include "diag/log.h"
 #include "fsr/framegen.h"
 #include "fsr/mip_bias.h"
@@ -136,6 +137,7 @@ void measure_hitch() {
     const double ms = 1000.0 * static_cast<double>(now.QuadPart - before.QuadPart) /
                       static_cast<double>(frequency.QuadPart);
     before = now;
+    diag::bench::frame(ms);
     // Un à-coup : une image deux fois plus longue que d'habitude et d'au moins 12 ms.
     if (average > 0 && ms > 2 * average && ms > 12) {
         ++hitches;

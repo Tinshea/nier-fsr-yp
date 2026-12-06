@@ -14,6 +14,7 @@ add_compile_options(/W4 /utf-8 /permissive-)
 add_library(nier_fsr SHARED
     src/entry/plugin.cpp
     src/diag/log.cpp
+    src/diag/bench.cpp
     src/hooks/patch.cpp
     src/hooks/d3d12_hooks.cpp
     src/hooks/slots_check.cpp
@@ -119,6 +120,11 @@ target_include_directories(inventory_test PRIVATE src)
 target_link_libraries(inventory_test PRIVATE d3d12 dxgi d3dcompiler)
 add_test(NAME inventory COMMAND inventory_test)
 set_tests_properties(inventory PROPERTIES RESOURCE_LOCK log)
+
+add_executable(bench_test tests/bench_test.cpp src/diag/bench.cpp src/diag/log.cpp)
+target_include_directories(bench_test PRIVATE src)
+add_test(NAME bench COMMAND bench_test)
+set_tests_properties(bench PROPERTIES RESOURCE_LOCK log)
 
 add_executable(jitter_test tests/jitter_test.cpp src/fsr/jitter.cpp)
 target_include_directories(jitter_test PRIVATE src)
