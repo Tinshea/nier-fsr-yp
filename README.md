@@ -127,7 +127,7 @@ Work is organised in phases, each ending with a build, the tests, an in-game tri
 | **P2** | Reduced render region, FSR upscales it | Done, with open points, [`notes/p2_bilan.md`](notes/p2_bilan.md) |
 | **P3** | Reactive mask for transparent effects | Done, with open points: the mask is generated and costs 0.06 to 0.08 ms; on fireworks the bright area is about 12 % smaller and 25 % sharper with it, no visible difference by eye; AMD's checker reports no warning with it (FSR 3.1 Quality, park); FSR 4 accepts the mask at no measurable cost but no effect could be shown with it; smoke and frame generation not tried, [`notes/p3_bilan.md`](notes/p3_bilan.md) |
 | **P4** | Motion vectors for objects, not only the camera | Done, with open points, [`notes/p4_bilan.md`](notes/p4_bilan.md): FSR receives the game's object velocity (corrected: sign kept, no threshold, no stretching) on every frame and the game's own motion blur is switched off; the image is intact and shows no motion blur; **no gain could be shown** (no visible trail on 2B with or without it) and it requires the game's `Blur` option; off by default, behind `nier_fsr_p4.flag` |
-| P5 | UI-free image for frame generation | Not started |
+| **P5** | UI-free image for frame generation | Working, with open points, [`notes/p5_bilan.md`](notes/p5_bilan.md): the game's UI is copied before its first draw and converted to R8G8B8A8 (the only format FidelityFX accepts), passed to frame generation every frame; no checker warning, Alt+Tab 6/6, about +0.4 ms. No visible gain shown yet (the HUD is hidden in the test save); behind `nier_fsr_p5.flag` |
 | P6 | Final audit against AMD's checklist | Not started |
 
 ### Honest status notes
@@ -159,6 +159,7 @@ Work is organised in phases, each ending with a build, the tests, an in-game tri
 | `-Skip` | Skip shaders by fingerprint to find which pass causes an artifact |
 | `-Check`, `-Views` | AMD's debug checker and debug view |
 | `-P3` | Enable the reactive mask |
+| `-P5`, `-Menu` | Enable the UI-free image; take a pass inventory in game and with the pause menu open |
 | `-P4`, `-Run` | Enable the game's object velocity; run 2B in circles with it switched off and on |
 | `-AltTab` | Six minimise / restore cycles |
 
