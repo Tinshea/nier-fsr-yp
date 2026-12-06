@@ -1,4 +1,4 @@
-﻿param([string]$Name, [string]$Scale = '0.6667', [string]$Fsr4 = 'true', [switch]$Dump, [int]$Sharp = 2, [string]$Fg = 'false', [switch]$AltTab, [switch]$Move, [switch]$Views, [switch]$Inventory, [switch]$Bench, [string]$Region = '', [string]$Skip = '', [string]$Mode = '')
+﻿param([string]$Name, [string]$Scale = '0.6667', [string]$Fsr4 = 'true', [int]$Sharp = 2, [string]$Fg = 'false', [switch]$AltTab, [switch]$Move, [switch]$Views, [switch]$Inventory, [switch]$Bench, [string]$Region = '', [string]$Skip = '', [string]$Mode = '')
 # Lance le jeu, charge la partie (camp de la Résistance), capture (et relève des images), puis ferme et restaure.
 # Les sauvegardes sont copiées avant et comparées après. Mesures et journal : out\<Name>.txt et .log.
 # -Views : captures des vues de débogage d'AMD (fichiers drapeaux), une par une.
@@ -102,13 +102,6 @@ try {
     }
     if ($AltTab) { $env:PYTHONIOENCODING='utf-8'; & $py "$PSScriptRoot\alttab.py" }
     if ($Move) { & $py "$PSScriptRoot\move.py" "$S\$Name" $Fg }
-    if ($Dump) {
-        New-Item -ItemType File "$plug\nier_fsr_dump.flag" -Force | Out-Null
-        Start-Sleep 25
-        $d = "$S\$Name"; New-Item -ItemType Directory -Force $d | Out-Null
-        Move-Item -Path "$plug\nier_fsr_dump_*.bmp" -Destination $d -Force
-        "images relevées : $((Get-ChildItem $d -Filter *.bmp).Count)"
-    }
     & $py $g "focus; mouse 500 0 600; shot $S/$($Name)_rotation.png full"
 }
 finally {

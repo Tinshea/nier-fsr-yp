@@ -42,7 +42,7 @@ struct Prepared {
     bool reset;
 };
 
-// Appelé par dispatch() et prepare() après cette préparation, dans la même command list. Nul : personne.
+// Appelé par dispatch() après cette préparation, dans la même command list. Nul : personne.
 void set_prepared_callback(void (*callback)(const Prepared&));
 
 // Chemin complet de amd_fidelityfx_dx12.dll.
@@ -64,16 +64,6 @@ Cost take_cost();
 
 // Faux : rien n'a été enregistré (bibliothèque absente, échec de création) ; la scène est intacte.
 bool dispatch(const Inputs& inputs);
-
-// Mode agrandissement (le jeu dessine plus petit que la fenêtre), en deux temps :
-// prepare() dans la command list du jeu, au même endroit que dispatch() ; seules la profondeur, la
-// caméra et le jitter de `inputs` servent. Mêmes obligations pour l'appelant que dispatch().
-bool prepare(const Inputs& inputs);
-
-// Puis, à la fin de l'image, dans une command list à nous : agrandit `color` (l'image finale du jeu, à la
-// taille de rendu, lisible par un shader de calcul) vers `output` (taille d'affichage, en UAV).
-// Faux : prepare() n'a rien préparé pour cette image ; rien n'a été enregistré.
-bool upscale(ID3D12GraphicsCommandList* list, ID3D12Resource* color, ID3D12Resource* output);
 
 // Renforcement des détails après FSR : 0 (aucun) à 1.
 void set_sharpness(float sharpness);

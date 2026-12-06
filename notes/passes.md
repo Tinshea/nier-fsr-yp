@@ -191,3 +191,9 @@ Non vérifié : mouvement et netteté en déplacement, autres lieux, génératio
 - Essais en jeu (`trial.ps1 -Mode`) : Quality 138 FPS (coût FSR 2,39 ms), Performance 145 FPS (2,35 ms), Native AA 111 FPS (2,63 ms). Image entière et en place, sauvegardes identiques, réglages restaurés.
 
 Non vérifié : la ligne du menu de NAMS en jeu (seulement `menu_test` sur le vrai NAMS.exe), le launcher YP réel, le cas « échelle de rendu de NAMS ≠ 1 avec un mode » en jeu, Balanced et Ultra Performance en jeu, le changement de mode sans redémarrage.
+
+## P2, étape 5 : l'ancien chemin d'agrandissement est retiré (2026-12-06)
+
+Retiré : `fsr::prepare` / `fsr::upscale` (et leur contexte d'agrandissement), l'agrandissement par étirement ou FSR dans `present/proxy` (`display_size`, `candidate`, `active`, `follow_window`, shader d'étirement), `present/frame_dump`, l'option `-Dump` de `trial.ps1`. `proxy` reste une enveloppe de swap chain qui copie (génération d'images). Avec une échelle de rendu de NAMS inférieure à 1, NAMS étire lui-même l'image (plus de FSR) ; un mode FSR est alors ignoré et journalisé.
+
+Hors jeu : build propre, 16 tests (proxy_test réécrit : enveloppe, copie, redimensionnement). Non vérifié en jeu au moment de l'écriture : échelle de rendu de NAMS < 1 sans mode, avec un mode (garde-fou), génération d'images avec un mode.

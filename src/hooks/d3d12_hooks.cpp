@@ -2,6 +2,8 @@
 
 #include <windows.h>
 
+#include <cmath>
+
 #include <d3d12.h>
 #include <dxgi1_6.h>
 
@@ -267,28 +269,26 @@ HRESULT STDMETHODCALLTYPE create_swap_chain_for_hwnd_hook(IDXGIFactory2* factory
     if (device) {
         device->QueryInterface(__uuidof(ID3D12CommandQueue), reinterpret_cast<void**>(&queue));
     }
-    // Le jeu dessine plus petit que l'écran : il reçoit des tampons intermédiaires (voir present/proxy.h).
-    const bool wrapped = queue && desc && (!fullscreen || fullscreen->Windowed) && proxy::candidate(window, *desc);
-    if (desc) {
+    // Le jeu dessine plus petit que l'écran (échelle de rendu de NAMS) : plus d'agrandissement par FSR dans ce cas
+    // (P2), et un mode FSR ne se cumule pas avec cette réduction.
+    bool smaller = false;
+    if (desc && window && desc->Width && desc->Height) {
+        MONITORINFO monitor{};
+        monitor.cbSize = sizeof(monitor);
+        if (GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor)) {
+            const float x = static_cast<float>(monitor.rcMonitor.right - monitor.rcMonitor.left) / static_cast<float>(desc->Width);
+            const float y = static_cast<float>(monitor.rcMonitor.bottom - monitor.rcMonitor.top) / static_cast<float>(desc->Height);
+            smaller = x > 1.05f && y > 1.05f && std::fabs(x - y) < 0.02f * x;
+        }
         RECT client{};
         GetClientRect(window, &client);
-        diag::log("création de swap chain : demandé %ux%u, fenêtre %ldx%ld, enveloppe %s", desc->Width, desc->Height,
-                  client.right, client.bottom, wrapped ? "oui" : "non");
+        diag::log("création de swap chain : demandé %ux%u, fenêtre %ldx%ld, échelle de rendu de NAMS %s", desc->Width,
+                  desc->Height, client.right, client.bottom, smaller ? "inférieure à 1" : "à 1");
     }
-    // Les textures du jeu sont créées après : leur netteté se règle dès maintenant.
-    MONITORINFO monitor{};
-    monitor.cbSize = sizeof(monitor);
-    if (wrapped && region::enabled()) {
-        // Les deux façons de réduire le rendu ne se cumulent pas : l'échelle de rendu de NAMS l'emporte.
+    if (smaller && region::enabled()) {
         diag::log("FSR mode ignoré : l'échelle de rendu de NAMS n'est pas 1 (mettre 1 pour utiliser un mode)");
         region::configure(1.0f);
         mip_bias::set(0.0f);
-    }
-    if (wrapped && GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor)) {
-        const float bias = mip_bias::for_widths(
-            desc->Width, static_cast<unsigned>(monitor.rcMonitor.right - monitor.rcMonitor.left));
-        mip_bias::set(bias);
-        diag::log("textures : décalage de mipmap %.2f", bias);
     }
     // Génération d'images : la swap chain de FidelityFX, toujours derrière l'enveloppe.
     bool generating = false;
@@ -298,8 +298,8 @@ HRESULT STDMETHODCALLTYPE create_swap_chain_for_hwnd_hook(IDXGIFactory2* factory
         generating = framegen::create_swap_chain(factory, queue, window, *desc, fullscreen, chain);
     }
     const HRESULT result = generating ? S_OK : create(factory, device, window, desc, fullscreen, output, chain);
-    if ((wrapped || generating) && SUCCEEDED(result) && chain != nullptr && *chain != nullptr) {
-        proxy::set_borderless(generating);
+    if (generating && SUCCEEDED(result) && chain != nullptr && *chain != nullptr) {
+        proxy::set_borderless(true);
         proxy::wrap(chain, queue);
     }
     if (queue) {

@@ -87,10 +87,6 @@ ID3D12RootSignature* g_root = nullptr;
 ID3D12PipelineState* g_pipeline = nullptr;
 Sized g_current;
 Sized g_retired;  // gardé jusqu'au changement suivant : des command lists peuvent encore s'y référer
-Sized g_up;       // agrandissement
-Sized g_up_retired;
-UINT g_out_width = 0;  // taille d'affichage connue au dernier agrandissement
-UINT g_out_height = 0;
 
 // Ce que prepare() laisse à upscale().
 struct Pending {
@@ -601,101 +597,7 @@ bool dispatch(const Inputs& in) {
     return true;
 }
 
-bool prepare(const Inputs& in) {
-    const std::lock_guard lock(g_mutex);
-    g_pending.ready = false;
-    if (g_failed || !in.list || !in.depth || !g_out_width) {
-        return false;
-    }
-    if (g_device == nullptr && FAILED(in.list->GetDevice(IID_PPV_ARGS(&g_device)))) {
-        return false;
-    }
-    const D3D12_RESOURCE_DESC depth = in.depth->GetDesc();
-    if (depth.SampleDesc.Count != 1 ||
-        (depth.Format != DXGI_FORMAT_D24_UNORM_S8_UINT && depth.Format != DXGI_FORMAT_R24G8_TYPELESS)) {
-        return false;
-    }
-    if (!create_shared() || !create_sized(g_up, g_up_retired, static_cast<UINT>(depth.Width), depth.Height,
-                                          g_out_width, g_out_height, DXGI_FORMAT_UNKNOWN)) {
-        return false;
-    }
-    if (g_frequency && !g_queries) {
-        create_timer();
-    }
-    g_pending = {true, in.jitter_x, in.jitter_y, in.camera, in.frame_ms, in.reset, g_frequency && g_queries,
-                 static_cast<UINT>(g_count % kTimings)};
-    if (g_pending.timed) {
-        if (g_count >= kTimings) {
-            read_timing(g_pending.slot);
-        }
-        ++g_count;
-        g_split[g_pending.slot] = true;
-        in.list->EndQuery(g_queries, D3D12_QUERY_TYPE_TIMESTAMP, g_pending.slot * kStamps);
-    }
-    prepare_inputs(in, g_up);
-    if (g_pending.timed) {
-        in.list->EndQuery(g_queries, D3D12_QUERY_TYPE_TIMESTAMP, g_pending.slot * kStamps + 1);
-    }
-    return true;
-}
-
 void set_sharpness(float sharpness) { g_sharpness = std::clamp(sharpness, 0.0f, 1.0f); }
-
-bool upscale(ID3D12GraphicsCommandList* list, ID3D12Resource* color, ID3D12Resource* output) {
-    const std::lock_guard lock(g_mutex);
-    if (!list || !color || !output) {
-        return false;
-    }
-    // La taille d'affichage n'est connue qu'ici : prepare() s'en sert à partir de l'image suivante.
-    const D3D12_RESOURCE_DESC out = output->GetDesc();
-    g_out_width = static_cast<UINT>(out.Width);
-    g_out_height = out.Height;
-    const bool ready = g_pending.ready;
-    g_pending.ready = false;
-    const D3D12_RESOURCE_DESC in = color->GetDesc();
-    if (!ready || g_failed || !g_up.context || g_up.width != in.Width || g_up.height != in.Height ||
-        g_up.out_width != g_out_width || g_up.out_height != g_out_height) {
-        return false;
-    }
-    const auto stamp = [&](UINT index) {
-        if (g_pending.timed) {
-            list->EndQuery(g_queries, D3D12_QUERY_TYPE_TIMESTAMP, g_pending.slot * kStamps + index);
-        }
-    };
-    stamp(2);
-    ffxDispatchDescUpscale desc{};
-    desc.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
-    desc.commandList = list;
-    desc.color = ffxApiGetResourceDX12(color, FFX_API_RESOURCE_STATE_COMPUTE_READ);
-    desc.depth = ffxApiGetResourceDX12(g_up.depth, FFX_API_RESOURCE_STATE_COMPUTE_READ);
-    desc.motionVectors = ffxApiGetResourceDX12(g_up.motion, FFX_API_RESOURCE_STATE_COMPUTE_READ);
-    desc.output = ffxApiGetResourceDX12(output, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
-    desc.jitterOffset = {g_pending.jitter_x, g_pending.jitter_y};
-    desc.motionVectorScale = {1, 1};
-    desc.renderSize = {g_up.width, g_up.height};
-    desc.upscaleSize = {g_up.out_width, g_up.out_height};
-    desc.sharpness = g_sharpness.load();
-    desc.enableSharpening = desc.sharpness > 0;
-    desc.frameTimeDelta = g_pending.frame_ms;
-    desc.preExposure = 1;
-    desc.reset = g_pending.reset || !g_pending.camera.continuous;
-    desc.cameraNear = g_pending.camera.near_plane;
-    desc.cameraFar = g_pending.camera.far_plane;
-    desc.cameraFovAngleVertical = g_pending.camera.fov_y;
-    desc.viewSpaceToMetersFactor = 1;
-    desc.flags = FFX_UPSCALE_FLAG_NON_LINEAR_COLOR_SRGB;
-    const ffxReturnCode_t code = run_upscale(g_up.context, desc);
-    if (code != FFX_API_RETURN_OK) {
-        fail("agrandissement par FSR", code);
-        return false;
-    }
-    if (g_pending.timed) {
-        stamp(3);
-        list->ResolveQueryData(g_queries, D3D12_QUERY_TYPE_TIMESTAMP, g_pending.slot * kStamps, kStamps, g_times,
-                               g_pending.slot * kStamps * sizeof(UINT64));
-    }
-    return true;
-}
 
 void set_timestamp_frequency(UINT64 ticks_per_second) {
     const std::lock_guard lock(g_mutex);
@@ -735,10 +637,7 @@ void shutdown() {
     const std::lock_guard lock(g_mutex);
     release(g_retired);
     release(g_current);
-    release(g_up_retired);
-    release(g_up);
     g_pending = Pending{};
-    g_out_width = g_out_height = 0;
     release(g_pipeline);
     release(g_root);
     release(g_queries);

@@ -15,7 +15,6 @@
 #include "fsr/upscaler.h"
 #include "fsr/mip_bias.h"
 #include "menu/menu.h"
-#include "present/proxy.h"
 
 namespace fsr_control {
 namespace {
@@ -77,14 +76,10 @@ void run(ID3D12GraphicsCommandList* list) {
         region::render_size(static_cast<UINT>(scene.Width), scene.Height, sized_inputs.render_width,
                             sized_inputs.render_height);
     }
-    // Le jeu dessine plus petit que la fenêtre : on prépare ici, FSR agrandira à la fin de l'image.
-    UINT render_width, render_height, display_width, display_height;
-    const bool scaled = proxy::active(render_width, render_height, display_width, display_height) &&
-                        t_scene.color->GetDesc().Width == render_width;
     bool recorded;
     {
         const list_state::Ours ours;
-        recorded = scaled ? fsr::prepare(inputs) : fsr::dispatch(sized_inputs);
+        recorded = fsr::dispatch(sized_inputs);
     }
     if (recorded) {
         list_state::restore(list, list_state::original_calls(list));
@@ -183,13 +178,9 @@ void on_present(ID3D12CommandQueue* queue) {
     }
 
     // Plus l'agrandissement est fort, plus le cycle de jitter est long.
-    UINT render_width, render_height, display_width, display_height;
     unsigned phases = jitter::kPhases;
     if (region::enabled()) {
         phases = static_cast<unsigned>(jitter::kPhases * region::ratio() * region::ratio());
-    } else if (proxy::active(render_width, render_height, display_width, display_height)) {
-        const float ratio = static_cast<float>(display_width) / static_cast<float>(render_width);
-        phases = static_cast<unsigned>(jitter::kPhases * ratio * ratio);  // comme ffxFsr3UpscalerGetJitterPhaseCount
     }
     jitter::set_phases(phases);
     jitter::next_frame();
