@@ -18,15 +18,39 @@ P5 de `SPEC_AMD.md` : image sans interface (« HUDLess ») pour la génération 
 - **Vérificateur d'AMD** : aucun avertissement ni erreur. **Alt+Tab ×6** : 6 sur 6, fenêtre jamais bloquée.
 - **Sauvegardes, SystemData.dat, Graphic.ini, réglages du plugin** identiques après chaque lancement.
 
+## Travail asynchrone (point 3)
+
+Option `nier_fsr_p5_async.flag` (`trial.ps1 -P5Async`) : contexte créé avec `FFX_FRAMEGENERATION_ENABLE_ASYNC_WORKLOAD_SUPPORT`, `allowAsyncWorkloads = true`, et l'image sans interface en double tampon (la texture donnée à FidelityFX alterne d'une image à l'autre, comme le demande AMD).
+
+Mesure (essais `p5t_sync` et `p5t_async`, mêmes réglages : FSR 3.1, Quality, échelle 1, génération d'images, image sans interface, vérificateur actif, point d'accès, caméra immobile, trois fenêtres de 1500 images chacun) :
+
+| | Synchrone | Asynchrone |
+|---|---|---|
+| Intervalle moyen des images rendues | 9,17 à 9,18 ms | 9,34 à 9,38 ms |
+| 99e centile | 10,07 à 10,23 ms | 10,64 à 10,87 ms |
+| Pire intervalle | 10,77 à 11,37 ms | 11,26 à 11,89 ms |
+| Images à plus de 1,5 fois la moyenne | 0 | 0 |
+| Images intercalées | 1500 sur 1500, 0 attente | 1500 sur 1500, 0 attente |
+| Coût de FSR | 1,06 ms | 1,12 à 1,13 ms |
+
+**Décision : synchrone.** L'asynchrone est environ 2 % plus lent ici et un peu moins régulier ; aucun avertissement des deux côtés. Il reste disponible derrière le drapeau. Limite : une seule scène, un seul GPU (RX 7700 XT) ; AMD note que le gain dépend du matériel.
+
+## Cadence (point 4)
+
+- Écran principal : 2560x1440 à 240 Hz. Avec la génération d'images, le jeu rend ici environ 109 images par seconde (9,17 ms) et en affiche donc environ 218, sous les 240 Hz.
+- AMD demande un rendu légèrement sous la moitié de la fréquence d'affichage, soit un peu moins de 120 images par seconde rendues pour 240 Hz. Sur cette machine on n'y arrive pas (109), donc **aucune limite d'images n'est à imposer**. Si le jeu dépasse 118 images rendues avec la génération (carte plus rapide, scène plus légère), choisir une limite de 118 dans NAMS ; pour un écran de 144 Hz, 70.
+- Les 60 images par seconde vues pendant les chargements ou les menus sont la cadence du jeu sans scène préparée, pas un réglage.
+- Le plugin n'impose rien : le journal contient « P5 : régularité sur 1500 images rendues » (moyenne, 99e centile, pire, images lentes) pour juger sur n'importe quelle machine.
+
 ## Ce qui n'est pas montré
 
 - **Gain visible** : sur ta sauvegarde le HUD est caché ; seul le réticule est dessiné. Sur les images générées seules il est net avec et sans l'image sans interface (`p5_reticule.png`) : un réticule fixe n'est pas abîmé par l'interpolation. Pour voir un écart, il faut une scène avec jauges et textes visibles qui bougent.
 - **Menu pause** : aucune image n'est intercalée dans les menus (pas de scène préparée), donc rien à comparer là.
 - **Images sans interface dans le jeu** : si une image n'a pas de dessin d'interface, la texture garde le contenu de l'image précédente (le chemin « image finale » ne s'est jamais déclenché ici). Compteur dans le journal : `P5 : ... au branchement de la swap chain`.
-- **Points 3 à 5 de la spécification** : le travail asynchrone n'est pas mesuré (`allowAsyncWorkloads` reste faux) ; le conseil de cadence n'est pas écrit ; le changement fenêtré / plein écran avec génération n'est pas essayé.
+- **Point 5 de la spécification** : le changement fenêtré / plein écran avec génération n'est pas essayé.
 
 ## Suite possible
 
 1. Une scène avec le HUD visible (tu l'actives) pour mesurer la netteté des textes et jauges avec et sans l'image sans interface.
-2. Écrire les conseils de cadence et essayer le changement fenêtré / plein écran.
+2. Essayer le changement fenêtré / plein écran avec la génération (point 5).
 3. P6, seulement sur ton accord.
