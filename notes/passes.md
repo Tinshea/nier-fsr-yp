@@ -207,3 +207,7 @@ Non vérifié : vue de débogage d'AMD, passes de calcul `3d6ebaa8` / `11e63974`
 ## P2, vue de débogage d'AMD (2026-12-06)
 
 FSR 3.1.4, Quality, échelle 1, camp : `p2d_upscale_debug*.png` (à l'arrêt, en marchant). La vue (grille 3x3) s'affiche, sans « vue de débogage refusée » ni avertissement dans le journal. À l'arrêt le panneau de mouvement est quasi noir ; en marche, il dessine les contours des objets et la silhouette de 2B ; le panneau de profondeur montre la scène et 2B à la bonne place. Les panneaux ne sont pas étiquetés d'après la documentation d'AMD : lecture qualitative seulement. La capture en rotation n'a pas été regardée. `trial.ps1 -Views` prend maintenant aussi la vue en marche et en rotation.
+
+## P2, Alt+Tab ×6 (2026-12-06)
+
+Échelle 1, camp : FSR 3.1.4 Quality (ratio 1,5) puis FSR 4.1.2 Performance (ratio 2) avec génération d'images : 6 réductions / rétablissements chacun, aucun blocage (`IsHungAppWindow` faux à chaque cycle), pas de piles relevées, sauvegardes identiques, réglages restaurés. Le dernier crashdump (03:12) est antérieur aux essais. Non vérifié : image correcte après chaque rétablissement (pas de capture), fermeture propre du jeu (fermé par le script), autres modes.
