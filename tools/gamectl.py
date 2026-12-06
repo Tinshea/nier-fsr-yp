@@ -110,9 +110,17 @@ def game_window():
     return max(found)[1]
 
 
+def process_name(pid):
+    """Nom du programme seul (jamais le titre de la fenêtre, qui peut contenir des données privées)."""
+    out = subprocess.run(['tasklist', '/fi', f'pid eq {pid}', '/fo', 'csv', '/nh'], capture_output=True, text=True,
+                         errors='replace').stdout
+    return out.split('","')[0].strip('"\r\n') or 'inconnu'
+
+
 def require_focus():
-    if window_pid(user32.GetForegroundWindow()) != PID:
-        raise SystemExit('ARRÊT : le jeu n\'est plus au premier plan')
+    other = window_pid(user32.GetForegroundWindow())
+    if other != PID:
+        raise SystemExit(f'ARRÊT : le jeu n\'est plus au premier plan (devant : {process_name(other)})')
 
 
 def restore_minimized():

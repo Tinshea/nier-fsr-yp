@@ -33,6 +33,17 @@ std::wstring module_directory() {
 
 std::wstring directory() { return module_directory(); }
 
+bool Flag::read() {
+    if (calls_++ % 60 == 0) {
+        const bool found = GetFileAttributesW((module_directory() + name_).c_str()) != INVALID_FILE_ATTRIBUTES;
+        if (found != on_) {
+            on_ = found;
+            log("diagnostic : %ls %s", name_, found ? "présent" : "retiré");
+        }
+    }
+    return on_;
+}
+
 void open_log() {
     const std::lock_guard lock(g_mutex);
     if (g_file != nullptr) {

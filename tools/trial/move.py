@@ -8,11 +8,13 @@ def run(name):
     subprocess.run([sys.executable, game, f'focus; sleep 2000; hold w; sleep 1200; shot {d}/{name}_course.png full; sleep 300; release w; sleep 500; hold s; sleep 1500; release s; sleep 1500'])
     subprocess.run([sys.executable, game, f'focus; mouse 2500 0 4000; shot {d}/{name}_apres.png full'])
 run('normal')
-flag = plug / 'nier_fsr_fgonly.flag'
-flag.touch()
-time.sleep(3)
-try:
-    run('generees')
-finally:
-    flag.unlink()
+# Second argument « true » : la génération d'images est active, on refait le parcours en images générées seules.
+if sys.argv[2:] == ['true']:
+    flag = plug / 'nier_fsr_fgonly.flag'
+    flag.touch()
+    time.sleep(3)
+    try:
+        run('generees')
+    finally:
+        flag.unlink()
 print('captures :', len(list(out.glob('*.png'))))

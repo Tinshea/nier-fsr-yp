@@ -66,6 +66,13 @@ ffxReturnCode_t generate(ffxDispatchDescFrameGeneration* desc, void* context) {
     return g_ffx.Dispatch(static_cast<ffxContext*>(context), &desc->header);
 }
 
+// Diagnostics, sous le verrou. fgonly n'affiche que les images générées ; les trois autres sont les vues de
+// débogage d'AMD (la vue complète n'affiche elle aussi que les images générées).
+diag::Flag g_only{L"nier_fsr_fgonly.flag"};
+diag::Flag g_debug_view{L"nier_fsr_fg_debug.flag"};
+diag::Flag g_tear_lines{L"nier_fsr_fg_tearlines.flag"};
+diag::Flag g_reset_indicators{L"nier_fsr_fg_resets.flag"};
+
 void configure(bool enabled) {
     ffxConfigureDescFrameGeneration desc{};
     desc.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATION;
@@ -74,13 +81,10 @@ void configure(bool enabled) {
     desc.frameGenerationCallbackUserContext = &g_context;
     desc.frameGenerationEnabled = enabled;
     desc.generationRect = {0, 0, static_cast<int32_t>(g_width), static_cast<int32_t>(g_height)};
-    // Diagnostic : le fichier nier_fsr_fgonly.flag n'affiche que les images générées, pour les voir.
-    static unsigned polls = 0;
-    static bool only = false;
-    if (polls++ % 60 == 0) {
-        only = GetFileAttributesW((diag::directory() + L"nier_fsr_fgonly.flag").c_str()) != INVALID_FILE_ATTRIBUTES;
-    }
-    desc.onlyPresentGenerated = only;
+    desc.onlyPresentGenerated = g_only.read();
+    desc.flags = (g_debug_view.read() ? FFX_FRAMEGENERATION_FLAG_DRAW_DEBUG_VIEW : 0) |
+                 (g_tear_lines.read() ? FFX_FRAMEGENERATION_FLAG_DRAW_DEBUG_TEAR_LINES : 0) |
+                 (g_reset_indicators.read() ? FFX_FRAMEGENERATION_FLAG_DRAW_DEBUG_RESET_INDICATORS : 0);
     desc.frameID = g_frame;
     const ffxReturnCode_t code = g_ffx.Configure(&g_context, &desc.header);
     if (code != FFX_API_RETURN_OK && !g_failed) {

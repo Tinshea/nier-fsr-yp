@@ -1,5 +1,7 @@
-﻿param([string]$Name, [string]$Scale = '0.6667', [string]$Fsr4 = 'true', [switch]$Dump, [int]$Sharp = 2, [string]$Fg = 'false', [switch]$AltTab, [switch]$Move)
-# Lance le jeu, charge la sauvegarde dans la grotte, capture (et relève des images), puis ferme et restaure.
+﻿param([string]$Name, [string]$Scale = '0.6667', [string]$Fsr4 = 'true', [switch]$Dump, [int]$Sharp = 2, [string]$Fg = 'false', [switch]$AltTab, [switch]$Move, [switch]$Views)
+# Lance le jeu, charge la partie (camp de la Résistance), capture (et relève des images), puis ferme et restaure.
+# Les sauvegardes sont copiées avant et comparées après. Mesures et journal : out\<Name>.txt et .log.
+# -Views : captures des vues de débogage d'AMD (fichiers drapeaux), une par une.
 if (Get-Process NAMS -ErrorAction SilentlyContinue) { "JEU OUVERT : arrêt"; exit 1 }
 $S = Join-Path $PSScriptRoot "out"; New-Item -ItemType Directory -Force $S | Out-Null
 $bins = 'D:\Download\YoRHa Protocol Launcher (Windows) 772 4.0.1 2026-11-23T12-07Z uhO0pkPVW\YoRHa Protocol Launcher\assets\bins'
@@ -13,6 +15,11 @@ $set = 'C:\Program Files (x86)\Steam\steamapps\common\NieRAutomata\nams\_interna
 $setExisted = Test-Path -LiteralPath $set
 $setBefore = if ($setExisted) { [IO.File]::ReadAllText($set) } else { $null }
 $utf8 = New-Object Text.UTF8Encoding($false)
+$saves = 'C:\Users\malek\OneDrive\Documents\My Games\NieR_Automata'
+$savesBak = "D:\Projet\nier-fsr-yp\backup\saves-$stamp"
+Copy-Item -LiteralPath $saves -Destination $savesBak -Recurse
+if ($setExisted) { Copy-Item -LiteralPath $set -Destination "D:\Projet\nier-fsr-yp\backup\settings-$stamp.json" }
+$still = $null  # fin de la période à l'arrêt, d'où viennent les mesures
 $py = 'C:\Users\malek\AppData\Local\Programs\Python\Python312\python.exe'
 $g = 'D:\Projet\nier-fsr-yp\tools\gamectl.py'
 try {
@@ -37,8 +44,19 @@ try {
     if (-not ($bar.R -lt 110 -and $box.R -gt 170)) { "écran inattendu (bandeau $($bar.R), boîte $($box.R)) : arrêt"; return }
     & $py $g "focus; tap enter; sleep 45000; tap enter; sleep 60000; shot $S/$($Name).png full"
     if ($LASTEXITCODE) { "chargement interrompu"; return }
+    $still = Get-Date
+    if ($Views) {
+        $flags = @('upscale_debug')
+        if ($Fg -eq 'true') { $flags += 'fg_debug', 'fg_tearlines', 'fg_resets', 'fgonly' }
+        foreach ($f in $flags) {
+            New-Item -ItemType File "$plug\nier_fsr_$f.flag" -Force | Out-Null
+            & $py $g "focus; sleep 3000; shot $S/$($Name)_$f.png full"
+            Remove-Item -LiteralPath "$plug\nier_fsr_$f.flag"
+            Start-Sleep 2
+        }
+    }
     if ($AltTab) { $env:PYTHONIOENCODING='utf-8'; & $py "$PSScriptRoot\alttab.py" }
-    if ($Move) { & $py "$PSScriptRoot\move.py" "$S\$Name" }
+    if ($Move) { & $py "$PSScriptRoot\move.py" "$S\$Name" $Fg }
     if ($Dump) {
         New-Item -ItemType File "$plug\nier_fsr_dump.flag" -Force | Out-Null
         Start-Sleep 25
@@ -51,12 +69,29 @@ try {
 finally {
     $p = Get-Process NAMS -ErrorAction SilentlyContinue
     if ($p) { $p.CloseMainWindow() | Out-Null; $p.WaitForExit(30000) | Out-Null }
+    Remove-Item -Path "$plug\nier_fsr_*.flag" -Force -ErrorAction SilentlyContinue
     $log = Get-Content -LiteralPath "$plug\nier_fsr.log" -Encoding UTF8
-    $log | Where-Object { $_ -match 'saccades|masquée' } | Select-Object -Last 6
-    $log | Where-Object { $_ -match 'coût|Present :' } | Select-Object -Last 3
+    Copy-Item -LiteralPath "$plug\nier_fsr.log" -Destination "$S\$Name.log" -Force
+    $summary = @("$Name : render_scale $Scale, FSR4 $Fsr4, génération $Fg, netteté $($Sharp * 25) %")
+    $summary += $log | Where-Object { $_ -match 'contexte|désactivé|refus|erreur|avertissement' }
+    if ($still) {
+        # Les 30 secondes à l'arrêt qui précèdent la première capture.
+        $summary += $log | Where-Object {
+            if ($_ -notmatch '^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}) .*(coût|Present :|intercalées|saccades)') { return $false }
+            $at = [datetime]::ParseExact($Matches[1], 'yyyy-MM-dd HH:mm:ss.fff', $null)
+            $at -le $still -and $at -ge $still.AddSeconds(-30)
+        }
+    }
+    $summary | Set-Content -LiteralPath "$S\$Name.txt" -Encoding utf8
+    $summary
     if (-not (Get-Process NAMS -ErrorAction SilentlyContinue)) {
         Copy-Item -LiteralPath $bak -Destination $toml -Force
         if ($setExisted) { [IO.File]::WriteAllText($set, $setBefore, $utf8) } else { Remove-Item -LiteralPath $set -Force }
         "réglages restaurés"
     } else { "JEU ENCORE OUVERT : réglages non restaurés ($bak)" }
+    $changed = @(Get-ChildItem -LiteralPath $savesBak -File | Where-Object {
+        $now = Join-Path $saves $_.Name
+        -not (Test-Path -LiteralPath $now) -or (Get-FileHash -LiteralPath $now).Hash -ne (Get-FileHash -LiteralPath $_.FullName).Hash
+    } | ForEach-Object Name)
+    if ($changed) { "SAUVEGARDES MODIFIÉES : $($changed -join ', ') (copie : $savesBak)" } else { "sauvegardes identiques" }
 }

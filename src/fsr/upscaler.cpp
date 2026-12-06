@@ -107,6 +107,7 @@ Pending g_pending;
 std::atomic<float> g_sharpness{0.5f};
 bool g_split[8]{};  // mesure faite en deux temps : le reste de l'image est entre les deux
 int g_messages = 0;
+bool g_debug_refused = false;  // vue de débogage, par le dernier contexte créé
 
 constexpr auto kRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 
@@ -329,6 +330,7 @@ bool create_sized(Sized& current, Sized& retired, UINT width, UINT height, UINT 
         return fail("création du contexte FSR", code);
     }
     current = sized;
+    g_debug_refused = false;
     if (native) {
         diag::log("FSR : contexte créé en %ux%u (Native AA), version %s", width, height, version);
     } else {
@@ -423,6 +425,25 @@ D3D12_RESOURCE_BARRIER transition(ID3D12Resource* resource, D3D12_RESOURCE_STATE
 }
 
 void (*g_prepared_callback)(const Prepared&) = nullptr;
+
+// Vue de débogage d'AMD, dessinée par FSR sur son résultat.
+diag::Flag g_debug_view{L"nier_fsr_upscale_debug.flag"};
+
+// Lance FSR, avec la vue de débogage si elle est demandée. FSR 4 la refuse : on relance alors sans elle,
+// pour ne pas couper FSR à cause d'un diagnostic.
+ffxReturnCode_t run_upscale(ffxContext& context, ffxDispatchDescUpscale& desc) {
+    if (g_debug_view.read() && !g_debug_refused) {
+        desc.flags |= FFX_UPSCALE_FLAG_DRAW_DEBUG_VIEW;
+    }
+    ffxReturnCode_t code = g_ffx.Dispatch(&context, &desc.header);
+    if (code != FFX_API_RETURN_OK && (desc.flags & FFX_UPSCALE_FLAG_DRAW_DEBUG_VIEW)) {
+        g_debug_refused = true;
+        diag::log("FSR : vue de débogage refusée par cette version (0x%08X)", code);
+        desc.flags &= ~static_cast<uint32_t>(FFX_UPSCALE_FLAG_DRAW_DEBUG_VIEW);
+        code = g_ffx.Dispatch(&context, &desc.header);
+    }
+    return code;
+}
 
 void prepare_inputs(const Inputs& in, const Sized& sized) {
     ID3D12GraphicsCommandList* list = in.list;
@@ -549,7 +570,7 @@ bool dispatch(const Inputs& in) {
     desc.cameraFar = in.camera.far_plane;
     desc.cameraFovAngleVertical = in.camera.fov_y;
     desc.viewSpaceToMetersFactor = 1;
-    const ffxReturnCode_t code = g_ffx.Dispatch(&g_current.context, &desc.header);
+    const ffxReturnCode_t code = run_upscale(g_current.context, desc);
     if (code != FFX_API_RETURN_OK) {
         // La scène n'a pas été touchée : on lui rend son état.
         barrier = transition(in.color, kRead, in.color_state);
@@ -661,7 +682,7 @@ bool upscale(ID3D12GraphicsCommandList* list, ID3D12Resource* color, ID3D12Resou
     desc.cameraFovAngleVertical = g_pending.camera.fov_y;
     desc.viewSpaceToMetersFactor = 1;
     desc.flags = FFX_UPSCALE_FLAG_NON_LINEAR_COLOR_SRGB;
-    const ffxReturnCode_t code = g_ffx.Dispatch(&g_up.context, &desc.header);
+    const ffxReturnCode_t code = run_upscale(g_up.context, desc);
     if (code != FFX_API_RETURN_OK) {
         fail("agrandissement par FSR", code);
         return false;
