@@ -1150,6 +1150,7 @@ void on_present(IDXGISwapChain* chain) {
         dump::write(g_capture_index);
         constants::write(g_capture_index);
     }
+    bool finish_passtime = false;
     switch (g_state.load()) {
         case State::Idle:
             if (g_readback_wait == 0 && g_device && capture_requested()) {
@@ -1180,9 +1181,8 @@ void on_present(IDXGISwapChain* chain) {
             const std::lock_guard lock(g_lists_mutex);
             g_report += "==== Present ====\n";
             ++g_frame_number;
-            if (g_passtime_on.load() && g_frame_number.load() == 2) {
-                passtime::finish(g_device, g_queue, diag::directory(), g_capture_index);
-            }
+            // Hors du verrou des listes : exécuter notre liste repasse par execute_hook, qui le prend aussi.
+            finish_passtime = g_passtime_on.load() && g_frame_number.load() == 2;
             if (--g_frames_left == 0) {
                 g_state = State::Idle;
                 write_report();
@@ -1192,6 +1192,9 @@ void on_present(IDXGISwapChain* chain) {
             }
             break;
         }
+    }
+    if (finish_passtime) {
+        passtime::finish(g_device, g_queue, diag::directory(), g_capture_index);
     }
 }
 
