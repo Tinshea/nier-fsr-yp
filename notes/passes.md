@@ -330,3 +330,17 @@ L'utilisateur a activé Blur lui-même (SystemData.dat 21:02) ; FSR 3.1, Quality
 ### P4, étape 2 : correction du shader de vitesse des objets (hors jeu, pas encore vue en jeu)
 
 `shader_patch::signed_object_velocity` retouche le VS `a4f4147be50789ee` (testé sur le vrai shader, relu au désassemblage) : le `add_sat` du seuil devient `mov r3.xy, r2.xyxx` (suivi de 4 `nop` pour garder la longueur), donc le déplacement garde son signe et n'a plus de seuil ; l'étirement `mul r2.x, r2.x, l(0.3)` devient `l(0.0)`. Variante créée à la création du pipeline et liée à sa place dans tous les cas (`list_state::set_always_variant`), seulement si `nier_fsr_p4.flag` existe au lancement (`trial.ps1 -P4`). Non vérifié : ce que contient la cible de vitesse avec la variante, l'amplitude de `cb3[0].y` (le facteur qui multiplie le déplacement), et rien n'est encore envoyé à FSR.
+
+### P4, étape 2 : résultat en jeu de la variante du shader de vitesse (essai `p4w`, 2026-12-06)
+
+FSR 3.1, Quality, parc, Blur activé, `nier_fsr_p4.flag`. Variante créée (3 pipelines) et liée ; fichiers du jeu et réglages du plugin identiques après. **La vitesse des objets couvre maintenant le personnage et garde son signe** :
+
+| relevé | pixels hors neutre (image 1 / image 2) | zone (x, y sur 1280x720) | R | G |
+|---|---|---|---|---|
+| arrêt | 1665 / 4126 | 380 à 516, 143 à 472 | 113 à 133 | 121 à 144 |
+| rotation | 240 / 1955 | 372 à 461, 208 à 387 | 89 à 142 | 103 à 203 |
+| course | 4005 / 5953 | 301 à 451, 172 à 385 | 103 à 156 | 0 à 255 |
+
+(avant : 0 à 325 pixels, tous du même signe.) Constantes `cb3[0]` lues dans l'inventaire : `.x` 0,5 ; `.y` 10 (échelle) ; `.z` 1 ; `.w` 0,005 (seuil). Encodage : `octet/255 = 0,5 + 2 × 10 × (position courante − précédente, en NDC)`. Décodage : déplacement NDC = (octet − 127,5) / 5100 ; en pixels de la scène 2560x1440 : ×1280 en x, ×720 en y (soit 0,25 px par pas d'octet en x), de signe « courante − précédente » : FSR attend l'inverse (précédente − courante) et y vers le bas. Plage : environ ±32 px ; en course certains pixels saturent (G à 0 et 255), donc la vitesse élevée est écrêtée. Non vérifié : l'alignement de cette zone avec le corps de 2B sur une capture, la part de ces pixels qui vient d'autres objets, la résolution (RGBA8) pour les petits mouvements, le cas avec zone réduite (la cible fait toujours 1280x720 mais son viewport est peut-être réduit).
+
+**Ce qu'il reste pour que FSR s'en serve** : (1) lire cette texture dans le calcul de mouvements du plugin (descripteur lisible de `T156`, bon état de ressource au moment du lancement de FSR) et combiner `mouvement = caméra + objet` ; (2) neutraliser la passe 88 (`4b724da8`) qui applique le flou de mouvement visible dans l'image quand Blur est activé ; (3) garder Blur activé dans le jeu, sans quoi la passe de vitesse n'existe pas.
