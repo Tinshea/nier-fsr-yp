@@ -919,6 +919,7 @@ const RegionShader kRegionShaders[] = {
     {0xbb0283bd7ce758e2ull, {3}, "flou de peau, vertical"},
     {0xa6a0b6a1647b4269ull, {}, "occlusion ambiante", true},
     {0xe82de664a3f059a0ull, {}, "brouillard volumétrique", true},
+    {0x4b724da853e48ecfull, {}, "flou de mouvement"},
 };
 
 HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_GRAPHICS_PIPELINE_STATE_DESC* desc,
@@ -945,6 +946,35 @@ HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_G
             }
         } else {
             diag::log("P2 : masque d'ombres : pas de vertex shader précompilé pour ce ratio");
+        }
+    }
+    if (SUCCEEDED(result) && region::enabled() && desc && pipeline && *pipeline && desc->PS.pShaderBytecode) {
+        const uint64_t print = shader_patch::fingerprint(desc->PS.pShaderBytecode, desc->PS.BytecodeLength);
+        for (const RegionShader& shader : kRegionShaders) {
+            if (shader.fingerprint != print) {
+                continue;
+            }
+            std::vector<uint8_t> patched;
+            unsigned changed = 0;
+            if (shader_patch::scale_input_uv(desc->PS.pShaderBytecode, desc->PS.BytecodeLength, 1.0f / region::ratio(),
+                                             shader.keep, patched, &changed, shader.fit_screen)) {
+                D3D12_GRAPHICS_PIPELINE_STATE_DESC replaced = *desc;
+                replaced.PS = {patched.data(), patched.size()};
+                ID3D12PipelineState* variant = nullptr;
+                const HRESULT made = ORIGINAL(CreatePipelineFn, slot::kDeviceCreateGraphicsPipelineState)(
+                    self, &replaced, IID_PPV_ARGS(&variant));
+                if (SUCCEEDED(made)) {
+                    static_cast<ID3D12PipelineState*>(*pipeline)->AddRef();  // l'adresse ne doit pas être réutilisée
+                    list_state::set_region_variant(static_cast<ID3D12PipelineState*>(*pipeline), variant);
+                    diag::log("P2 : %s (%016llx) : version pour la zone réduite prête (%u lectures)", shader.name,
+                              static_cast<unsigned long long>(print), changed);
+                } else {
+                    diag::log("P2 : %s : version pour la zone réduite refusée (0x%08x)", shader.name,
+                              static_cast<unsigned>(made));
+                }
+            } else {
+                diag::log("P2 : %s : retouche impossible", shader.name);
+            }
         }
     }
     static diag::Flag s_velocity_flag{L"nier_fsr_p4.flag"};
@@ -982,37 +1012,21 @@ HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_G
                 static_cast<ID3D12PipelineState*>(*pipeline)->AddRef();
                 list_state::set_always_variant(static_cast<ID3D12PipelineState*>(*pipeline), variant);
                 diag::log("P4 : %s : version prête", shader.name);
-            } else {
-                diag::log("P4 : %s : version refusée (0x%08x)", shader.name, static_cast<unsigned>(made));
-            }
-        }
-    }
-    if (SUCCEEDED(result) && region::enabled() && desc && pipeline && *pipeline && desc->PS.pShaderBytecode) {
-        const uint64_t print = shader_patch::fingerprint(desc->PS.pShaderBytecode, desc->PS.BytecodeLength);
-        for (const RegionShader& shader : kRegionShaders) {
-            if (shader.fingerprint != print) {
-                continue;
-            }
-            std::vector<uint8_t> patched;
-            unsigned changed = 0;
-            if (shader_patch::scale_input_uv(desc->PS.pShaderBytecode, desc->PS.BytecodeLength, 1.0f / region::ratio(),
-                                             shader.keep, patched, &changed, shader.fit_screen)) {
-                D3D12_GRAPHICS_PIPELINE_STATE_DESC replaced = *desc;
-                replaced.PS = {patched.data(), patched.size()};
-                ID3D12PipelineState* variant = nullptr;
-                const HRESULT made = ORIGINAL(CreatePipelineFn, slot::kDeviceCreateGraphicsPipelineState)(
-                    self, &replaced, IID_PPV_ARGS(&variant));
-                if (SUCCEEDED(made)) {
-                    static_cast<ID3D12PipelineState*>(*pipeline)->AddRef();  // l'adresse ne doit pas être réutilisée
-                    list_state::set_region_variant(static_cast<ID3D12PipelineState*>(*pipeline), variant);
-                    diag::log("P2 : %s (%016llx) : version pour la zone réduite prête (%u lectures)", shader.name,
-                              static_cast<unsigned long long>(print), changed);
-                } else {
-                    diag::log("P2 : %s : version pour la zone réduite refusée (0x%08x)", shader.name,
-                              static_cast<unsigned>(made));
+                // Zone réduite (P2) : le flou lit l'écran par ses coordonnées d'entrée, comme les autres passes.
+                std::vector<uint8_t> scaled;
+                if (!shader.vertex && region::enabled() &&
+                    shader_patch::scale_input_uv(patched.data(), patched.size(), 1.0f / region::ratio(), {}, scaled)) {
+                    D3D12_GRAPHICS_PIPELINE_STATE_DESC in_region = *desc;
+                    in_region.PS = {scaled.data(), scaled.size()};
+                    ID3D12PipelineState* region_variant = nullptr;
+                    if (SUCCEEDED(ORIGINAL(CreatePipelineFn, slot::kDeviceCreateGraphicsPipelineState)(
+                            self, &in_region, IID_PPV_ARGS(&region_variant)))) {
+                        list_state::set_region_variant(static_cast<ID3D12PipelineState*>(*pipeline), region_variant);
+                        diag::log("P4 : %s : version pour la zone réduite prête", shader.name);
+                    }
                 }
             } else {
-                diag::log("P2 : %s : retouche impossible", shader.name);
+                diag::log("P4 : %s : version refusée (0x%08x)", shader.name, static_cast<unsigned>(made));
             }
         }
     }

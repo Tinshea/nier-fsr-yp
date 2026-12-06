@@ -134,6 +134,15 @@ int main(int argc, char** argv) {
         CHECK((camera ? patch::neutral_camera_velocity(source.data(), source.size(), out)
                       : patch::disable_motion_blur(source.data(), source.size(), out)));
         CHECK(out.size() == source.size());
+        if (!camera) {
+            // Le flou doit aussi pouvoir être retouché pour la zone réduite, tel quel et une fois neutralisé.
+            std::vector<uint8_t> scaled;
+            unsigned reads = 0;
+            CHECK(patch::scale_input_uv(source.data(), source.size(), 1.0f / 1.5f, {}, scaled, &reads));
+            std::printf("flou de mouvement d'origine : %u lectures\n", reads);
+            CHECK(patch::scale_input_uv(out.data(), out.size(), 1.0f / 1.5f, {}, scaled, &reads));
+            std::printf("flou de mouvement neutralisé : %u lectures\n", reads);
+        }
         std::ofstream(std::string(argv[1]) + ".p4", std::ios::binary).write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size()));
         std::printf("%s : retouché, %zu octets\n", camera ? "vitesse de la caméra" : "flou de mouvement", source.size());
     }
