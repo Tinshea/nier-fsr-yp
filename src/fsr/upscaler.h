@@ -65,6 +65,15 @@ Cost take_cost();
 // Faux : rien n'a été enregistré (bibliothèque absente, échec de création) ; la scène est intacte.
 bool dispatch(const Inputs& inputs);
 
+// P3 : au début des effets transparents, copie la zone de rendu (width x height) de `color`, alors en
+// RENDER_TARGET, dans une texture du plugin. dispatch() génère ensuite le masque réactif d'après cette copie et
+// la scène complète. Faux : pas de copie (échec, ou masque refusé par cette version de FSR).
+bool capture_opaque(ID3D12GraphicsCommandList* list, ID3D12Resource* color, UINT width, UINT height);
+// Oublie la copie (nouvelle image).
+void discard_opaque();
+// Masques réactifs générés depuis le dernier appel.
+unsigned take_reactive_count();
+
 // Renforcement des détails après FSR : 0 (aucun) à 1.
 void set_sharpness(float sharpness);
 

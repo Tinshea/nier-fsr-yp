@@ -74,6 +74,7 @@ struct Sized {
     ID3D12Resource* depth = nullptr;       // R32F, au repos en lecture
     ID3D12Resource* motion = nullptr;      // RG16F, au repos en lecture
     ID3D12Resource* output = nullptr;      // au repos en UAV ; Native AA seulement
+    ID3D12Resource* reactive = nullptr;    // R8_UNORM, masque réactif (P3), au repos en UAV
     ID3D12DescriptorHeap* heap = nullptr;
 };
 
@@ -82,6 +83,7 @@ std::wstring g_library;
 int g_major = 4;
 ffxFunctions g_ffx{};
 bool g_failed = false;
+bool g_reactive_refused = false;  // P3 : cette version de FSR refuse la génération du masque
 ID3D12Device* g_device = nullptr;
 ID3D12RootSignature* g_root = nullptr;
 ID3D12PipelineState* g_pipeline = nullptr;
@@ -135,6 +137,7 @@ void release(Sized& sized) {
     release(sized.depth);
     release(sized.motion);
     release(sized.output);
+    release(sized.reactive);
     release(sized.heap);
     sized = Sized{};
 }
@@ -273,6 +276,8 @@ bool create_sized(Sized& current, Sized& retired, UINT width, UINT height, UINT 
     if (native) {
         sized.output = create_texture(width, height, output_format, kUav, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     }
+    // Facultatif : sans lui, FSR tourne sans masque réactif.
+    sized.reactive = create_texture(width, height, DXGI_FORMAT_R8_UNORM, kUav, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     const D3D12_DESCRIPTOR_HEAP_DESC heap{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 3,
                                           D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0};
     g_device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&sized.heap));
@@ -327,6 +332,7 @@ bool create_sized(Sized& current, Sized& retired, UINT width, UINT height, UINT 
     }
     current = sized;
     g_debug_refused = false;
+    g_reactive_refused = false;
     if ((create.flags & FFX_UPSCALE_ENABLE_DEBUG_CHECKING) != 0) {
         diag::log("FSR : vérificateur AMD activé");
     }
@@ -425,6 +431,16 @@ D3D12_RESOURCE_BARRIER transition(ID3D12Resource* resource, D3D12_RESOURCE_STATE
 
 void (*g_prepared_callback)(const Prepared&) = nullptr;
 
+// P3 : copie de la scène avant les transparents, et masque réactif généré d'après elle.
+ID3D12Resource* g_opaque = nullptr;  // même taille et format que la scène, au repos en COPY_DEST
+ID3D12Resource* g_opaque_retired = nullptr;
+UINT64 g_opaque_width = 0;
+UINT g_opaque_height = 0;
+UINT g_opaque_region_width = 0;
+UINT g_opaque_region_height = 0;
+bool g_opaque_ready = false;
+unsigned g_reactive_count = 0;
+
 // Vue de débogage d'AMD, dessinée par FSR sur son résultat.
 diag::Flag g_debug_view{L"nier_fsr_upscale_debug.flag"};
 
@@ -442,6 +458,38 @@ ffxReturnCode_t run_upscale(ffxContext& context, ffxDispatchDescUpscale& desc) {
         code = g_ffx.Dispatch(&context, &desc.header);
     }
     return code;
+}
+
+// P3 : masque réactif d'après la copie de la scène avant les transparents (g_opaque) et la scène complète
+// (in.color, déjà en lecture). Vrai : le masque est prêt, en lecture.
+bool generate_reactive(const Inputs& in) {
+    D3D12_RESOURCE_BARRIER barrier = transition(g_opaque, D3D12_RESOURCE_STATE_COPY_DEST, kRead);
+    in.list->ResourceBarrier(1, &barrier);
+    ffxDispatchDescUpscaleGenerateReactiveMask generate{};
+    generate.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE_GENERATEREACTIVEMASK;
+    generate.commandList = in.list;
+    generate.colorOpaqueOnly = ffxApiGetResourceDX12(g_opaque, FFX_API_RESOURCE_STATE_COMPUTE_READ);
+    generate.colorPreUpscale = ffxApiGetResourceDX12(in.color, FFX_API_RESOURCE_STATE_COMPUTE_READ);
+    generate.outReactive = ffxApiGetResourceDX12(g_current.reactive, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
+    generate.renderSize = {g_opaque_region_width, g_opaque_region_height};
+    // Valeurs de l'exemple d'AMD.
+    generate.scale = 1.0f;
+    generate.cutoffThreshold = 0.2f;
+    generate.binaryValue = 0.9f;
+    generate.flags = FFX_UPSCALE_AUTOREACTIVEFLAGS_APPLY_TONEMAP | FFX_UPSCALE_AUTOREACTIVEFLAGS_APPLY_THRESHOLD |
+                     FFX_UPSCALE_AUTOREACTIVEFLAGS_USE_COMPONENTS_MAX;
+    const ffxReturnCode_t code = g_ffx.Dispatch(&g_current.context, &generate.header);
+    barrier = transition(g_opaque, kRead, D3D12_RESOURCE_STATE_COPY_DEST);
+    in.list->ResourceBarrier(1, &barrier);
+    if (code != FFX_API_RETURN_OK) {
+        g_reactive_refused = true;
+        diag::log("P3 : masque réactif refusé par cette version de FSR (0x%08X) : FSR continue sans lui", code);
+        return false;
+    }
+    barrier = transition(g_current.reactive, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, kRead);
+    in.list->ResourceBarrier(1, &barrier);
+    ++g_reactive_count;
+    return true;
 }
 
 void prepare_inputs(const Inputs& in, const Sized& sized) {
@@ -551,6 +599,10 @@ bool dispatch(const Inputs& in) {
     in.list->ResourceBarrier(1, &barrier);
     stamp(1);
 
+    // Compté dans le temps de FSR (entre les deux horodatages).
+    const bool reactive = g_opaque_ready && g_opaque && sized.reactive && !g_reactive_refused && generate_reactive(in);
+    g_opaque_ready = false;
+
     ffxDispatchDescUpscale desc{};
     desc.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
     desc.commandList = in.list;
@@ -558,6 +610,9 @@ bool dispatch(const Inputs& in) {
     desc.depth = ffxApiGetResourceDX12(sized.depth, FFX_API_RESOURCE_STATE_COMPUTE_READ);
     desc.motionVectors = ffxApiGetResourceDX12(sized.motion, FFX_API_RESOURCE_STATE_COMPUTE_READ);
     desc.output = ffxApiGetResourceDX12(sized.output, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
+    if (reactive) {
+        desc.reactive = ffxApiGetResourceDX12(sized.reactive, FFX_API_RESOURCE_STATE_COMPUTE_READ);
+    }
     desc.jitterOffset = {in.jitter_x, in.jitter_y};
     desc.motionVectorScale = {1, 1};  // déjà en pixels
     desc.renderSize = {in.render_width ? in.render_width : sized.width, in.render_height ? in.render_height : sized.height};
@@ -572,6 +627,11 @@ bool dispatch(const Inputs& in) {
     desc.cameraFovAngleVertical = in.camera.fov_y;
     desc.viewSpaceToMetersFactor = 1;
     const ffxReturnCode_t code = run_upscale(g_current.context, desc);
+    if (reactive) {
+        const D3D12_RESOURCE_BARRIER rest =
+            transition(sized.reactive, kRead, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        in.list->ResourceBarrier(1, &rest);
+    }
     if (code != FFX_API_RETURN_OK) {
         // La scène n'a pas été touchée : on lui rend son état.
         barrier = transition(in.color, kRead, in.color_state);
@@ -598,6 +658,60 @@ bool dispatch(const Inputs& in) {
                                   slot * kStamps * sizeof(UINT64));
     }
     return true;
+}
+
+bool capture_opaque(ID3D12GraphicsCommandList* list, ID3D12Resource* color, UINT width, UINT height) {
+    const std::lock_guard lock(g_mutex);
+    if (g_failed || g_reactive_refused || !list || !color) {
+        return false;
+    }
+    if (g_device == nullptr && FAILED(list->GetDevice(IID_PPV_ARGS(&g_device)))) {
+        return false;
+    }
+    const D3D12_RESOURCE_DESC desc = color->GetDesc();
+    if (desc.Format != DXGI_FORMAT_R11G11B10_FLOAT || width == 0 || height == 0 || width > desc.Width ||
+        height > desc.Height) {
+        return false;
+    }
+    if (!g_opaque || g_opaque_width != desc.Width || g_opaque_height != desc.Height) {
+        release(g_opaque_retired);
+        g_opaque_retired = g_opaque;
+        g_opaque = create_texture(static_cast<UINT>(desc.Width), desc.Height, desc.Format,
+                                  D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+        g_opaque_width = desc.Width;
+        g_opaque_height = desc.Height;
+        if (!g_opaque) {
+            return false;
+        }
+    }
+    D3D12_RESOURCE_BARRIER barrier =
+        transition(color, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    list->ResourceBarrier(1, &barrier);
+    D3D12_TEXTURE_COPY_LOCATION target{};
+    target.pResource = g_opaque;
+    target.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    D3D12_TEXTURE_COPY_LOCATION source = target;
+    source.pResource = color;
+    const D3D12_BOX box{0, 0, 0, width, height, 1};
+    list->CopyTextureRegion(&target, 0, 0, 0, &source, &box);
+    barrier = transition(color, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    list->ResourceBarrier(1, &barrier);
+    g_opaque_region_width = width;
+    g_opaque_region_height = height;
+    g_opaque_ready = true;
+    return true;
+}
+
+void discard_opaque() {
+    const std::lock_guard lock(g_mutex);
+    g_opaque_ready = false;
+}
+
+unsigned take_reactive_count() {
+    const std::lock_guard lock(g_mutex);
+    const unsigned count = g_reactive_count;
+    g_reactive_count = 0;
+    return count;
 }
 
 void set_sharpness(float sharpness) { g_sharpness = std::clamp(sharpness, 0.0f, 1.0f); }

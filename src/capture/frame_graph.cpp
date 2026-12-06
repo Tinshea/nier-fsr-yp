@@ -11,6 +11,7 @@
 #include "fsr/jitter.h"
 #include "fsr/list_hooks.h"
 #include "fsr/region.h"
+#include "fsr/transparents.h"
 #include "fsr/mip_bias.h"
 #include "menu/menu.h"
 #include "view/debug_view.h"
@@ -342,6 +343,7 @@ void STDMETHODCALLTYPE draw_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b
         return;
     }
     list_state::choose_pipeline(self);
+    fsr_control::on_draw(self, list_state::current_pipeline(self));
     if (recording()) {
         with_list(self, [](ListLog& list) { ++list.draws; });
         note_shader(self);
@@ -355,6 +357,7 @@ void STDMETHODCALLTYPE draw_indexed_hook(ID3D12GraphicsCommandList* self, UINT a
         return;
     }
     list_state::choose_pipeline(self);
+    fsr_control::on_draw(self, list_state::current_pipeline(self));
     if (recording()) {
         with_list(self, [](ListLog& list) { ++list.draws; });
         note_shader(self);
@@ -682,6 +685,8 @@ void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT co
         fsr_control::on_prepass(self, view_resource(*depth));
     } else if (scene) {
         fsr_control::on_scene(self, view_resource(targets[0]));
+    } else {
+        fsr_control::on_other_target(self);
     }
 
     D3D12_VIEWPORT adjusted[D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
@@ -956,6 +961,11 @@ HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_G
                 diag::log("P2 : %s : retouche impossible", shader.name);
             }
         }
+    }
+    if (SUCCEEDED(result) && transparents::enabled() && desc && pipeline && *pipeline &&
+        desc->PS.pShaderBytecode) {
+        transparents::on_pipeline(static_cast<ID3D12PipelineState*>(*pipeline), *desc,
+                                  shader_patch::fingerprint(desc->PS.pShaderBytecode, desc->PS.BytecodeLength));
     }
     if (SUCCEEDED(result) && desc && pipeline && *pipeline) {
         shaders::on_pipeline_created(static_cast<ID3D12PipelineState*>(*pipeline), *desc);

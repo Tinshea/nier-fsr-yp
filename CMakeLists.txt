@@ -33,6 +33,7 @@ add_library(nier_fsr SHARED
     src/fsr/list_state.cpp
     src/fsr/list_hooks.cpp
     src/fsr/upscaler.cpp
+    src/fsr/transparents.cpp
     src/fsr/control.cpp
     src/present/proxy.cpp
     src/fsr/mip_bias.cpp
@@ -140,6 +141,11 @@ target_link_libraries(shader_patch_gpu_test PRIVATE d3d12 d3dcompiler)
 add_executable(region_test tests/region_test.cpp src/fsr/region.cpp)
 target_include_directories(region_test PRIVATE src)
 add_test(NAME region COMMAND region_test)
+
+add_executable(transparents_test tests/transparents_test.cpp src/fsr/transparents.cpp src/diag/log.cpp)
+target_include_directories(transparents_test PRIVATE src)
+target_link_libraries(transparents_test PRIVATE d3d12)
+add_test(NAME transparents COMMAND transparents_test)
 
 add_executable(jitter_test tests/jitter_test.cpp src/fsr/jitter.cpp)
 target_include_directories(jitter_test PRIVATE src)

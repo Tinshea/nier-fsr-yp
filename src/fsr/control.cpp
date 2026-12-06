@@ -12,6 +12,7 @@
 #include "fsr/jitter.h"
 #include "fsr/list_hooks.h"
 #include "fsr/region.h"
+#include "fsr/transparents.h"
 #include "fsr/upscaler.h"
 #include "fsr/mip_bias.h"
 #include "menu/menu.h"
@@ -24,6 +25,9 @@ struct Scene {
     ID3D12Resource* depth = nullptr;
     ID3D12Resource* color = nullptr;  // texture de la dernière passe de géométrie
     D3D12_RESOURCE_STATES color_state = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    bool on_scene_target = false;  // la cible courante est la scène, avec la profondeur de la scène
+    bool copy_seen = false;        // P3 : la copie de la scène a été dessinée
+    bool captured = false;         // P3 : la scène a été copiée au début des transparents
 };
 
 // La scène d'une image est enregistrée par un seul thread, dans une seule command list.
@@ -36,6 +40,7 @@ std::atomic<long long> g_last_time{0};
 std::atomic<bool> g_prepared{false};
 std::atomic<unsigned> g_prepasses{0};
 std::atomic<unsigned> g_blooms{0};
+std::atomic<unsigned> g_captures{0};
 
 ID3D12Resource* resource(const void* pointer) {
     return static_cast<ID3D12Resource*>(const_cast<void*>(pointer));
@@ -100,12 +105,48 @@ void on_prepass(const void* list, const void* depth) {
     t_scene = Scene{};
     t_scene.list = list;
     t_scene.depth = resource(depth);
+    fsr::discard_opaque();
 }
 
 void on_scene(const void* list, const void* color) {
     if (t_scene.list == list) {
         t_scene.color = resource(color);
         t_scene.color_state = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        t_scene.on_scene_target = true;
+    }
+}
+
+void on_other_target(const void* list) {
+    if (t_scene.list == list) {
+        t_scene.on_scene_target = false;
+    }
+}
+
+void on_draw(ID3D12GraphicsCommandList* list, const ID3D12PipelineState* pipeline) {
+    if (t_scene.list != list || t_scene.color == nullptr || t_scene.captured || !transparents::enabled() ||
+        !g_active.load(std::memory_order_relaxed)) {
+        return;
+    }
+    switch (transparents::kind(pipeline)) {
+        case transparents::Kind::SceneCopy:
+            t_scene.copy_seen = true;
+            break;
+        case transparents::Kind::Blend:
+            // Premier mélange sur la scène après la copie de la scène : début des transparents.
+            if (t_scene.copy_seen && t_scene.on_scene_target) {
+                t_scene.captured = true;
+                UINT width = static_cast<UINT>(t_scene.color->GetDesc().Width);
+                UINT height = t_scene.color->GetDesc().Height;
+                if (region::enabled()) {
+                    region::render_size(width, height, width, height);
+                }
+                if (fsr::capture_opaque(list, t_scene.color, width, height)) {
+                    ++g_captures;
+                }
+            }
+            break;
+        case transparents::Kind::None:
+            break;
     }
 }
 
@@ -165,6 +206,10 @@ void on_present(ID3D12CommandQueue* queue) {
         diag::log("FSR : sur %u images, pré-passe vue %u fois, bloom reconnu %u fois, lancé %u fois", presents,
                   g_prepasses.exchange(0), g_blooms.exchange(0), launched);
         presents = launched = 0;
+        if (transparents::enabled()) {
+            diag::log("P3 : sur 1500 images, scène copiée au début des transparents %u fois, masque réactif généré "
+                      "%u fois", g_captures.exchange(0), fsr::take_reactive_count());
+        }
         const unsigned generated = framegen::take_generated();
         if (generated) {
             diag::log("génération d'images : %u images intercalées sur les 1500 dernières (%u attentes)", generated,
