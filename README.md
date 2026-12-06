@@ -123,7 +123,7 @@ Work is organised in phases, each ending with a build, the tests, an in-game tri
 | **P0** | Reference measurements before the rework | Done, [`notes/reference.md`](notes/reference.md) |
 | **P1** | Render inventory: passes, shaders, constants, textures | Done, [`notes/passes.md`](notes/passes.md) |
 | **P2** | Reduced render region, FSR upscales it | Done, with open points, [`notes/p2_bilan.md`](notes/p2_bilan.md) |
-| **P3** | Reactive mask for transparent effects | **In progress**: the mask is generated and marks the right things in the camp; it marks the fireworks area, costs 0.08 ms; its effect on ghosting is not judged yet |
+| **P3** | Reactive mask for transparent effects | **In progress**: the mask is generated and marks the right things in the camp; it marks the fireworks area, costs 0.08 ms; on fireworks the bright area is about 12 % smaller and 25 % sharper with it; no visible difference by eye |
 | P4 | Motion vectors for objects, not only the camera | Not started |
 | P5 | UI-free image for frame generation | Not started |
 | P6 | Final audit against AMD's checklist | Not started |
@@ -132,7 +132,7 @@ Work is organised in phases, each ending with a build, the tests, an in-game tri
 
 - **One machine, one scene.** Everything was tried on an RX 7700 XT and almost only in the Resistance Camp. No combat, no cutscene, no other area.
 - **Sharpness in motion is not evaluated.** On still captures, Quality is 9 to 11 % less fine than the old 0.75 path, but the ratio is not the same (1.5 against 1.33).
-- **The reactive mask's effect on ghosting is not judged.** At the park fireworks viewpoint the exported mask marks about 3000 pixels around the fireworks, and 50 to 70 when none are on screen. Side-by-side captures cannot show the difference because the fireworks are random; a measurement on a sequence is still missing.
+- **The reactive mask's effect on ghosting is only roughly measured.** At the park fireworks viewpoint, switching the mask off and on in the same run (2 rounds of 30 captures each) gives a bright area about 12 % smaller and bright pixels about 25 % sharper with the mask. That fits less smeared trails, but the measure cannot tell a trail from a halo, nothing visible stands out by eye, and the fireworks are random. Smoke, FSR 4 and frame generation are not measured.
 - **FSR 4 cannot run with AMD's debug checker**, so only FSR 3.1 is checked that way.
 - **About 1.1 ms are unexplained** in Quality mode: shadows and geometry do not shrink with the region.
 - **NAMS' own render scale below 1** stretches the image itself and ignores FSR modes since the old path was removed.

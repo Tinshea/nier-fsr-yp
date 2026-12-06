@@ -65,8 +65,7 @@ try {
     if ($Park) { & $py -I "$PSScriptRoot\goto_spot.py" $plug "$S/$($Name)_spot.png"; if ($LASTEXITCODE) { "marche interrompue"; return } }
     # -Toggle : en un seul lancement, deux fois (masque coupé puis actif), une rafale de 30 captures à la même place.
     if ($Toggle) {
-        $pause = "$plug
-ier_fsr_p3_pause.flag"
+        $pause = "$plug\nier_fsr_p3_pause.flag"
         foreach ($round in 1..2) {
             foreach ($state in 'off', 'on') {
                 if ($state -eq 'off') { New-Item -ItemType File $pause -Force | Out-Null } else { Remove-Item -LiteralPath $pause -ErrorAction SilentlyContinue }

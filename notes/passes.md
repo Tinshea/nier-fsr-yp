@@ -291,3 +291,17 @@ Point de vue : sauvegarde rapide de l'utilisateur au parc, puis marche automatiq
 - **Masque exporté** (3 relevés de 2 images) : au premier relevé 3133 puis 2799 pixels marqués (0,08 %), dans une zone en haut au centre (x 726..1205, y 0..701, valeur max 229), là où sont les feux d'artifice ; aux deux autres relevés 49 à 66 pixels. La lecture du fichier suppose que les octets utiles sont les derniers 2560x1440 du fichier : non vérifié.
 - **Effet sur les traînées : non jugé.** Les captures avec et sans masque ne montrent pas les mêmes phases des feux d'artifice (aléatoires), donc une comparaison à l'œil ne prouve rien. Pas de traînée gênante vue dans aucune des deux, mais ce n'est pas une mesure.
 - **Pas fait** : FSR 4 avec le masque, génération d'images avec le masque, mesure de traînées sur une séquence (par exemple différence d'images successives), T&C.
+
+## P3, mesure des traînées au parc (2026-12-06)
+
+Outil : `tools/trial/trails.py` (zone haut-centre de l'image : part des pixels de luminance > 200, et gradient horizontal moyen de ces pixels, une étincelle nette a des bords raides). Deux lancements séparés (`p3t_off`, `p3t_on`) ne sont pas comparables : la marche s'est arrêtée à 6 m d'écart, donc cadrage et ciel différents (3,1 % contre 8,7 % de surface), résultat écarté. Le fichier `nier_fsr_p3_pause.flag` (lu en cours de partie, option `-Toggle` de `trial.ps1`) coupe la copie de la scène donc le masque : un seul lancement (`p3k`), caméra immobile (642,0 à 642,2 ; 15,5 ; 384,7 à 385,0), 4 rafales de 30 captures espacées d'environ 0,6 s. Le journal confirme la bascule (0 masque généré dans les fenêtres de pause, 1331 à 1500 sinon).
+
+| Rafale | Surface lumineuse (moyenne, écart-type) | Netteté |
+|---|---|---|
+| masque coupé 1 | 11,34 % (0,86) | 4,5 |
+| masque actif 1 | 10,32 % (1,21) | 5,9 |
+| masque coupé 2 | 11,61 % (0,74) | 4,9 |
+| masque actif 2 | 10,06 % (1,26) | 6,1 |
+
+- Avec le masque : surface lumineuse environ 12 % plus petite, netteté des pixels lumineux environ 25 % plus haute, dans les deux tours. Cohérent avec des traînées moins étalées.
+- **Limites** : un seul lancement et deux tours, feux d'artifice aléatoires, images d'une rafale corrélées. La mesure dit « plus petit et plus net », pas « moins de traînées » : elle ne distingue pas une traînée d'un halo, ni un scintillement d'un détail gagné. Sur la planche de captures (`p3k_feux.png`), je ne vois pas de différence à l'œil. Aucune mesure sur les fumées, ni sur la génération d'images ni avec FSR 4.
