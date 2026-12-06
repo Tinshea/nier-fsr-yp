@@ -1,5 +1,9 @@
 #include "fsr/list_hooks.h"
 
+#include <atomic>
+#include <shared_mutex>
+#include <unordered_map>
+
 #include "hooks/patch.h"
 #include "hooks/slots.h"
 
@@ -27,9 +31,21 @@ void STDMETHODCALLTYPE heaps_hook(List* self, UINT count, ID3D12DescriptorHeap* 
     original<HeapsFn>(self, slot::kListSetDescriptorHeaps)(self, count, heaps);
 }
 
+std::atomic<bool> g_alternatives{false};
+std::shared_mutex g_alternatives_mutex;
+std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*> g_alternative;
+
 void STDMETHODCALLTYPE pipeline_hook(List* self, ID3D12PipelineState* pipeline) {
     on_pipeline(self, pipeline);
-    original<PipelineFn>(self, slot::kListSetPipelineState)(self, pipeline);
+    ID3D12PipelineState* bound = pipeline;
+    if (g_alternatives.load(std::memory_order_relaxed)) {
+        const std::shared_lock lock(g_alternatives_mutex);
+        const auto found = g_alternative.find(pipeline);
+        if (found != g_alternative.end()) {
+            bound = found->second;
+        }
+    }
+    original<PipelineFn>(self, slot::kListSetPipelineState)(self, bound);
 }
 
 template <Bind bind, unsigned index>
@@ -104,5 +120,12 @@ Calls original_calls(List* list) {
     }
     return calls;
 }
+
+void set_alternative(ID3D12PipelineState* original, ID3D12PipelineState* alternative) {
+    const std::unique_lock lock(g_alternatives_mutex);
+    g_alternative[original] = alternative;
+}
+
+void use_alternatives(bool enabled) { g_alternatives.store(enabled); }
 
 }  // namespace list_state

@@ -791,23 +791,32 @@ void read_p2_flag() {
 
 HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_GRAPHICS_PIPELINE_STATE_DESC* desc,
                                                REFIID riid, void** pipeline) {
-    std::vector<uint8_t> patched;
-    D3D12_GRAPHICS_PIPELINE_STATE_DESC replaced;
-    if (g_p2_scale > 0 && desc && desc->PS.pShaderBytecode &&
+    const HRESULT result = ORIGINAL(CreatePipelineFn, slot::kDeviceCreateGraphicsPipelineState)(self, desc, riid,
+                                                                                               pipeline);
+    if (SUCCEEDED(result) && g_p2_scale > 0 && desc && pipeline && *pipeline && desc->PS.pShaderBytecode &&
         shader_patch::fingerprint(desc->PS.pShaderBytecode, desc->PS.BytecodeLength) == 0xc33cefcf549abb2eull) {
+        // Deux versions : le jeu garde l'originale ; la retouchée est liée à sa place quand nier_fsr_p2on.flag existe.
+        std::vector<uint8_t> patched;
         unsigned changed = 0;
         if (shader_patch::scale_input_uv(desc->PS.pShaderBytecode, desc->PS.BytecodeLength, g_p2_scale, {3}, patched,
                                          &changed)) {
-            replaced = *desc;
+            D3D12_GRAPHICS_PIPELINE_STATE_DESC replaced = *desc;
             replaced.PS = {patched.data(), patched.size()};
-            desc = &replaced;
-            diag::log("essai P2 : flou c33cefcf remplacé (%u lectures, échelle %.3f)", changed, g_p2_scale);
+            ID3D12PipelineState* alternative = nullptr;
+            const HRESULT made = ORIGINAL(CreatePipelineFn, slot::kDeviceCreateGraphicsPipelineState)(
+                self, &replaced, IID_PPV_ARGS(&alternative));
+            if (SUCCEEDED(made)) {
+                static_cast<ID3D12PipelineState*>(*pipeline)->AddRef();  // l'adresse ne doit pas être réutilisée
+                list_state::set_alternative(static_cast<ID3D12PipelineState*>(*pipeline), alternative);
+                diag::log("essai P2 : flou c33cefcf, version retouchée prête (%u lectures, échelle %.3f)", changed,
+                          g_p2_scale);
+            } else {
+                diag::log("essai P2 : création de la version retouchée refusée (0x%08x)", static_cast<unsigned>(made));
+            }
         } else {
             diag::log("essai P2 : flou c33cefcf reconnu mais retouche impossible");
         }
     }
-    const HRESULT result = ORIGINAL(CreatePipelineFn, slot::kDeviceCreateGraphicsPipelineState)(self, desc, riid,
-                                                                                               pipeline);
     if (SUCCEEDED(result) && desc && pipeline && *pipeline) {
         shaders::on_pipeline_created(static_cast<ID3D12PipelineState*>(*pipeline), *desc);
         inventory::on_graphics_pipeline(static_cast<ID3D12PipelineState*>(*pipeline), *desc);
@@ -988,6 +997,10 @@ void on_buffer(ID3D12Resource* resource, const D3D12_RESOURCE_DESC& desc) {
 }
 
 void on_present(IDXGISwapChain* chain) {
+    static diag::Flag p2_on(L"nier_fsr_p2on.flag");
+    if (g_p2_scale > 0) {
+        list_state::use_alternatives(p2_on.read());
+    }
     check_view_key();
     fsr_control::on_present(g_queue);
     camera::end_frame();

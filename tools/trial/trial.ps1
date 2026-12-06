@@ -31,8 +31,7 @@ try {
     $up = if ($Fsr4 -eq 'true') { '4' } else { '3.1' }
     [IO.File]::WriteAllText($set, "{`n  `"fsr`": true,`n  `"upscaler`": `"$up`",`n  `"sharpness`": `"$($Sharp * 25)`",`n  `"frame_generation`": $Fg`n}`n", $utf8)
     # Doit exister avant que le jeu crée son device.
-    if ($P2) { [IO.File]::WriteAllText("$plug
-ier_fsr_p2test.flag", $P2) }
+    if ($P2) { [IO.File]::WriteAllText("$plug\nier_fsr_p2test.flag", $P2) }
     if ($Inventory) { New-Item -ItemType File "$plug\nier_fsr_inventory.flag" -Force | Out-Null }
     Start-Process (Join-Path ([Environment]::GetFolderPath('Desktop')) 'NieR Automata (YoRHa Protocol).lnk')
     Start-Sleep 65
@@ -52,6 +51,14 @@ ier_fsr_p2test.flag", $P2) }
     & $py $g "focus; tap enter; sleep 45000; tap enter; sleep 60000; shot $S/$($Name).png full"
     if ($LASTEXITCODE) { "chargement interrompu"; return }
     $still = Get-Date
+    if ($P2) {
+        # Même lancement, scène immobile : sans la version retouchée, avec, puis de nouveau sans (bruit naturel).
+        & $py $g "focus; sleep 2000; shot $S/$($Name)_a.png full"
+        New-Item -ItemType File "$plug\nier_fsr_p2on.flag" -Force | Out-Null
+        & $py $g "focus; sleep 3000; shot $S/$($Name)_b.png full"
+        Remove-Item -LiteralPath "$plug\nier_fsr_p2on.flag"
+        & $py $g "focus; sleep 3000; shot $S/$($Name)_c.png full"
+    }
     if ($Views) {
         $flags = @('upscale_debug')
         if ($Fg -eq 'true') { $flags += 'fg_debug', 'fg_tearlines', 'fg_resets', 'fgonly' }
