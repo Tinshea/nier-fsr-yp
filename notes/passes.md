@@ -153,3 +153,15 @@ ratio) au lancement, `lodmod render_scale = 1`. Test hors jeu : `tests/region_te
 
 **Non vu** : autres ratios, FSR 3.1, génération d'images, mouvement, autres lieux, menu, réglages, mip bias.
 Les corrections U1/U2/U3 restent à faire, une passe à la fois.
+
+## P2, étape 2 : passes corrigées une à une, rectangle sombre éliminé (2026-12-06)
+
+Essais en jeu au ratio 2 (FSR 4, génération coupée, camp de la Résistance), un seul lieu.
+
+- Les 11 passes simples (lectures d'écran, flous de peau) lisent la zone réduite par une version du pixel shader choisie à chaque dessin (`list_state::choose_pipeline`) : le rectangle sombre du quart haut-gauche reste.
+- Masque d'ombres (`c23e3f4c` VS, DXIL) : VS refait et précompilé en DXIL (`tools/dxbc/make_shadow_vs.py`, ratios 1,5 / 1,7 / 2 / 3 / 4). Un VS en SM 5 est refusé par D3D12 (0x80070057) avec un PS DXIL. Le rectangle reste.
+- Occlusion ambiante (`a6a0b6a1`) : lectures au UV réduit, constantes « ×2 » de la conversion UV vers -1..1 divisées par l'échelle, tests de bord « ≤ 1 » comparés à l'échelle (`scale_input_uv(..., fit_screen)`). Le rectangle reste.
+- Recherche par élimination (`trial.ps1 -Skip`, `nier_fsr_p2skip.txt`, luminance par quart d'écran) : en ignorant le brouillard `e82de664`, ou la diffusion, le quart haut-gauche passe de 83 à 95 et le haut-droit de 137 à 111. Cause : le brouillard lisait la profondeur en UV non réduit ; seul le quart haut-gauche de la zone tombait sur de la vraie profondeur.
+- Brouillard volumétrique (`e82de664`) corrigé de la même façon que l'occlusion (immédiats scalaires ±2 compris) : **le rectangle a disparu** (capture p2r_2g, 144 FPS).
+
+Non vérifié : autres ratios, FSR 3.1, génération d'images, mouvement, autres lieux, passes de calcul `3d6ebaa8` / `11e63974` (pas corrigées, pas d'effet visible dans le camp), bords de la zone, réglage du menu, vérificateur d'AMD.
