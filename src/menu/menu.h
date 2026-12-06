@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 namespace menu {
 
@@ -10,7 +11,9 @@ namespace menu {
 // Renvoie false, sans rien modifier, si cette version de NAMS n'est pas exactement celle attendue.
 bool install(std::uint8_t* base);
 
-// Valeurs des réglages, enregistrées dans nier_fsr.settings.json à côté de la DLL.
+// Valeurs des réglages, enregistrées dans <jeu>\nams\_internal\nier_fsr.json, que le launcher YP modifie aussi.
+void refresh();                           // relit le fichier s'il a changé
+void set_store(const std::wstring& path);  // autre fichier (tests) ; avant refresh() ou install()
 bool fsr_enabled();
 bool fsr4_enabled();  // version 4 plutôt que 3.1
 float sharpness();    // 0 à 1

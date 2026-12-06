@@ -46,3 +46,15 @@ Affichage et changement vérifiés en jeu.
   libellés dans `[clé.labels]` (`all = [...]`).
 - Notre page : FSR, FSR 4, FSR Sharpness (0 à 100 %), puis la fiche `render_scale` de NAMS (`0x8048d0`)
   réutilisée telle quelle : c'est NAMS qui l'enregistre. Plus de fichier `nier_fsr_nettete.txt`.
+
+## Réglages dans le launcher YP (2026-12-06)
+
+`settings/nier_fsr.config.json` décrit `fsr`, `upscaler`, `sharpness`, `frame_generation` à NAMS (validé par
+`NAMS.exe config schema/set/validate`). Fichier partagé : `<jeu>
+ams\_internal
+ier_fsr.json`, écrit par NAMS
+(seulement les valeurs réglées) et par le menu du jeu ; relu toutes les 60 images. Il remplace
+`plugins
+ier_fsr.settings.json`. L'échelle de rendu est déjà un réglage de NAMS (`lodmod.render_scale`).
+
+À vérifier : affichage dans la fenêtre du launcher, et chemin trouvé en jeu (ligne « menu : réglages dans »).

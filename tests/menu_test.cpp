@@ -104,6 +104,31 @@ private:
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
+    // Réglages écrits comme le fait le launcher : valeurs absentes par défaut, changements relus.
+    const auto write_store = [](const char* text) {
+        std::FILE* out = nullptr;
+        if (fopen_s(&out, "menu_store.json", "wb") != 0) {
+            return false;
+        }
+        std::fputs(text, out);
+        std::fclose(out);
+        Sleep(20);  // date de modification distincte pour l'écriture suivante
+        return true;
+    };
+    DeleteFileA("menu_store.json");
+    menu::set_store(L"menu_store.json");
+    CHECK(write_store("{\n  \"upscaler\": \"3.1\",\n  \"sharpness\": \"100\",\n  \"frame_generation\": true\n}"));
+    menu::refresh();
+    CHECK(menu::fsr_enabled() && !menu::fsr4_enabled() && menu::sharpness() == 1.0f && menu::frame_generation_enabled());
+    CHECK(write_store("{\n  \"fsr\": false\n}"));
+    menu::refresh();
+    CHECK(!menu::fsr_enabled() && menu::fsr4_enabled() && menu::sharpness() == 0.5f && !menu::frame_generation_enabled());
+    DeleteFileA("menu_store.json");
+    CHECK(write_store("{}"));
+    menu::refresh();
+    CHECK(menu::fsr_enabled());
+    DeleteFileA("menu_store.json");
+
     auto* self = reinterpret_cast<std::uint8_t*>(GetModuleHandleW(nullptr));
     CHECK(!menu::install(self));
     if (argc < 2) {

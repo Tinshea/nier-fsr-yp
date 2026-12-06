@@ -2,10 +2,15 @@
 
 #include <windows.h>
 
+#include <shellapi.h>
+
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
+#include <vector>
 
 #include "diag/log.h"
 
@@ -36,7 +41,7 @@ constexpr std::size_t kVtableSize = 10;
 
 // Nos lignes, ajoutées sous celles de NAMS : On/Off, ou liste de choix.
 struct Setting {
-    const char* key;  // clé du libellé, et nom dans nier_fsr.settings.json
+    const char* key;  // clé du libellé
     const char* name;
     const char* help_english;
     const char* help_french;
@@ -102,45 +107,113 @@ const void* g_vtable[kOurRows][kVtableSize];
 std::atomic<std::uint32_t> g_values[kOurRows] = {kSettings[0].standard, kSettings[1].standard, kSettings[2].standard,
                                                kSettings[3].standard};
 
-std::wstring settings_path() {
+// Réglages partagés avec le launcher YP : NAMS écrit ce fichier d'après notre descripteur
+// (settings/nier_fsr.config.json), le menu du jeu aussi.
+std::mutex g_store_mutex;
+std::wstring g_store;
+FILETIME g_stamp{};
+
+bool is_folder(const std::wstring& path) {
+    const DWORD attributes = GetFileAttributesW(path.c_str());
+    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+}
+
+// Dossier `nams` du jeu, désigné par --nier-path ; sinon à côté du dossier courant (<jeu>\data).
+std::wstring default_store() {
+    std::vector<std::wstring> games;
+    int count = 0;
+    if (wchar_t** arguments = CommandLineToArgvW(GetCommandLineW(), &count)) {
+        for (int i = 0; i + 1 < count; ++i) {
+            if (std::wcscmp(arguments[i], L"--nier-path") == 0) {
+                games.push_back(arguments[i + 1]);
+            }
+        }
+        LocalFree(arguments);
+    }
+    games.push_back(L"..");
+    for (const std::wstring& game : games) {
+        if (is_folder(game + L"\\nams")) {
+            return game + L"\\nams\\_internal\\nier_fsr.json";
+        }
+    }
     return diag::directory() + L"nier_fsr.settings.json";
 }
 
-// Dans le fichier, un On/Off s'écrit true/false et une liste par le numéro du choix.
-void load_value() {
-    std::FILE* file = nullptr;
-    if (_wfopen_s(&file, settings_path().c_str(), L"rb") != 0 || file == nullptr) {
-        return;
+// Début de la valeur de `name`, ou nul.
+const char* value_of(const char* text, const char* name) {
+    const std::string quoted = std::string("\"") + name + "\"";
+    const char* found = std::strstr(text, quoted.c_str());
+    if (found == nullptr) {
+        return nullptr;
     }
-    char text[256] = {};
-    std::fread(text, 1, sizeof(text) - 1, file);
-    std::fclose(file);
+    found += quoted.size();
+    return found + std::strspn(found, " :\t\r\n\"");
+}
+
+// Une valeur absente reprend le choix par défaut : NAMS n'écrit que ce qui a été réglé.
+void apply(const char* text) {
+    std::uint32_t values[kOurRows];
     for (std::size_t i = 0; i < kOurRows; ++i) {
-        const std::string name = std::string("\"") + (kSettings[i].key + 5) + "\"";  // sans « nier_ »
-        const char* found = std::strstr(text, name.c_str());
-        if (found == nullptr) {
-            continue;  // valeur absente : choix par défaut
+        values[i] = kSettings[i].standard;
+    }
+    if (const char* v = value_of(text, "fsr")) {
+        values[0] = std::strncmp(v, "false", 5) == 0 ? 1u : 0u;
+    }
+    if (const char* v = value_of(text, "upscaler")) {
+        values[1] = *v == '3' ? 1u : 0u;
+    }
+    if (const char* v = value_of(text, "sharpness")) {
+        const int percent = std::atoi(v);
+        if (percent >= 0 && percent <= 100) {
+            values[2] = static_cast<std::uint32_t>((percent + 12) / 25);
         }
-        found += name.size();
-        found += std::strspn(found, " :\t\r\n");
-        if (kSettings[i].labels == nullptr) {
-            g_values[i] = std::strncmp(found, "false", 5) == 0 ? 1u : 0u;
-        } else if (*found >= '0' && static_cast<std::uint32_t>(*found - '0') < kSettings[i].choices) {
-            g_values[i] = static_cast<std::uint32_t>(*found - '0');
-        }
+    }
+    if (const char* v = value_of(text, "frame_generation")) {
+        values[3] = std::strncmp(v, "true", 4) == 0 ? 0u : 1u;
+    }
+    for (std::size_t i = 0; i < kOurRows; ++i) {
+        g_values[i] = values[i];
     }
 }
 
-void save_value() {
-    std::FILE* file = nullptr;
-    if (_wfopen_s(&file, settings_path().c_str(), L"wb") != 0 || file == nullptr) {
-        diag::log("menu : impossible d'écrire nier_fsr.settings.json");
+// Relit le fichier s'il a changé. g_store_mutex est tenu.
+void read_store() {
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    if (!GetFileAttributesExW(g_store.c_str(), GetFileExInfoStandard, &data) ||
+        CompareFileTime(&data.ftLastWriteTime, &g_stamp) == 0) {
         return;
     }
-    std::fprintf(file, "{\"fsr\": %s, \"fsr4\": %s, \"sharpness\": %u, \"fg\": %s}\n",
-                 g_values[0] == 0 ? "true" : "false", g_values[1] == 0 ? "true" : "false", g_values[2].load(),
+    std::FILE* file = nullptr;
+    if (_wfopen_s(&file, g_store.c_str(), L"rb") != 0 || file == nullptr) {
+        return;
+    }
+    char text[1024] = {};
+    std::fread(text, 1, sizeof(text) - 1, file);
+    std::fclose(file);
+    if (std::strchr(text, '}') == nullptr) {
+        return;  // écriture en cours : on relira
+    }
+    g_stamp = data.ftLastWriteTime;
+    apply(text);
+}
+
+void save_value() {
+    const std::lock_guard lock(g_store_mutex);
+    const std::wstring temporary = g_store + L".tmp";
+    CreateDirectoryW(g_store.substr(0, g_store.find_last_of(L"\\/")).c_str(), nullptr);
+    std::FILE* file = nullptr;
+    if (_wfopen_s(&file, temporary.c_str(), L"wb") != 0 || file == nullptr) {
+        diag::log("menu : impossible d'écrire les réglages");
+        return;
+    }
+    std::fprintf(file,
+                 "{\n  \"fsr\": %s,\n  \"upscaler\": \"%s\",\n  \"sharpness\": \"%u\",\n  \"frame_generation\": %s\n}\n",
+                 g_values[0] == 0 ? "true" : "false", g_values[1] == 0 ? "4" : "3.1", g_values[2].load() * 25,
                  g_values[3] == 0 ? "true" : "false");
     std::fclose(file);
+    if (!MoveFileExW(temporary.c_str(), g_store.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        diag::log("menu : impossible d'écrire les réglages (0x%08lX)", GetLastError());
+    }
 }
 
 // Fonctions appelées par NAMS (convention x64 de Windows).
@@ -318,8 +391,29 @@ bool reload_texts(std::uint8_t* base) {
 
 }  // namespace
 
+void set_store(const std::wstring& path) {
+    const std::lock_guard lock(g_store_mutex);
+    g_store = path;
+    g_stamp = {};
+}
+
+void refresh() {
+    const std::lock_guard lock(g_store_mutex);
+    if (!g_store.empty()) {
+        read_store();
+    }
+}
+
 bool install(std::uint8_t* base) {
-    load_value();
+    {
+        const std::lock_guard lock(g_store_mutex);
+        if (g_store.empty()) {
+            g_store = default_store();
+            diag::log("menu : réglages dans %ls", g_store.c_str());
+        }
+        g_stamp = {};
+        read_store();
+    }
     if (!matches(base)) {
         diag::log("menu : NAMS.exe non reconnu, aucun réglage ajouté au menu");
         return false;

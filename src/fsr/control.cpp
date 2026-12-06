@@ -184,6 +184,11 @@ void on_present(ID3D12CommandQueue* queue) {
     jitter::set_phases(phases);
     jitter::next_frame();
 
+    // Un réglage changé depuis le launcher YP s'applique en cours de partie.
+    static unsigned frames = 0;
+    if (frames++ % 60 == 0) {
+        menu::refresh();
+    }
     fsr::set_sharpness(menu::sharpness());
 
     // Changement de version : nouveau contexte, sans images accumulées.

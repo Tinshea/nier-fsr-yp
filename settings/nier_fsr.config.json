@@ -5,12 +5,48 @@
   "store": { "path": "_internal/nier_fsr.json", "format": "json" },
   "settings": [
     {
-      "key": "debug_overlay",
-      "label": "FSR debug view",
+      "key": "fsr",
+      "label": "FSR",
+      "type": "bool",
+      "default": true,
+      "group": "graphics",
+      "description": "AMD FSR anti-aliasing and upscaling."
+    },
+    {
+      "key": "upscaler",
+      "label": "FSR version",
+      "type": "enum",
+      "default": "4",
+      "choices": [
+        { "value": "4", "label": "FSR 4" },
+        { "value": "3.1", "label": "FSR 3.1" }
+      ],
+      "group": "graphics",
+      "description": "FSR 3.1 costs less than FSR 4."
+    },
+    {
+      "key": "sharpness",
+      "label": "FSR sharpness",
+      "type": "enum",
+      "default": "50",
+      "choices": [
+        { "value": "0", "label": "0%" },
+        { "value": "25", "label": "25%" },
+        { "value": "50", "label": "50%" },
+        { "value": "75", "label": "75%" },
+        { "value": "100", "label": "100%" }
+      ],
+      "group": "graphics",
+      "description": "Detail sharpening applied by FSR."
+    },
+    {
+      "key": "frame_generation",
+      "label": "Frame generation",
       "type": "bool",
       "default": false,
+      "restart_required": true,
       "group": "graphics",
-      "description": "Test setting of the NieR FSR plugin. It does nothing visible yet."
+      "description": "FSR frame generation (experimental). Turning it on needs a game restart. Keep AFMF off."
     }
   ]
 }
