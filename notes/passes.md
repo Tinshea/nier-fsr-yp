@@ -203,3 +203,7 @@ Hors jeu : build propre, 16 tests (proxy_test réécrit : enveloppe, copie, redi
 Après le retrait de l'ancien chemin (camp, 2560x1440) : échelle NAMS 0,75 sans mode 161 FPS ; avec Quality, mode ignoré (journalisé) 158 FPS ; échelle 1, Quality, génération d'images 111 FPS (non interprété : à comparer à P0).
 Vérificateur d'AMD, FSR 3.1.4, échelle 1 : Quality 171 FPS (FSR 0,95 ms), Performance 189 FPS (0,75 ms), Quality + génération 133 FPS (1,07 ms) : aucun avertissement ni erreur. Un 4e lancement confirme par le journal « FSR : vérificateur AMD activé » (nouvelle ligne) : même résultat, aucun avertissement.
 Non vérifié : vue de débogage d'AMD, passes de calcul `3d6ebaa8` / `11e63974`, Balanced et Ultra Performance, FSR 4 avec vérificateur (refuse de tourner).
+
+## P2, vue de débogage d'AMD (2026-12-06)
+
+FSR 3.1.4, Quality, échelle 1, camp : `p2d_upscale_debug*.png` (à l'arrêt, en marchant). La vue (grille 3x3) s'affiche, sans « vue de débogage refusée » ni avertissement dans le journal. À l'arrêt le panneau de mouvement est quasi noir ; en marche, il dessine les contours des objets et la silhouette de 2B ; le panneau de profondeur montre la scène et 2B à la bonne place. Les panneaux ne sont pas étiquetés d'après la documentation d'AMD : lecture qualitative seulement. La capture en rotation n'a pas été regardée. `trial.ps1 -Views` prend maintenant aussi la vue en marche et en rotation.

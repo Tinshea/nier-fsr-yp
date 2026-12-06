@@ -64,6 +64,10 @@ try {
             Remove-Item -LiteralPath "$plug\nier_fsr_$f.flag"
             Start-Sleep 2
         }
+        # Vue de débogage d'AMD pendant un déplacement (mouvements, zones découvertes).
+        New-Item -ItemType File "$plug\nier_fsr_upscale_debug.flag" -Force | Out-Null
+        & $py $g "focus; hold w; sleep 900; shot $S/$($Name)_upscale_debug_marche.png full; sleep 400; release w; mouse 1500 0 1500; shot $S/$($Name)_upscale_debug_rotation.png full"
+        Remove-Item -LiteralPath "$plug\nier_fsr_upscale_debug.flag"
     }
     if ($Skip) {
         Add-Type -AssemblyName System.Drawing
