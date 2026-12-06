@@ -20,8 +20,8 @@ void container_checksum(const uint8_t* data, size_t size, uint8_t out[16]);
 bool scale_input_uv(const void* code, size_t size, float scale, const std::set<unsigned>& keep,
                     std::vector<uint8_t>& out, unsigned* changed = nullptr);
 
-// Vertex shader du masque d'ombres (`c23e3f4c4e25a4da`, DXIL) refait en HLSL : même sorties, mais le TEXCOORD0 lu
-// pour la profondeur est multiplié par `scale` ; le rayon de vue (TEXCOORD1) ne l'est pas.
-bool compile_shadow_mask_vertex(float scale, std::vector<uint8_t>& out);
+// Vertex shader du masque d'ombres (`c23e3f4c4e25a4da`, DXIL) refait : mêmes sorties, mais le TEXCOORD0 lu pour la
+// profondeur est divisé par `ratio` ; le rayon de vue (TEXCOORD1) ne l'est pas. Faux si ce ratio n'est pas précompilé.
+bool compile_shadow_mask_vertex(float ratio, std::vector<uint8_t>& out);
 
 }  // namespace capture::shader_patch

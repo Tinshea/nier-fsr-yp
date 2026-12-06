@@ -869,7 +869,7 @@ HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_G
         shader_patch::fingerprint(desc->VS.pShaderBytecode, desc->VS.BytecodeLength) == 0xc23e3f4c4e25a4daull) {
         // Masque d'ombres : le vertex shader porte les deux jeux de coordonnées.
         std::vector<uint8_t> vertex;
-        if (shader_patch::compile_shadow_mask_vertex(1.0f / region::ratio(), vertex)) {
+        if (shader_patch::compile_shadow_mask_vertex(region::ratio(), vertex)) {
             D3D12_GRAPHICS_PIPELINE_STATE_DESC replaced = *desc;
             replaced.VS = {vertex.data(), vertex.size()};
             ID3D12PipelineState* variant = nullptr;
@@ -884,7 +884,7 @@ HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_G
                           static_cast<unsigned>(made));
             }
         } else {
-            diag::log("P2 : masque d'ombres : compilation du vertex shader impossible");
+            diag::log("P2 : masque d'ombres : pas de vertex shader précompilé pour ce ratio");
         }
     }
     if (SUCCEEDED(result) && region::enabled() && desc && pipeline && *pipeline && desc->PS.pShaderBytecode) {

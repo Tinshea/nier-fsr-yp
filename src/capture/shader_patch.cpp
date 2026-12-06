@@ -1,12 +1,10 @@
 #include "capture/shader_patch.h"
 
-#include <windows.h>
-
-#include <d3dcompiler.h>
-
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+
+#include "capture/shadow_mask_vs.inc"
 
 namespace capture::shader_patch {
 namespace {
@@ -238,43 +236,16 @@ bool scale_input_uv(const void* code, size_t size, float scale, const std::set<u
     return true;
 }
 
-bool compile_shadow_mask_vertex(float scale, std::vector<uint8_t>& out) {
-    static const char kSource[] = R"HLSL(
-cbuffer SceneBuffer : register(b0) { float4 c[16]; };
-struct In { float4 p : POSITION; float2 uv : TEXCOORD0; };
-struct Out { float4 p : SV_Position; float2 uv : TEXCOORD0; float4 ray : TEXCOORD1; };
-Out main(In i) {
-  Out o;
-  o.p = float4(i.p.x * 2 + 1, i.p.y * 2 + 1, 1, i.p.w);
-  o.uv = i.uv * SCALE;
-  o.ray = float4(i.uv.x * 2 - 1, 1 - i.uv.y * 2, 1 / c[4].x, 1 / c[5].y);
-  return o;
-}
-)HLSL";
-    using CompileFn = HRESULT(WINAPI*)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO*, ID3DInclude*, LPCSTR, LPCSTR,
-                                       UINT, UINT, ID3DBlob**, ID3DBlob**);
-    const HMODULE library = LoadLibraryW(L"d3dcompiler_47.dll");
-    const auto compile = library ? reinterpret_cast<CompileFn>(GetProcAddress(library, "D3DCompile")) : nullptr;
-    if (!compile) {
-        return false;
+bool compile_shadow_mask_vertex(float ratio, std::vector<uint8_t>& out) {
+    // Versions DXIL précompilées (tools/dxbc/make_shadow_vs.py) : le pixel shader du jeu est en DXIL, et D3D12
+    // refuse de lui associer un vertex shader en modèle 5.
+    for (const auto& entry : kShadowVs) {
+        if (std::fabs(entry.ratio - ratio) < 0.005f) {
+            out.assign(entry.code, entry.code + entry.size);
+            return true;
+        }
     }
-    char value[32];
-    std::snprintf(value, sizeof(value), "%.9g", static_cast<double>(scale));
-    const D3D_SHADER_MACRO macros[] = {{"SCALE", value}, {nullptr, nullptr}};
-    ID3DBlob* code = nullptr;
-    ID3DBlob* errors = nullptr;
-    const HRESULT result = compile(kSource, sizeof(kSource) - 1, "masque_ombres_vs", macros, nullptr, "main", "vs_5_0", 0,
-                                   0, &code, &errors);
-    if (errors) {
-        errors->Release();
-    }
-    if (FAILED(result) || !code) {
-        return false;
-    }
-    out.assign(static_cast<const uint8_t*>(code->GetBufferPointer()),
-               static_cast<const uint8_t*>(code->GetBufferPointer()) + code->GetBufferSize());
-    code->Release();
-    return true;
+    return false;
 }
 
 }  // namespace capture::shader_patch
