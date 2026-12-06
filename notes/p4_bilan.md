@@ -1,0 +1,36 @@
+# Bilan de P4 (2026-12-06)
+
+P4 de `SPEC_AMD.md` : mouvements des objets. Détails et mesures : `passes.md` (sections P4), formule de décodage : `rendu.md`.
+
+## Ce qui est fait
+
+- **Passe de vitesse relevée avec Blur activé** (essai `p4v`) : caméra (PS `4f81d3c6`, passe 83) puis objets (VS `a4f4147b` + PS `f69e5874`, 25 dessins, passe 84) dans `T156` (RGBA8 1280x720), réduction (PS `c86748b9`, `T155` 640x360), puis application du flou (PS `4b724da8`, passe 88). Tout cela **avant** le bloom, donc avant FSR.
+- **Défaut de la vitesse du jeu** : le VS des objets ramène à zéro les déplacements négatifs et ceux sous un seuil (`add_sat`, `cb3[0].w` = 0,005) et étire les sommets (facteur 0,3). Résultat : 0 à 325 pixels hors neutre, tous du même signe.
+- **Retouches DXBC** (`shader_patch.cpp`, testées sur les vrais shaders, relues au désassemblage, 17 tests) : VS objets avec signe, sans seuil ni étirement ; PS caméra qui écrit le neutre (la cible ne contient alors que les objets) ; PS de flou dont le décalage devient nul (la scène ressort telle quelle).
+- **FSR lit la vitesse** (`upscaler.cpp`) : descripteur de la cible, transition d'état autour du calcul, échantillonnage au plus proche (pas bilinéaire) dans la zone de rendu réduite, `mouvement = objet` pour un pixel hors neutre (±1 octet) et caméra ailleurs. Envoyée à FSR sur 1500 images sur 1500 (essai `p4h`).
+- **Défaut de P2 trouvé et corrigé** : avec Blur activé, la passe de flou lisait l'écran sans tenir compte de la zone réduite, et l'image était cassée avec le mode FSR (coin haut gauche seul, reste noir). La passe est dans la liste de la zone réduite, aussi sans le drapeau P4.
+- **Activation** : `nier_fsr_p4.flag` présent au lancement (variantes de shaders créées à la création des pipelines) ; `nier_fsr_p4_pause.flag` (lu en cours de partie) n'envoie plus la vitesse à FSR sans rien retirer du reste, pour comparer dans un même lancement.
+- **Outils** : `trial.ps1 -P4`, `-Run`, `tools/trial/ghost.py` (netteté et recadrages).
+
+## Critères (SPEC) : état
+
+| Point / critère | État |
+|---|---|
+| 1. `Blur` ne commande que le flou de mouvement ; passe de vitesse sans l'option | **Non vérifié** : je n'ai pas cherché si l'option commande aussi la profondeur de champ, ni essayé de faire tourner la passe sans l'option. Constaté seulement : sans Blur il n'y a pas de passe de vitesse, avec Blur il y en a une. L'option est donc **requise**. L'aide du menu ne le dit pas encore. |
+| 2. Neutraliser le flou de mouvement, aucun flou visible | **Oui** : captures `p4h` et `p4r` sans flou de mouvement visible. |
+| 3. Décoder échelle et signe par calibration | **Partiel** : échelle lue dans les constantes du jeu (`cb3[0].y` = 10), signe déduit du shader (courante moins précédente, y vers le haut). **Pas de calibration par 2B qui court.** Voir `rendu.md`. |
+| 4. `mouvement = caméra + objet`, bilinéaire, zone réduite | **Partiel** : remplacement, pas addition (la cible ne contient plus la caméra) ; échantillonnage au plus proche ; zone réduite gérée, mais seul le cas Quality (1,5) est vu. Vitesse en demi-résolution : donnée du jeu, limite connue (bords d'objets à 0,5 pixel de la vitesse près). Saturation vers ±32 pixels en course. |
+| 5. Génération d'images reçoit les mêmes mouvements | **Par construction, non essayé** : le rappel de préparation reçoit la même texture de mouvements. Aucun lancement avec génération d'images. |
+| Moins de traînées sur 2B et les ennemis | **Non démontré** : mesure `p4r` non concluante (aucune tendance, aucune traînée visible dans les quatre états), pas de combat ni d'ennemi. |
+| Vue de débogage d'AMD cohérente | **Non fait.** |
+| Pas de flou de mouvement visible | **Oui.** |
+
+## Ouvert
+
+1. **Aucun gain montré.** Un essai valable demande un objet qui se déplace à l'écran (ennemi, machine du parc) et une séquence répétée à l'identique.
+2. **Blur requis dans le jeu** alors que l'utilisateur l'avait coupé à cause du flou. Pas de moyen trouvé de s'en passer.
+3. **FSR 4, génération d'images, combat, vue de débogage d'AMD** : non essayés avec la vitesse des objets.
+4. **Calibration** de l'échelle et du signe par 2B qui court (SPEC point 3) : non faite.
+5. **Aide du menu** : dire que Blur doit rester activé ; **réglage dans le menu** pour la vitesse des objets (aujourd'hui un fichier drapeau, lu au lancement).
+6. **Cause du 60 FPS** vu sur l'essai à l'image cassée : non établie (attribuée à l'image cassée, sans preuve).
+7. **Par défaut** : la vitesse des objets reste derrière `nier_fsr_p4.flag`. Je ne recommande pas de l'activer : gain non montré, et elle oblige à activer Blur.

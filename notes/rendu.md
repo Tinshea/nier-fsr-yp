@@ -106,3 +106,13 @@ comparant les images ; le plugin devra identifier l'emplacement exact sans cette
 - Vérifiée en jeu le 2026-12-05 (grotte) : profondeur correcte ; mouvements gris uniforme à l'arrêt et
   colorés quand la caméra tourne ; caméra connue sur 1500 images sur 1500 en jeu ; environ 160 FPS avec
   ou sans vue ; aucun plantage. Les objets animés n'ont que le mouvement dû à la caméra.
+
+## Vitesse des objets du jeu (P4, 2026-12-06)
+
+Cible `T156`, RGBA8 1280x720 (demi-résolution de la scène 2560x1440), seuls R et G servent ; effacée au neutre (octet 128). Écrite avec l'option `Blur` du jeu seulement, avant le bloom. Lue par la passe de flou (PS `4b724da8`) et, avec le drapeau P4, par le calcul de mouvements du plugin.
+
+- **Écriture (VS `a4f4147b`, constantes `cb3[0]` = 0,5 ; 10 ; 1 ; 0,005)** : `octet / 255 = 0,5 + 2 x 10 x d`, où `d` est la différence, en NDC, entre la position courante et la précédente du sommet (matrices courantes `cb0` et précédentes `cb3[1..4]`, monde précédent `cb9`), de signe « courante moins précédente », y vers le haut. Origine du jeu : seuil `0,005` et `saturate` (déplacements négatifs ramenés à zéro), étirement des sommets par 0,3 : supprimés par la variante du plugin.
+- **Décodage** : `d = (octet - 128) / 255 / 20`. Déplacement attendu par FSR (précédente moins courante), en pixels de la zone de rendu `W x H` : `(-d.x x W / 2, +d.y x H / 2)`. Un pas d'octet vaut environ 0,25 pixel en x sur 2560 ; plage environ ±32 pixels ; au-delà, le pixel est écrêté.
+- **Zone réduite (P2)** : la cible est dessinée dans la même fraction de son coin que la scène ; texel lu = `uv x taille de la cible / ratio`.
+- **Caméra** : le PS `4f81d3c6` (atténué par `(z/100)^2`) est neutralisé par le plugin, la cible ne contient alors que les objets ; un pixel est « objet » s'il s'écarte du neutre de plus d'un octet.
+- **Non vérifié** : le signe et l'échelle par calibration (2B qui court, caméra immobile), la précision aux bords d'objets en demi-résolution, les valeurs au-delà de ±32 pixels.

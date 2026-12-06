@@ -124,7 +124,7 @@ Work is organised in phases, each ending with a build, the tests, an in-game tri
 | **P1** | Render inventory: passes, shaders, constants, textures | Done, [`notes/passes.md`](notes/passes.md) |
 | **P2** | Reduced render region, FSR upscales it | Done, with open points, [`notes/p2_bilan.md`](notes/p2_bilan.md) |
 | **P3** | Reactive mask for transparent effects | Done, with open points: the mask is generated and costs 0.06 to 0.08 ms; on fireworks the bright area is about 12 % smaller and 25 % sharper with it, no visible difference by eye; AMD's checker reports no warning with it (FSR 3.1 Quality, park); FSR 4 accepts the mask at no measurable cost but no effect could be shown with it; smoke and frame generation not tried, [`notes/p3_bilan.md`](notes/p3_bilan.md) |
-| P4 | Motion vectors for objects, not only the camera | Not started |
+| **P4** | Motion vectors for objects, not only the camera | Done, with open points, [`notes/p4_bilan.md`](notes/p4_bilan.md): FSR receives the game's object velocity (corrected: sign kept, no threshold, no stretching) on every frame and the game's own motion blur is switched off; the image is intact and shows no motion blur; **no gain could be shown** (no visible trail on 2B with or without it) and it requires the game's `Blur` option; off by default, behind `nier_fsr_p4.flag` |
 | P5 | UI-free image for frame generation | Not started |
 | P6 | Final audit against AMD's checklist | Not started |
 
@@ -157,6 +157,7 @@ Work is organised in phases, each ending with a build, the tests, an in-game tri
 | `-Skip` | Skip shaders by fingerprint to find which pass causes an artifact |
 | `-Check`, `-Views` | AMD's debug checker and debug view |
 | `-P3` | Enable the reactive mask |
+| `-P4`, `-Run` | Enable the game's object velocity; run 2B in circles with it switched off and on |
 | `-AltTab` | Six minimise / restore cycles |
 
 [`tools/passes.py`](tools/passes.py) analyses the inventory dumps and [`tools/dump_to_png.py`](tools/dump_to_png.py) turns texture dumps into PNG, including the reactive mask.
