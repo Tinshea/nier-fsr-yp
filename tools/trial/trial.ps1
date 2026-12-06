@@ -41,8 +41,7 @@ try {
     if ($Check) { [IO.File]::WriteAllText((Join-Path $plug 'nier_fsr_debugcheck.flag'), '') }
     if ($P3) { [IO.File]::WriteAllText((Join-Path $plug 'nier_fsr_p3.flag'), '') }
     if ($P4) { [IO.File]::WriteAllText((Join-Path $plug 'nier_fsr_p4.flag'), '') }
-    if ($P5Async) { $P5 = [switch]$true; New-Item -ItemType File "$plug
-ier_fsr_p5_async.flag" -Force | Out-Null }
+    if ($P5Async) { $P5 = [switch]$true; New-Item -ItemType File "$plug\nier_fsr_p5_async.flag" -Force | Out-Null }
     if ($P5) { [IO.File]::WriteAllText((Join-Path $plug 'nier_fsr_p5.flag'), $P5Format) }
     if ($Passtime) { $Inventory = [switch]$true; New-Item -ItemType File "$plug\nier_fsr_passtime.flag" -Force | Out-Null }
     if ($Menu) { $Inventory = [switch]$true }
