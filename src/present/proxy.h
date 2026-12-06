@@ -22,6 +22,11 @@ bool candidate(HWND window, const DXGI_SWAP_CHAIN_DESC1& wanted);
 // Remplace la vraie swap chain `*chain` par l'enveloppe. Faux : `*chain` est inchangée.
 bool wrap(IDXGISwapChain1** chain, ID3D12CommandQueue* queue);
 
+// Génération d'images : le plein écran exclusif demandé par le jeu devient un plein écran sans bordure. En
+// exclusif, DXGI modifie la fenêtre depuis le thread d'affichage de FidelityFX et le jeu se fige quand on le
+// réduit. À régler avant wrap().
+void set_borderless(bool borderless);
+
 // Appelé après chaque ResizeBuffers du jeu sur la swap chain suivie.
 void set_resized_callback(void (*callback)(IDXGISwapChain*));
 

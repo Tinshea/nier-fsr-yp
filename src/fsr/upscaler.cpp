@@ -308,6 +308,11 @@ bool create_sized(Sized& current, Sized& retired, UINT width, UINT height, UINT 
     create.maxRenderSize = {width, height};
     create.maxUpscaleSize = {out_width, out_height};
     create.fpMessage = &ffx_message;
+    // Vérificateur d'AMD, tant que nier_fsr_debugcheck.flag existe. FSR 4 refuse ensuite de tourner : 3.1 seulement.
+    if (g_major < 4 &&
+        GetFileAttributesW((diag::directory() + L"nier_fsr_debugcheck.flag").c_str()) != INVALID_FILE_ATTRIBUTES) {
+        create.flags |= FFX_UPSCALE_ENABLE_DEBUG_CHECKING;
+    }
     const char* version = "par défaut";
     ffxOverrideVersion override{};
     override.header.type = FFX_API_DESC_TYPE_OVERRIDE_VERSION;

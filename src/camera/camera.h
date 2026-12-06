@@ -34,6 +34,10 @@ struct Motion {
     float near_plane;
     float far_plane;
     float fov_y;      // radians
+    float position[3];  // dans le monde
+    float right[3];     // axes de la caméra, dans le monde
+    float up[3];
+    float forward[3];
     bool continuous;  // faux : image précédente inconnue ou changement de plan, `reprojection` à ignorer
 };
 

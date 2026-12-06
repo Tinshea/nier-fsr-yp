@@ -104,6 +104,8 @@ int main(int argc, char** argv) {
             camera.far_plane = 10000;
             camera.fov_y = 0.8f;
             camera.continuous = true;
+            camera.right[0] = camera.up[1] = 1;
+            camera.forward[2] = -1;
             framegen::prepare({list.Get(), depth.Get(), motion.Get(), 640, 360, 0.25f, -0.25f, camera, 8.0f, reset});
         }
         const HRESULT closed = list->Close();
@@ -158,6 +160,7 @@ int main(int argc, char** argv) {
         CHECK(frame(true, false));
     }
     CHECK(framegen::take_generated() >= 9);
+    std::printf("attentes servies : %u\n", framegen::take_waits());
 
     framegen::set_enabled(false);
     CHECK(frame(true, false));

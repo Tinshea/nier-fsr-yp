@@ -177,6 +177,14 @@ bool recording_motion(Motion& out) {
     out.near_plane = p[11] / p[10];
     out.far_plane = std::fabs(p[10] + 1) > 1e-7f ? p[11] / (p[10] + 1) : 1e7f;
     out.fov_y = 2 * std::atan(1 / p[5]);
+    // Lignes de la vue : droite, haut, arrière (la projection regarde vers -z). Position : -transposée * translation.
+    const float* v = g_pending.view;
+    for (int axis = 0; axis < 3; ++axis) {
+        out.right[axis] = v[axis];
+        out.up[axis] = v[4 + axis];
+        out.forward[axis] = -v[8 + axis];
+        out.position[axis] = -(v[axis] * v[3] + v[4 + axis] * v[7] + v[8 + axis] * v[11]);
+    }
     out.continuous = g_has_current && !is_cut(g_pending, g_current) &&
                      reprojection(g_pending, g_current, out.reprojection);
     return true;

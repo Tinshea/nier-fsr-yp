@@ -197,3 +197,31 @@ Utilisateur : flou « à mort » en bougeant, saccades (0,75x + génération).
   `Blur On`, `Anti-Aliasing SMAA`, `FidelityFX CAS On` (en plus de la netteté FSR). Effet de `Blur Off` non vérifié.
 - Saccades (camp, immobile et course) : 0 à-coup hors chargements ; combat non mesuré. Le journal note
   désormais les à-coups toutes les 10 s (intervalle entre présentations du jeu, pas les images affichées).
+
+## Génération d'images : mise en conformité avec la documentation AMD (SDK 1.1.4)
+
+Sources : `docs/techniques/` du dépôt GPUOpen (swap chain, frame interpolation, upscaler, guide combiné).
+
+Corrigé :
+- `PrepareCameraInfo` (position et axes de la caméra) n'était pas fourni ; obligatoire depuis 3.1.4.
+- Ordre : réglage de l'image puis préparation (même numéro) ; le numéro avance de 1 par présentation.
+- Verrou gardé pendant la présentation (contextes FidelityFX non réentrants entre threads).
+- `MakeWindowAssociation(DXGI_MWA_NO_WINDOW_CHANGES)` sur la fabrique de la swap chain, comme l'exemple.
+- Fonction d'attente (`WAITCALLBACK`) : traite les messages envoyés à la fenêtre.
+- **Blocage à la réduction** : le jeu demande le plein écran exclusif ; `Present` y attend sans la fonction
+  d'attente (`compositionFenceCPU`) pendant que DXGI modifie la fenêtre depuis le thread d'AMD. Avec la
+  génération, l'enveloppe remplace l'exclusif par un plein écran sans bordure. Essais : 2 x 6 réductions
+  sans blocage, génération active (1492 à 1500 images intercalées sur 1500), fermeture propre.
+
+Vérificateur d'AMD : fichier `plugins
+ier_fsr_debugcheck.flag` (génération et FSR 3.1 ; avec FSR 4 le
+drapeau fait refuser l'agrandissement). Aucune alerte sur le test hors jeu ni en jeu avec FSR 3.1.
+`nier_fsr_fgonly.flag` n'affiche que les images générées.
+
+Écarts restants avec la documentation :
+- vecteurs de mouvement de la caméra seule (AMD : tous les objets) ;
+- pas de masque réactif ni de masque transparence/composition ;
+- interface du jeu interpolée avec l'image (AMD : la traiter à part) ;
+- en agrandissement, FSR passe sur l'image finale, après les effets et avec l'interface (AMD : avant).
+
+Non essayé : combat, cinématiques, changement de mode d'écran dans les options avec génération.

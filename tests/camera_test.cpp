@@ -44,6 +44,9 @@ int main() {
         CHECK(camera::recording_motion(motion) && !motion.continuous);
         CHECK(std::fabs(motion.near_plane - 0.1f) < 1e-3f && motion.far_plane > 1000);
         CHECK(std::fabs(motion.fov_y - 2 * std::atan(1 / 2.1448f)) < 1e-4f);
+        // Vue de make_block : caméra en (0, 2, 5), qui regarde vers -z.
+        CHECK(motion.position[0] == 0 && motion.position[1] == 2 && motion.position[2] == 5);
+        CHECK(motion.right[0] == 1 && motion.up[1] == 1 && motion.forward[2] == -1);
         camera::end_frame();
         camera::submit(make_block(0.5f));
         CHECK(camera::recording_motion(motion) && motion.continuous);

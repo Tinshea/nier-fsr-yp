@@ -164,7 +164,8 @@ void on_present(ID3D12CommandQueue* queue) {
         presents = launched = 0;
         const unsigned generated = framegen::take_generated();
         if (generated) {
-            diag::log("génération d'images : %u images intercalées sur les 1500 dernières", generated);
+            diag::log("génération d'images : %u images intercalées sur les 1500 dernières (%u attentes)", generated,
+                      framegen::take_waits());
         }
         const mip_bias::Counts textures = mip_bias::counts();
         if (textures.samplers || textures.static_samplers) {

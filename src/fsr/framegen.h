@@ -8,6 +8,7 @@
 #include <d3d12.h>
 #include <dxgi1_6.h>
 
+#include <mutex>
 #include <string>
 
 #include "fsr/upscaler.h"
@@ -31,11 +32,15 @@ void set_enabled(bool enabled);
 // tas de descripteurs, le pipeline et la signature racine de calcul.
 void prepare(const fsr::Prepared& inputs);
 
-// Juste avant chaque présentation du jeu.
-void present();
+// Juste avant chaque présentation du jeu. Le verrou rendu se garde pendant la présentation : AMD interdit de
+// préparer une image pendant qu'une autre est présentée.
+std::unique_lock<std::recursive_mutex> present();
 
 // Images pour lesquelles la génération a été demandée depuis le dernier appel.
 unsigned take_generated();
+
+// Appels de la fonction d'attente depuis le dernier appel (0 : FidelityFX ne l'utilise pas).
+unsigned take_waits();
 
 // Coupe la génération, attend l'affichage en cours et libère le contexte. La swap chain doit être libérée
 // par son propriétaire avant release_swap_chain().

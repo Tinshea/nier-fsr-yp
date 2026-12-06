@@ -54,8 +54,8 @@ constexpr Setting kSettings[kOurRows] = {
     {"nier_sharpness", "FSR Sharpness", "Detail sharpening applied by FSR.",
      "Renforcement des détails appliqué par FSR.", R"(["0%", "25%", "50%", "75%", "100%"])", 5, 2},
     {"nier_fg", "Frame Generation",
-     "Experimental: freezes the game on Alt+Tab. Needs a restart. Keep AFMF off.",
-     "Expérimental : fige le jeu si on le réduit (Alt+Tab). Demande un redémarrage. Laisser AFMF coupé.", nullptr, 2, 1},
+     "FSR frame generation (experimental). Needs a restart. Keep AFMF off.",
+     "Génération d'images FSR (expérimental). Demande un redémarrage. Laisser AFMF coupé.", nullptr, 2, 1},
 };
 // Dernière ligne de la page : l'« Échelle de rendu » de NAMS elle-même (qualité de l'agrandissement FSR).
 constexpr std::size_t kRenderScaleRow = 0x8048d0;

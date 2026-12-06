@@ -364,6 +364,38 @@ void upscale_current(IDXGISwapChain4* real_chain) {
     }
 }
 
+bool g_borderless = false;
+
+// La fenêtre couvre l'écran sans bordure, ou reprend son style et sa place.
+struct Windowed {
+    LONG_PTR style = 0;
+    RECT rect{};
+    bool full = false;
+};
+Windowed g_window_state;
+
+void set_window_full(HWND window, bool full) {
+    if (full == g_window_state.full) {
+        return;
+    }
+    MONITORINFO monitor{};
+    monitor.cbSize = sizeof(monitor);
+    if (!window || !GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor)) {
+        return;
+    }
+    if (full) {
+        g_window_state.style = GetWindowLongPtrW(window, GWL_STYLE);
+        GetWindowRect(window, &g_window_state.rect);
+        SetWindowLongPtrW(window, GWL_STYLE, (g_window_state.style & ~WS_OVERLAPPEDWINDOW) | WS_POPUP);
+    } else {
+        SetWindowLongPtrW(window, GWL_STYLE, g_window_state.style);
+    }
+    g_window_state.full = full;
+    const RECT& to = full ? monitor.rcMonitor : g_window_state.rect;
+    SetWindowPos(window, HWND_TOP, to.left, to.top, to.right - to.left, to.bottom - to.top,
+                 SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+}
+
 // La swap chain que voit le jeu. La vraie reste intacte : les surcouches (Steam, pilote) qui s'y
 // accrochent continuent de voir les vrais tampons, à la taille de la fenêtre.
 class Wrapper final : public IDXGISwapChain4 {
@@ -432,13 +464,36 @@ public:
         return real_->GetBuffer(index, riid, buffer);
     }
     HRESULT STDMETHODCALLTYPE SetFullscreenState(BOOL fullscreen, IDXGIOutput* output) override {
-        return real_->SetFullscreenState(fullscreen, output);
+        diag::log("plein écran demandé par le jeu : %s%s", fullscreen ? "oui" : "non",
+                  g_borderless ? " (remplacé par sans bordure)" : "");
+        if (!g_borderless) {
+            return real_->SetFullscreenState(fullscreen, output);
+        }
+        HWND window = nullptr;
+        real_->GetHwnd(&window);
+        set_window_full(window, fullscreen != FALSE);
+        return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetFullscreenState(BOOL* fullscreen, IDXGIOutput** output) override {
-        return real_->GetFullscreenState(fullscreen, output);
+        if (!g_borderless) {
+            return real_->GetFullscreenState(fullscreen, output);
+        }
+        if (fullscreen) {
+            *fullscreen = g_window_state.full;
+        }
+        if (output) {
+            *output = nullptr;
+            if (g_window_state.full) {
+                real_->GetContainingOutput(output);
+            }
+        }
+        return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetDesc(DXGI_SWAP_CHAIN_DESC* desc) override {
         const HRESULT result = real_->GetDesc(desc);
+        if (SUCCEEDED(result) && g_borderless) {
+            desc->Windowed = !g_window_state.full;
+        }
         const std::lock_guard lock(g_mutex);
         if (SUCCEEDED(result) && owns()) {
             desc->BufferDesc.Width = g_render_width;
@@ -470,7 +525,11 @@ public:
         return result;
     }
     HRESULT STDMETHODCALLTYPE GetFullscreenDesc(DXGI_SWAP_CHAIN_FULLSCREEN_DESC* desc) override {
-        return real_->GetFullscreenDesc(desc);
+        const HRESULT result = real_->GetFullscreenDesc(desc);
+        if (SUCCEEDED(result) && g_borderless) {
+            desc->Windowed = !g_window_state.full;
+        }
+        return result;
     }
     HRESULT STDMETHODCALLTYPE GetHwnd(HWND* window) override { return real_->GetHwnd(window); }
     HRESULT STDMETHODCALLTYPE GetCoreWindow(REFIID riid, void** window) override {
@@ -635,6 +694,8 @@ bool wrap(IDXGISwapChain1** chain, ID3D12CommandQueue* queue) {
     g_owner = wrapper;
     return true;
 }
+
+void set_borderless(bool borderless) { g_borderless = borderless; }
 
 void set_resized_callback(void (*callback)(IDXGISwapChain*)) { g_resized = callback; }
 

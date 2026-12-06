@@ -14,7 +14,25 @@
 namespace framegen {
 namespace {
 
-std::mutex g_mutex;
+// FidelityFX appelle cette fonction pendant qu'il attend son thread d'affichage. Quand la fenêtre perd ou
+// retrouve le premier plan, DXGI la modifie depuis ce thread et attend une réponse du thread de la fenêtre :
+// sans lui répondre ici, les deux s'attendent et le jeu se fige.
+std::atomic<HWND> g_window{nullptr};
+std::atomic<unsigned> g_waits{0};
+
+int32_t answer_window(wchar_t*, uint64_t) {
+    ++g_waits;
+    const HWND window = g_window;
+    if (window && GetWindowThreadProcessId(window, nullptr) == GetCurrentThreadId()) {
+        MSG message;  // traite les messages envoyés par d'autres threads, sans toucher à la file du jeu
+        PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+    }
+    SwitchToThread();
+    return 0;
+}
+
+// Récursif : pendant la présentation, la fenêtre peut traiter un message qui revient jusqu'ici.
+std::recursive_mutex g_mutex;
 std::wstring g_library;
 ffxFunctions g_ffx{};
 ffxContext g_swap_context = nullptr;
@@ -24,8 +42,8 @@ ID3D12Device* g_device = nullptr;
 UINT g_width = 0;
 UINT g_height = 0;
 uint64_t g_frame = 0;
-bool g_prepared = false;
-bool g_running = false;
+bool g_configured = false;  // réglage de l'image en cours déjà envoyé
+bool g_wanted = false;      // génération demandée pour cette image
 bool g_failed = false;
 std::atomic<bool> g_enabled{false};
 std::atomic<unsigned> g_generated{0};
@@ -56,6 +74,13 @@ void configure(bool enabled) {
     desc.frameGenerationCallbackUserContext = &g_context;
     desc.frameGenerationEnabled = enabled;
     desc.generationRect = {0, 0, static_cast<int32_t>(g_width), static_cast<int32_t>(g_height)};
+    // Diagnostic : le fichier nier_fsr_fgonly.flag n'affiche que les images générées, pour les voir.
+    static unsigned polls = 0;
+    static bool only = false;
+    if (polls++ % 60 == 0) {
+        only = GetFileAttributesW((diag::directory() + L"nier_fsr_fgonly.flag").c_str()) != INVALID_FILE_ATTRIBUTES;
+    }
+    desc.onlyPresentGenerated = only;
     desc.frameID = g_frame;
     const ffxReturnCode_t code = g_ffx.Configure(&g_context, &desc.header);
     if (code != FFX_API_RETURN_OK && !g_failed) {
@@ -78,7 +103,18 @@ void destroy_context() {
         wait_for_presents();
         g_ffx.DestroyContext(&g_context, nullptr);
         g_context = nullptr;
-        g_running = false;
+    }
+}
+
+// Vérificateur d'AMD, tant que nier_fsr_debugcheck.flag existe : il signale les entrées incorrectes.
+int g_messages = 0;
+
+void ffx_message(uint32_t type, const wchar_t* message) {
+    if (g_messages < 20 && message) {
+        ++g_messages;
+        char utf8[512] = {};
+        WideCharToMultiByte(CP_UTF8, 0, message, -1, utf8, sizeof(utf8) - 1, nullptr, nullptr);
+        diag::log("génération d'images, %s : %s", type == FFX_API_MESSAGE_TYPE_ERROR ? "erreur" : "avertissement", utf8);
     }
 }
 
@@ -98,6 +134,11 @@ bool create_context(UINT render_width, UINT render_height, UINT width, UINT heig
     desc.displaySize = {width, height};
     desc.maxRenderSize = {width, height};
     desc.backBufferFormat = FFX_API_SURFACE_FORMAT_R8G8B8A8_UNORM;
+    const bool checked = GetFileAttributesW((diag::directory() + L"nier_fsr_debugcheck.flag").c_str()) !=
+                         INVALID_FILE_ATTRIBUTES;
+    if (checked) {
+        desc.flags |= FFX_FRAMEGENERATION_ENABLE_DEBUG_CHECKING;
+    }
     const ffxReturnCode_t code = g_ffx.CreateContext(&g_context, &desc.header, nullptr);
     if (code != FFX_API_RETURN_OK) {
         g_context = nullptr;
@@ -106,6 +147,13 @@ bool create_context(UINT render_width, UINT render_height, UINT width, UINT heig
         return false;
     }
     diag::log("génération d'images : contexte %ux%u (scène %ux%u)", width, height, render_width, render_height);
+    if (checked) {
+        ffxConfigureDescGlobalDebug1 debug{};
+        debug.header.type = FFX_API_CONFIGURE_DESC_TYPE_GLOBALDEBUG1;
+        debug.fpMessage = &ffx_message;
+        debug.debugLevel = 1;
+        diag::log("génération d'images : vérificateur AMD activé (0x%08X)", g_ffx.Configure(&g_context, &debug.header));
+    }
     return true;
 }
 
@@ -144,6 +192,21 @@ bool create_swap_chain(IDXGIFactory* factory, ID3D12CommandQueue* queue, HWND wi
         return false;
     }
     g_chain = created;
+    g_window = window;
+    // Comme dans l'exemple d'AMD : DXGI ne réagit pas lui-même à Alt+Entrée ni aux changements de la fenêtre.
+    IDXGIFactory* parent = nullptr;
+    if (SUCCEEDED(created->GetParent(IID_PPV_ARGS(&parent)))) {
+        parent->MakeWindowAssociation(window, DXGI_MWA_NO_WINDOW_CHANGES);
+        parent->Release();
+    }
+    ffxConfigureDescFrameGenerationSwapChainKeyValueDX12 wait{};
+    wait.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_KEYVALUE_DX12;
+    wait.key = FFX_API_CONFIGURE_FG_SWAPCHAIN_KEY_WAITCALLBACK;
+    wait.ptr = reinterpret_cast<void*>(&answer_window);
+    const ffxReturnCode_t callback = g_ffx.Configure(&g_swap_context, &wait.header);
+    if (callback != FFX_API_RETURN_OK) {
+        diag::log("génération d'images : fonction d'attente refusée (0x%08X)", callback);
+    }
     g_failed = false;
     g_frame = 0;
     *chain = created;
@@ -162,6 +225,11 @@ void prepare(const fsr::Prepared& in) {
         chain.Height < in.height || !create_context(in.width, in.height, chain.Width, chain.Height)) {
         return;
     }
+    // Ordre demandé par AMD : régler l'image (même numéro) avant de la préparer.
+    // Un changement de plan ne s'interpole pas.
+    g_wanted = !in.reset && in.camera.continuous;
+    configure(g_wanted);
+    g_configured = true;
     ffxDispatchDescFrameGenerationPrepare desc{};
     desc.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION_PREPARE;
     desc.frameID = g_frame;
@@ -176,37 +244,46 @@ void prepare(const fsr::Prepared& in) {
     desc.viewSpaceToMetersFactor = 1;
     desc.depth = ffxApiGetResourceDX12(in.depth, FFX_API_RESOURCE_STATE_COMPUTE_READ);
     desc.motionVectors = ffxApiGetResourceDX12(in.motion, FFX_API_RESOURCE_STATE_COMPUTE_READ);
+    ffxDispatchDescFrameGenerationPrepareCameraInfo view{};
+    view.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION_PREPARE_CAMERAINFO;
+    for (int axis = 0; axis < 3; ++axis) {
+        view.cameraPosition[axis] = in.camera.position[axis];
+        view.cameraRight[axis] = in.camera.right[axis];
+        view.cameraUp[axis] = in.camera.up[axis];
+        view.cameraForward[axis] = in.camera.forward[axis];
+    }
+    desc.header.pNext = reinterpret_cast<ffxApiHeader*>(&view.header);
     const ffxReturnCode_t code = g_ffx.Dispatch(&g_context, &desc.header);
     if (code != FFX_API_RETURN_OK) {
         g_failed = true;
         diag::log("génération d'images : préparation refusée (0x%08X)", code);
-        return;
     }
-    // Un changement de plan ne s'interpole pas.
-    g_prepared = !in.reset && in.camera.continuous;
 }
 
-void present() {
-    const std::lock_guard lock(g_mutex);
-    if (!g_context) {
-        return;
+std::unique_lock<std::recursive_mutex> present() {
+    std::unique_lock lock(g_mutex);
+    if (!g_swap_context) {
+        return {};
     }
-    // Image sans scène préparée (menus, chargements) : affichée telle quelle.
-    DXGI_SWAP_CHAIN_DESC1 chain{};
-    const bool enabled = g_enabled && g_prepared && !g_failed && SUCCEEDED(g_chain->GetDesc1(&chain)) &&
-                         chain.Width == g_width && chain.Height == g_height;
-    configure(enabled);
-    if (enabled) {
-        ++g_generated;
+    if (g_context) {
+        // Image sans scène préparée (menus, chargements) : affichée telle quelle.
+        if (!g_configured) {
+            g_wanted = false;
+            configure(false);
+        }
+        if (g_wanted && !g_failed) {
+            ++g_generated;
+        }
     }
-    if (enabled != g_running) {
-        g_running = enabled;
-    }
-    g_prepared = false;
-    ++g_frame;
+    g_configured = false;
+    g_wanted = false;
+    ++g_frame;  // doit avancer d'exactement 1 par image
+    return lock;
 }
 
 unsigned take_generated() { return g_generated.exchange(0); }
+
+unsigned take_waits() { return g_waits.exchange(0); }
 
 void stop() {
     const std::lock_guard lock(g_mutex);

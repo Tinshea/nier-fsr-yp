@@ -196,22 +196,24 @@ void keep_window_visible(IDXGISwapChain* chain) {
 }
 
 HRESULT STDMETHODCALLTYPE present_hook(IDXGISwapChain* chain, UINT interval, UINT flags) {
+    std::unique_lock<std::recursive_mutex> generating;
     if ((flags & DXGI_PRESENT_TEST) == 0) {
         count_frame(chain);
         capture::on_present(chain);
-        framegen::present();
         keep_window_visible(chain);
+        generating = framegen::present();
     }
     return original_of<PresentFn>(chain, slot::kSwapChainPresent)(chain, interval, flags);
 }
 
 HRESULT STDMETHODCALLTYPE present1_hook(IDXGISwapChain1* chain, UINT interval, UINT flags,
                                         const DXGI_PRESENT_PARAMETERS* parameters) {
+    std::unique_lock<std::recursive_mutex> generating;
     if ((flags & DXGI_PRESENT_TEST) == 0) {
         count_frame(chain);
         capture::on_present(chain);
-        framegen::present();
         keep_window_visible(chain);
+        generating = framegen::present();
     }
     return original_of<Present1Fn>(chain, slot::kSwapChainPresent1)(chain, interval, flags, parameters);
 }
@@ -288,6 +290,7 @@ HRESULT STDMETHODCALLTYPE create_swap_chain_for_hwnd_hook(IDXGIFactory2* factory
     }
     const HRESULT result = generating ? S_OK : create(factory, device, window, desc, fullscreen, output, chain);
     if ((wrapped || generating) && SUCCEEDED(result) && chain != nullptr && *chain != nullptr) {
+        proxy::set_borderless(generating);
         proxy::wrap(chain, queue);
     }
     if (queue) {
