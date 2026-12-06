@@ -165,3 +165,19 @@ Essais en jeu au ratio 2 (FSR 4, génération coupée, camp de la Résistance), 
 - Brouillard volumétrique (`e82de664`) corrigé de la même façon que l'occlusion (immédiats scalaires ±2 compris) : **le rectangle a disparu** (capture p2r_2g, 144 FPS).
 
 Non vérifié : autres ratios, FSR 3.1, génération d'images, mouvement, autres lieux, passes de calcul `3d6ebaa8` / `11e63974` (pas corrigées, pas d'effet visible dans le camp), bords de la zone, réglage du menu, vérificateur d'AMD.
+
+## P2, étape 3 : autres ratios et FSR 3.1 (2026-12-06)
+
+Camp de la Résistance, 2560x1440, génération d'images coupée, zone réduite, un lancement par ligne, 10 s à l'arrêt. Référence : 111 FPS en natif avec les mêmes réglages.
+
+| ratio | FSR | FPS | coût FSR | captures |
+|---|---|---|---|---|
+| 1,5 | 4 | 137 | 2,41 ms | p2r_15 |
+| 1,7 | 4 | 142 | 2,36 ms | p2r_17 |
+| 2,0 | 4 | 144 | 2,33 ms | p2r_2g |
+| 3,0 | 4 | 155 | 2,27 ms | p2r_3 |
+| 2,0 | 3.1 | 192 | 0,63 ms | p2r_2_fsr31 |
+
+Aucun plantage, image entière et en place, plus de zone sombre, sauvegardes et réglages identiques à chaque lancement. Constat : le coût de FSR 4 (≈2,3 ms) varie peu avec le ratio, FSR 3.1 coûte environ quatre fois moins.
+
+Non vérifié : mouvement et netteté en déplacement, autres lieux, génération d'images, bords de la zone, comparaison fine d'image avec P0 (une seule capture fixe par ligne).
