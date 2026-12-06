@@ -1,4 +1,4 @@
-﻿param([string]$Name, [string]$Scale = '0.6667', [string]$Fsr4 = 'true', [int]$Sharp = 2, [string]$Fg = 'false', [switch]$AltTab, [switch]$Move, [switch]$Views, [switch]$Inventory, [switch]$P4, [switch]$Run, [switch]$Bench, [string]$Region = '', [string]$Skip = '', [string]$Mode = '', [switch]$Check, [switch]$Passtime, [switch]$P3, [int]$Slot = 0, [string]$Script = '', [switch]$Park, [switch]$Toggle)
+﻿param([string]$Name, [string]$Scale = '0.6667', [string]$Fsr4 = 'true', [int]$Sharp = 2, [string]$Fg = 'false', [switch]$AltTab, [switch]$Move, [switch]$Views, [switch]$Inventory, [switch]$Menu, [switch]$P5, [switch]$P4, [switch]$Run, [switch]$Bench, [string]$Region = '', [string]$Skip = '', [string]$Mode = '', [switch]$Check, [switch]$Passtime, [switch]$P3, [int]$Slot = 0, [string]$Script = '', [switch]$Park, [switch]$Toggle)
 # Lance le jeu, charge la partie (camp de la Résistance), capture (et relève des images), puis ferme et restaure.
 # Les sauvegardes sont copiées avant et comparées après. Mesures et journal : out\<Name>.txt et .log.
 # -Views : captures des vues de débogage d'AMD (fichiers drapeaux), une par une.
@@ -8,6 +8,7 @@
 # -Skip "a;b c;d" : recherche de cause P2 (avec -Region) : ignore tour à tour des groupes de shaders (débuts d'empreinte) et mesure la luminance des quatre quarts d'écran.
 # -Passtime : comme -Inventory, avec le temps GPU par passe (nier_fsr_passtime_N.txt, dans out\<Name>\).
 # -Inventory : inventaire des passes à l'arrêt, après rotation et en courant ; fichiers dans out\<Name>\.
+# -Menu : inventaire des passes en jeu, puis avec le menu pause ouvert (touche Échap, refermé ensuite), pour repérer l'interface (P5).
 if (Get-Process NAMS -ErrorAction SilentlyContinue) { "JEU OUVERT : arrêt"; exit 1 }
 $S = Join-Path $PSScriptRoot "out"; New-Item -ItemType Directory -Force $S | Out-Null
 $bins = 'D:\Download\YoRHa Protocol Launcher (Windows) 772 4.0.1 2026-11-23T12-07Z uhO0pkPVW\YoRHa Protocol Launcher\assets\bins'
@@ -40,7 +41,9 @@ try {
     if ($Check) { [IO.File]::WriteAllText((Join-Path $plug 'nier_fsr_debugcheck.flag'), '') }
     if ($P3) { [IO.File]::WriteAllText((Join-Path $plug 'nier_fsr_p3.flag'), '') }
     if ($P4) { [IO.File]::WriteAllText((Join-Path $plug 'nier_fsr_p4.flag'), '') }
+    if ($P5) { [IO.File]::WriteAllText((Join-Path $plug 'nier_fsr_p5.flag'), '') }
     if ($Passtime) { $Inventory = [switch]$true; New-Item -ItemType File "$plug\nier_fsr_passtime.flag" -Force | Out-Null }
+    if ($Menu) { $Inventory = [switch]$true }
     if ($Inventory -or $Skip) { New-Item -ItemType File "$plug\nier_fsr_inventory.flag" -Force | Out-Null }
     Start-Process (Join-Path ([Environment]::GetFolderPath('Desktop')) 'NieR Automata (YoRHa Protocol).lnk')
     Start-Sleep 65
@@ -132,7 +135,12 @@ try {
         }
         [IO.File]::WriteAllText((Join-Path $plug 'nier_fsr_p2skip.txt'), '', $utf8)
     }
-    if ($Inventory) {
+    if ($Menu) {
+        # Relevé 1 en jeu, relevé 2 avec le menu pause ouvert ; on ne choisit rien dans le menu et on le referme.
+        & $py $g "focus; flag $plug; sleep 8000"
+        & $py $g "focus; tap esc; sleep 3000; shot $S/$($Name)_menu.png full; flag $plug; sleep 8000; shot $S/$($Name)_menu2.png full"
+        & $py $g "focus; tap esc; sleep 2000; shot $S/$($Name)_ferme.png full"
+    } elseif ($Inventory) {
         # Un relevé par point de vue. Le plugin supprime le drapeau quand il le prend.
         & $py $g "focus; flag $plug; sleep 8000"
         & $py $g "focus; mouse 700 0 800; sleep 2000; shot $S/$($Name)_vue2.png full; flag $plug; sleep 8000"

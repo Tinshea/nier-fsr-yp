@@ -42,6 +42,16 @@ unsigned take_generated();
 // Appels de la fonction d'attente depuis le dernier appel (0 : FidelityFX ne l'utilise pas).
 unsigned take_waits();
 
+// P5 : image sans interface (méthode « HUDLess » d'AMD), seulement si nier_fsr_p5.flag existe au lancement.
+// Vrai si une texture est prête à recevoir la copie (génération active, contexte créé).
+bool hudless_wanted();
+// Copie `image` (même taille et même format que la texture : R11G11B10F à la taille d'affichage, dans l'état
+// `state`) dans la texture du plugin, sur la command list du jeu. Ne prend aucun verrou : le crochet qui l'appelle
+// tourne aussi sur les threads de FidelityFX. Faux : rien n'a été copié.
+bool capture_hudless(ID3D12GraphicsCommandList* list, ID3D12Resource* image, D3D12_RESOURCE_STATES state);
+// Images où la texture a été transmise à FidelityFX depuis le dernier appel.
+unsigned take_hudless_passed();
+
 // Coupe la génération, attend l'affichage en cours et libère le contexte. La swap chain doit être libérée
 // par son propriétaire avant release_swap_chain().
 void stop();

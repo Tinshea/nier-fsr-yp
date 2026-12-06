@@ -19,7 +19,9 @@ void on_velocity(const void* list, const void* target);
 void on_draw(ID3D12GraphicsCommandList* list, const ID3D12PipelineState* pipeline);
 void on_barriers(const void* list, UINT count, const D3D12_RESOURCE_BARRIER* barriers);
 // Le jeu va brancher une seule cible, décrite par `target`. À appeler avant de transmettre l'appel.
-void on_targets(ID3D12GraphicsCommandList* list, const D3D12_RESOURCE_DESC& target, bool has_depth);
+// `resource` est cette cible, `backbuffer` vrai si c'est une image de la swap chain (P5 : interface).
+void on_targets(ID3D12GraphicsCommandList* list, const D3D12_RESOURCE_DESC& target, bool has_depth,
+                const void* resource, bool backbuffer);
 void on_present(ID3D12CommandQueue* queue);
 
 }  // namespace fsr_control

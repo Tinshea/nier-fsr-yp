@@ -633,15 +633,19 @@ void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT co
     // Avant de passer à la suite : FSR s'exécute quand le jeu quitte la scène pour le bloom.
     if (count == 1 && targets) {
         D3D12_RESOURCE_DESC target{};
+        const void* target_resource = nullptr;
+        bool backbuffer = false;
         {
             const void* color = view_resource(targets[0]);
             const std::shared_lock lock(g_registry_mutex);
             const auto found = g_resources.find(color);
             if (found != g_resources.end()) {
                 target = found->second.desc;
+                target_resource = color;
+                backbuffer = found->second.name.rfind("BACKBUFFER", 0) == 0;
             }
         }
-        fsr_control::on_targets(self, target, depth != nullptr);
+        fsr_control::on_targets(self, target, depth != nullptr, target_resource, backbuffer);
         // P3 : pendant un relevé, le masque généré et la scène copiée partent aussi vers le disque.
         // Ce crochet tourne aussi sur les threads de FidelityFX : jamais de verrou de l'upscaler hors relevé.
         ID3D12Resource* mask = nullptr;

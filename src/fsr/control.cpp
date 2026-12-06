@@ -35,6 +35,39 @@ struct Scene {
 // La scène d'une image est enregistrée par un seul thread, dans une seule command list.
 thread_local Scene t_scene;
 
+// P5 : image sans interface (voir notes/p5.md). L'interface du jeu se dessine avec mélange dans une cible HDR
+// pleine taille qui n'a pas encore servi dans l'image, après le lancement de FSR ; la cible est copiée juste
+// avant son premier dessin. Sans interface dans une image, la cible apprise est copiée au premier dessin qui
+// suit le branchement de la swap chain.
+struct Hud {
+    const void* list = nullptr;
+    bool armed = false;     // FSR a tourné dans cette image et la génération attend une copie
+    bool captured = false;
+    UINT64 width = 0;       // taille de la scène (donc d'affichage)
+    UINT height = 0;
+    ID3D12Resource* current = nullptr;  // cible HDR pleine taille branchée sans profondeur, sinon nul
+    const void* bound[32] = {};         // cibles HDR pleines déjà branchées dans cette image
+    unsigned bound_count = 0;
+    const void* fresh[8] = {};          // celles branchées pour la première fois après le lancement de FSR
+    unsigned fresh_count = 0;
+    bool backbuffer = false;            // la cible courante est une image de la swap chain
+    D3D12_RESOURCE_STATES final_state = D3D12_RESOURCE_STATE_COMMON;
+    bool final_known = false;           // l'état de l'image finale est connu dans cette image
+};
+thread_local Hud t_hud;
+std::atomic<ID3D12Resource*> g_final{nullptr};  // image finale avant l'interface, apprise à la première copie
+std::atomic<unsigned> g_hud_first{0};
+std::atomic<unsigned> g_hud_spare{0};
+
+bool contains(const void* const* items, unsigned count, const void* item) {
+    for (unsigned i = 0; i < count; ++i) {
+        if (items[i] == item) {
+            return true;
+        }
+    }
+    return false;
+}
+
 std::atomic<bool> g_active{false};
 std::atomic<unsigned> g_dispatches{0};
 std::atomic<bool> g_reset{true};
@@ -106,6 +139,10 @@ void run(ID3D12GraphicsCommandList* list) {
     if (recorded) {
         list_state::restore(list, list_state::original_calls(list));
         ++g_dispatches;
+        if (t_hud.list == list && framegen::hudless_wanted()) {
+            t_hud.armed = true;
+            t_hud.captured = false;
+        }
     }
 }
 
@@ -115,10 +152,15 @@ void on_reset(const void* list) {
     if (t_scene.list == list) {
         t_scene = Scene{};
     }
+    if (t_hud.list == list) {
+        t_hud = Hud{};
+    }
 }
 
 void on_prepass(const void* list, const void* depth) {
     ++g_prepasses;
+    t_hud = Hud{};
+    t_hud.list = list;
     t_scene = Scene{};
     t_scene.list = list;
     t_scene.depth = resource(depth);
@@ -130,6 +172,11 @@ void on_scene(const void* list, const void* color) {
         t_scene.color = resource(color);
         t_scene.color_state = D3D12_RESOURCE_STATE_RENDER_TARGET;
         t_scene.on_scene_target = true;
+        if (t_hud.list == list && color != nullptr) {
+            const D3D12_RESOURCE_DESC desc = resource(color)->GetDesc();
+            t_hud.width = desc.Width;
+            t_hud.height = desc.Height;
+        }
     }
 }
 
@@ -147,6 +194,30 @@ void on_other_target(const void* list) {
 }
 
 void on_draw(ID3D12GraphicsCommandList* list, const ID3D12PipelineState* pipeline) {
+    if (t_hud.list == list && t_hud.armed && !t_hud.captured) {
+        ID3D12Resource* source = nullptr;
+        D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        bool first = false;
+        if (t_hud.current != nullptr && contains(t_hud.fresh, t_hud.fresh_count, t_hud.current) &&
+            transparents::kind(pipeline) == transparents::Kind::Blend) {
+            source = t_hud.current;  // premier mélange dans une cible neuve : début de l'interface
+            first = true;
+        } else if (t_hud.backbuffer && g_final.load() != nullptr && t_hud.final_known) {
+            source = g_final.load();  // pas d'interface dans cette image : l'image finale telle quelle
+            state = t_hud.final_state;
+        }
+        if (source != nullptr) {
+            t_hud.captured = true;
+            if (framegen::capture_hudless(list, source, state)) {
+                if (first) {
+                    g_final = source;
+                    ++g_hud_first;
+                } else {
+                    ++g_hud_spare;
+                }
+            }
+        }
+    }
     if (t_scene.list != list || t_scene.color == nullptr || t_scene.captured ||
         !(transparents::enabled() || menu::reactive_mask_wanted()) ||
         !g_active.load(std::memory_order_relaxed) || transparents::paused()) {
@@ -176,6 +247,15 @@ void on_draw(ID3D12GraphicsCommandList* list, const ID3D12PipelineState* pipelin
 }
 
 void on_barriers(const void* list, UINT count, const D3D12_RESOURCE_BARRIER* barriers) {
+    if (t_hud.list == list && barriers != nullptr && g_final.load() != nullptr) {
+        for (UINT i = 0; i < count; ++i) {
+            if (barriers[i].Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION &&
+                barriers[i].Transition.pResource == g_final.load()) {
+                t_hud.final_state = barriers[i].Transition.StateAfter;
+                t_hud.final_known = true;
+            }
+        }
+    }
     if (t_scene.list != list || t_scene.color == nullptr || barriers == nullptr) {
         return;
     }
@@ -191,7 +271,22 @@ void on_barriers(const void* list, UINT count, const D3D12_RESOURCE_BARRIER* bar
     }
 }
 
-void on_targets(ID3D12GraphicsCommandList* list, const D3D12_RESOURCE_DESC& target, bool has_depth) {
+void on_targets(ID3D12GraphicsCommandList* list, const D3D12_RESOURCE_DESC& target, bool has_depth,
+                const void* target_resource, bool backbuffer) {
+    if (t_hud.list == list) {
+        t_hud.backbuffer = backbuffer && !has_depth;
+        t_hud.current = nullptr;
+        if (!has_depth && target_resource != nullptr && t_hud.width != 0 && target.Format == DXGI_FORMAT_R11G11B10_FLOAT &&
+            target.Width == t_hud.width && target.Height == t_hud.height) {
+            t_hud.current = resource(target_resource);
+            if (!contains(t_hud.bound, t_hud.bound_count, target_resource) && t_hud.bound_count < 32) {
+                t_hud.bound[t_hud.bound_count++] = target_resource;
+                if (t_hud.armed && t_hud.fresh_count < 8) {
+                    t_hud.fresh[t_hud.fresh_count++] = target_resource;
+                }
+            }
+        }
+    }
     if (t_scene.list != list || t_scene.color == nullptr || has_depth ||
         !g_active.load(std::memory_order_relaxed)) {
         return;
@@ -237,6 +332,11 @@ void on_present(ID3D12CommandQueue* queue) {
         presents = launched = 0;
         if (g_p4.read() || menu::object_velocity_enabled()) {
             diag::log("P4 : sur 1500 images, vitesse des objets du jeu envoyée à FSR %u fois", g_velocity_runs.exchange(0));
+        }
+        if (framegen::hudless_wanted()) {
+            diag::log("P5 : sur 1500 images, image sans interface copiée au premier dessin de l'interface %u fois, "
+                      "au branchement de la swap chain %u fois, transmise à FidelityFX %u fois",
+                      g_hud_first.exchange(0), g_hud_spare.exchange(0), framegen::take_hudless_passed());
         }
         if (transparents::enabled() || menu::reactive_mask_wanted()) {
             diag::log("P3 : sur 1500 images, scène copiée au début des transparents %u fois, masque réactif généré "
