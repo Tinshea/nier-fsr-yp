@@ -642,9 +642,10 @@ void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT co
         }
         fsr_control::on_targets(self, target, depth != nullptr);
         // P3 : pendant un relevé, le masque généré et la scène copiée partent aussi vers le disque.
+        // Ce crochet tourne aussi sur les threads de FidelityFX : jamais de verrou de l'upscaler hors relevé.
         ID3D12Resource* mask = nullptr;
         ID3D12Resource* opaque = nullptr;
-        if (fsr::take_reactive_textures(mask, opaque) && recording()) {
+        if (recording() && fsr::take_reactive_textures(mask, opaque)) {
             const dump::Calls calls{ORIGINAL(BarrierFn, slot::kListResourceBarrier),
                                     ORIGINAL(CopyTextureFn, slot::kListCopyTextureRegion)};
             const int frame = g_frame_number.load();

@@ -710,8 +710,9 @@ void discard_opaque() {
 }
 
 bool take_reactive_textures(ID3D12Resource*& mask, ID3D12Resource*& opaque) {
-    const std::lock_guard lock(g_mutex);
-    if (!g_reactive_made) {
+    // Sans attente : le thread qui tient le verrou peut attendre un thread de FidelityFX, qui passe ici.
+    std::unique_lock lock(g_mutex, std::try_to_lock);
+    if (!lock.owns_lock() || !g_reactive_made) {
         return false;
     }
     g_reactive_made = false;
