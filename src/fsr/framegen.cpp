@@ -91,7 +91,15 @@ void configure(bool enabled) {
                  (g_tear_lines.read() ? FFX_FRAMEGENERATION_FLAG_DRAW_DEBUG_TEAR_LINES : 0) |
                  (g_reset_indicators.read() ? FFX_FRAMEGENERATION_FLAG_DRAW_DEBUG_RESET_INDICATORS : 0);
     desc.frameID = g_frame;
-    const diag::watch::Scope scope("ffxConfigure (génération)", g_frame);
+    // détail : image x 8 + activée x 4 + compteur de changements d'état (2 bits)
+    static unsigned s_changes = 0;
+    static bool s_last = false;
+    if (enabled != s_last) {
+        ++s_changes;
+        s_last = enabled;
+        diag::log("génération d'images : réglage %s à l'image %llu", enabled ? "activé" : "coupé", static_cast<unsigned long long>(g_frame));
+    }
+    const diag::watch::Scope scope("ffxConfigure (génération)", g_frame * 8 + (enabled ? 4 : 0) + (s_changes & 3));
     const ffxReturnCode_t code = g_ffx.Configure(&g_context, &desc.header);
     if (code != FFX_API_RETURN_OK && !g_failed) {
         g_failed = true;
