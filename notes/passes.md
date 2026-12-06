@@ -305,3 +305,24 @@ Outil : `tools/trial/trails.py` (zone haut-centre de l'image : part des pixels d
 
 - Avec le masque : surface lumineuse environ 12 % plus petite, netteté des pixels lumineux environ 25 % plus haute, dans les deux tours. Cohérent avec des traînées moins étalées.
 - **Limites** : un seul lancement et deux tours, feux d'artifice aléatoires, images d'une rafale corrélées. La mesure dit « plus petit et plus net », pas « moins de traînées » : elle ne distingue pas une traînée d'un halo, ni un scintillement d'un détail gagné. Sur la planche de captures (`p3k_feux.png`), je ne vois pas de différence à l'œil. Aucune mesure sur les fumées, ni sur la génération d'images ni avec FSR 4.
+
+## P4, étape 1 : passe de vitesse relevée avec l'option Blur du jeu activée (2026-12-06, essai `p4v`)
+
+L'utilisateur a activé Blur lui-même (SystemData.dat 21:02) ; FSR 3.1, Quality, parc, 3 relevés (arrêt, rotation, course) ; fichiers du jeu identiques avant et après (SystemData, Graphic.ini, SlotData_0, GameData), sauvegardes copiées dans `backup/avant-blur/`.
+
+**Chaîne de passes avec Blur activé** (inventaire 1, numéros de passe) :
+- 83 : plein écran, VS `3b0abf28`, PS `4f81d3c6`, lit la profondeur `T151` (R32F, 2560x1440), écrit `T156` (1280x720 RGBA8) : composante caméra.
+- 84 : 25 dessins, VS `a4f4147b`, PS `f69e5874`, écrit `T156` : composante objets.
+- 87 : plein écran, PS `c86748b9`, lit `T156`, écrit `T155` (640x360 RGBA8) : réduction.
+- 88 : plein écran, PS `4b724da8`, lit `T155` et la scène `T157` (R11G11B10F), écrit `T162` (R11G11B10F, taille de la scène) : **application du flou de mouvement**.
+
+**`T156`** : effacée au neutre (127/128), B et A à 0, seuls R et G servent. Format de l'export : 22 octets d'en-tête puis 1280x720x4.
+
+**Ce que le jeu écrit réellement** :
+- Passe caméra (`4f81d3c6`) : `0,5 + 2*(déplacement NDC de la caméra) * saturate(z/100)^2 * cb1[0].x` : signée (pas de `saturate` sur le résultat) mais atténuée par `(z/100)^2` : presque nulle pour les points proches. Inutile pour FSR, le plugin calcule déjà la caméra.
+- Passe objets (VS `a4f4147b`, ligne 79 du désassemblage) : `add_sat r3.xy, r2.xy, -cb3[0].w` puis `* cb3[0].y`, sortie `0,5 + 2*...` : **les déplacements négatifs et ceux sous le seuil `cb3[0].w` sont écrasés au neutre : le signe est perdu**. Le même VS **déplace les sommets le long du mouvement** (ligne 92, `o0 = r1 + k*(r0-r1)`, facteur 0,3) : la silhouette dessinée est étirée.
+- PS objets `f69e5874` : recopie la sortie du VS telle quelle.
+
+**Contenu relevé** (pixels dont R ou G s'écarte du neutre de plus de 3) : arrêt 0 et 325 (deux images), rotation 0 et 0, course 303 et 224. En course : région de 17x37 pixels (x 418 à 434, y 349 à 385 sur 1280x720), R inchangé à 128, G de 131 à 249 : **la vitesse d'objets du jeu ne couvre que quelques centaines de pixels, pas le corps de 2B**, et ne porte que du mouvement vertical positif et fort.
+
+**Conséquence** : la vitesse du jeu n'est pas utilisable telle quelle comme mouvement d'objets. Pour y arriver il faudrait corriger le VS `a4f4147b` (enlever le `saturate` et le seuil, supprimer l'étirement, encoder le signe, par exemple avec une racine pour la précision) avec le réécrivain DXBC du plugin, et neutraliser la passe 88 (sinon le flou revient). Non vérifié : le décalage de précision de RGBA8 en 1280x720 pour des déplacements de l'ordre du demi-pixel par image à 110 FPS, la fonction exacte de `cb3[0].w` et `.y` (valeurs dans `nier_fsr_cb_*.bin`), la possibilité de faire tourner ces passes sans l'option Blur, le coût des passes 83 à 88, les ennemis et les attaques.
