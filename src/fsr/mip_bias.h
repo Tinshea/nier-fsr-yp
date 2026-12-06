@@ -12,6 +12,9 @@ float for_widths(unsigned render_width, unsigned display_width);
 // Décalage appliqué aux samplers et signatures racine créés ensuite. 0 : aucun.
 void set(float bias);
 
+// Appelé pour chaque signature racine créée : la case est accrochée ici, un second accrochage serait ignoré.
+void set_root_observer(void (*observer)(const void* signature, const void* data, size_t size));
+
 // Accroche CreateSampler et CreateRootSignature du device.
 void install(ID3D12Device* device);
 

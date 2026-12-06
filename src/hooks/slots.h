@@ -6,6 +6,13 @@ namespace hooks::slot {
 constexpr unsigned kObjectSetName = 6;
 
 constexpr unsigned kDeviceCreateGraphicsPipelineState = 10;
+constexpr unsigned kDeviceCreateComputePipelineState = 11;
+constexpr unsigned kDeviceCreateDescriptorHeap = 14;
+constexpr unsigned kDeviceCreateConstantBufferView = 17;
+constexpr unsigned kDeviceCreateShaderResourceView = 18;
+constexpr unsigned kDeviceCreateUnorderedAccessView = 19;
+constexpr unsigned kDeviceCopyDescriptors = 23;
+constexpr unsigned kDeviceCopyDescriptorsSimple = 24;
 constexpr unsigned kDeviceCreateCommandList = 12;
 constexpr unsigned kDeviceCreateRootSignature = 16;
 constexpr unsigned kDeviceCreateSampler = 22;
@@ -21,10 +28,12 @@ constexpr unsigned kListReset = 10;
 constexpr unsigned kListDrawInstanced = 12;
 constexpr unsigned kListDrawIndexedInstanced = 13;
 constexpr unsigned kListDispatch = 14;
+constexpr unsigned kListCopyBufferRegion = 15;
 constexpr unsigned kListCopyTextureRegion = 16;
 constexpr unsigned kListCopyResource = 17;
 constexpr unsigned kListResolveSubresource = 19;
 constexpr unsigned kListRSSetViewports = 21;
+constexpr unsigned kListRSSetScissorRects = 22;
 constexpr unsigned kListSetPipelineState = 25;
 constexpr unsigned kListResourceBarrier = 26;
 constexpr unsigned kListSetDescriptorHeaps = 28;

@@ -1,7 +1,8 @@
-﻿param([string]$Name, [string]$Scale = '0.6667', [string]$Fsr4 = 'true', [switch]$Dump, [int]$Sharp = 2, [string]$Fg = 'false', [switch]$AltTab, [switch]$Move, [switch]$Views)
+﻿param([string]$Name, [string]$Scale = '0.6667', [string]$Fsr4 = 'true', [switch]$Dump, [int]$Sharp = 2, [string]$Fg = 'false', [switch]$AltTab, [switch]$Move, [switch]$Views, [switch]$Inventory)
 # Lance le jeu, charge la partie (camp de la Résistance), capture (et relève des images), puis ferme et restaure.
 # Les sauvegardes sont copiées avant et comparées après. Mesures et journal : out\<Name>.txt et .log.
 # -Views : captures des vues de débogage d'AMD (fichiers drapeaux), une par une.
+# -Inventory : inventaire des passes à l'arrêt, après rotation et en courant ; fichiers dans out\<Name>\.
 if (Get-Process NAMS -ErrorAction SilentlyContinue) { "JEU OUVERT : arrêt"; exit 1 }
 $S = Join-Path $PSScriptRoot "out"; New-Item -ItemType Directory -Force $S | Out-Null
 $bins = 'D:\Download\YoRHa Protocol Launcher (Windows) 772 4.0.1 2026-11-23T12-07Z uhO0pkPVW\YoRHa Protocol Launcher\assets\bins'
@@ -27,6 +28,8 @@ try {
     [IO.File]::WriteAllText($toml, ($text -replace '(?m)^render_scale = [0-9.]+(\r?)$', "render_scale = $Scale`$1"), $utf8)
     $up = if ($Fsr4 -eq 'true') { '4' } else { '3.1' }
     [IO.File]::WriteAllText($set, "{`n  `"fsr`": true,`n  `"upscaler`": `"$up`",`n  `"sharpness`": `"$($Sharp * 25)`",`n  `"frame_generation`": $Fg`n}`n", $utf8)
+    # Doit exister avant que le jeu crée son device.
+    if ($Inventory) { New-Item -ItemType File "$plug\nier_fsr_inventory.flag" -Force | Out-Null }
     Start-Process (Join-Path ([Environment]::GetFolderPath('Desktop')) 'NieR Automata (YoRHa Protocol).lnk')
     Start-Sleep 65
     & $py $g "focus; sleep 3000; tap enter; sleep 6000; tap enter; sleep 4000; tap enter; sleep 4000; tap enter; sleep 2000; tap a; sleep 600; shot $S/$($Name)_confirm.png"
@@ -55,6 +58,12 @@ try {
             Start-Sleep 2
         }
     }
+    if ($Inventory) {
+        # Un relevé par point de vue. Le plugin supprime le drapeau quand il le prend.
+        & $py $g "focus; flag $plug; sleep 8000"
+        & $py $g "focus; mouse 700 0 800; sleep 2000; shot $S/$($Name)_vue2.png full; flag $plug; sleep 8000"
+        & $py $g "focus; hold w; sleep 700; flag $plug; sleep 2500; release w; sleep 6000; shot $S/$($Name)_vue3.png full"
+    }
     if ($AltTab) { $env:PYTHONIOENCODING='utf-8'; & $py "$PSScriptRoot\alttab.py" }
     if ($Move) { & $py "$PSScriptRoot\move.py" "$S\$Name" $Fg }
     if ($Dump) {
@@ -68,8 +77,21 @@ try {
 }
 finally {
     $p = Get-Process NAMS -ErrorAction SilentlyContinue
+    # Jeu figé (le journal avance toutes les 10 s quand tout va bien) : relever les piles AVANT de fermer.
+    if ($p -and ((Get-Date) - (Get-Item -LiteralPath "$plug\nier_fsr.log").LastWriteTime).TotalSeconds -gt 25) {
+        "JEU FIGÉ : piles dans out\$($Name)_piles.txt"
+        & $py "$PSScriptRoot\stacks.py" $p.Id "$PSScriptRoot\..\..\build\Release" $p.MainWindowHandle |
+            Set-Content -LiteralPath "$S\$($Name)_piles.txt" -Encoding utf8
+    }
     if ($p) { $p.CloseMainWindow() | Out-Null; $p.WaitForExit(30000) | Out-Null }
     Remove-Item -Path "$plug\nier_fsr_*.flag" -Force -ErrorAction SilentlyContinue
+    if ($Inventory) {
+        $d = "$S\$Name"; New-Item -ItemType Directory -Force $d | Out-Null
+        Get-ChildItem -LiteralPath $plug -Filter 'nier_fsr_*' |
+            Where-Object { $_.Name -match '^nier_fsr_(frame_|passes_|shader|dump_|cb_)' } |
+            ForEach-Object { Move-Item -LiteralPath $_.FullName -Destination $d -Force }
+        "relevés : $(@(Get-ChildItem $d -Filter 'nier_fsr_passes_*').Count) inventaires, $(@(Get-ChildItem "$d\nier_fsr_shaders" -ErrorAction SilentlyContinue).Count) shaders"
+    }
     $log = Get-Content -LiteralPath "$plug\nier_fsr.log" -Encoding UTF8
     Copy-Item -LiteralPath "$plug\nier_fsr.log" -Destination "$S\$Name.log" -Force
     $summary = @("$Name : render_scale $Scale, FSR4 $Fsr4, génération $Fg, netteté $($Sharp * 25) %")

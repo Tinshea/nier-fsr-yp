@@ -16,6 +16,13 @@ CHECK_SLOT(ID3D12Object, SetName, kObjectSetName);
 
 CHECK_SLOT(ID3D12Device, CreateGraphicsPipelineState, kDeviceCreateGraphicsPipelineState);
 CHECK_SLOT(ID3D12Device, CreateCommandList, kDeviceCreateCommandList);
+CHECK_SLOT(ID3D12Device, CreateComputePipelineState, kDeviceCreateComputePipelineState);
+CHECK_SLOT(ID3D12Device, CreateDescriptorHeap, kDeviceCreateDescriptorHeap);
+CHECK_SLOT(ID3D12Device, CreateConstantBufferView, kDeviceCreateConstantBufferView);
+CHECK_SLOT(ID3D12Device, CreateShaderResourceView, kDeviceCreateShaderResourceView);
+CHECK_SLOT(ID3D12Device, CreateUnorderedAccessView, kDeviceCreateUnorderedAccessView);
+CHECK_SLOT(ID3D12Device, CopyDescriptors, kDeviceCopyDescriptors);
+CHECK_SLOT(ID3D12Device, CopyDescriptorsSimple, kDeviceCopyDescriptorsSimple);
 CHECK_SLOT(ID3D12Device, CreateRootSignature, kDeviceCreateRootSignature);
 CHECK_SLOT(ID3D12Device, CreateSampler, kDeviceCreateSampler);
 CHECK_SLOT(ID3D12Device, CreateRenderTargetView, kDeviceCreateRenderTargetView);
@@ -34,6 +41,8 @@ CHECK_SLOT(ID3D12GraphicsCommandList, CopyTextureRegion, kListCopyTextureRegion)
 CHECK_SLOT(ID3D12GraphicsCommandList, CopyResource, kListCopyResource);
 CHECK_SLOT(ID3D12GraphicsCommandList, ResolveSubresource, kListResolveSubresource);
 CHECK_SLOT(ID3D12GraphicsCommandList, RSSetViewports, kListRSSetViewports);
+CHECK_SLOT(ID3D12GraphicsCommandList, RSSetScissorRects, kListRSSetScissorRects);
+CHECK_SLOT(ID3D12GraphicsCommandList, CopyBufferRegion, kListCopyBufferRegion);
 CHECK_SLOT(ID3D12GraphicsCommandList, ResourceBarrier, kListResourceBarrier);
 CHECK_SLOT(ID3D12GraphicsCommandList, SetComputeRootConstantBufferView, kListSetComputeRootCbv);
 CHECK_SLOT(ID3D12GraphicsCommandList, SetGraphicsRootConstantBufferView, kListSetGraphicsRootCbv);

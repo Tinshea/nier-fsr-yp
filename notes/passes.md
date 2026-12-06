@@ -1,0 +1,112 @@
+# Inventaire des passes (P1 de `SPEC_AMD.md`)
+
+Relevé du 2026-12-06 : camp de la Résistance, écran 2560x1440, `render_scale = 1`, génération d'images
+coupée ; trois points de vue (arrêt, après rotation, en courant), 129 shaders. Aucun rendu n'est modifié par
+l'outil. Fichiers bruts (non versionnés) : `tools/trial/out/p1c/`.
+
+## Refaire un relevé
+
+`tools/trial/trial.ps1 -Name <nom> -Scale 1 -Inventory`, puis `python -I tools/passes.py tools/trial/out/<nom> 1`
+(liste des passes) ou `... coords` (origine des coordonnées de chaque lecture). L'inventaire ne s'active que si
+`nier_fsr_inventory.flag` existe **au lancement** du jeu.
+
+## Ce qui n'a PAS été vu
+
+Ces passes n'existent pas dans le relevé ; **rien n'est établi pour elles** :
+
+- vitesse (flou de mouvement du jeu, aucune cible `RGBA8` de vitesse ici), profondeur de champ,
+  anticrénelage du jeu (aucune passe SMAA/FXAA) ;
+- cinématiques, menus, autres lieux (eau, écrans dans le décor : les textures 1280x720 `T146`, `T147`, `T149`
+  sont lues par des matériaux mais pas dessinées pendant le relevé) ;
+- les réglages graphiques du jeu au moment du relevé (non relus à l'écran).
+
+## Comment le jeu adresse l'écran
+
+- **`g_TargetUvParam`** (constante `b12` des shaders) = `(0,5/L ; 0,5/H ; L ; H)`, L×H = taille de la zone
+  dessinée. Un tampon de 256 octets **en mémoire de la carte**, un par taille, adresse stable d'un relevé à
+  l'autre, rempli par `CopyBufferRegion`. Fréquence de cette copie : non mesurée.
+- Les matériaux de la scène lisent les textures d'écran à `SV_Position / g_TargetUvParam.zw`.
+- Les passes plein écran lisent au `TEXCOORD0` (0..1) fourni par les sommets (vertex shaders `3b0abf28` et
+  `a964d347`, qui le recopient tel quel).
+- Le scissor du jeu est « sans limite » (0,0–16384,16384) partout, sauf l'UI : P2 devra poser le sien.
+- Aucune cible multi-échantillonnée. Deux command lists (la seconde porte presque toute l'image).
+
+## Classement
+
+| | Signification | Pour P2 (zone réduite dans des cibles pleine taille) |
+|---|---|---|
+| G | géométrie 3D | viewport et scissor réduits + jitter |
+| S | lit par `SV_Position` / taille de la cible | viewport et scissor réduits, **rien d'autre** (le pixel lu reste le même) |
+| U1 | lit au `TEXCOORD0`, sans calcul de position | multiplier les UV de lecture par l'échelle |
+| U2 | lit au `TEXCOORD0` **et** en déduit une position 3D | deux jeux d'UV : lecture réduite, position inchangée |
+| U3 | calcul (compute) qui déduit une position de la taille d'écran | constante ou shader à remplacer |
+| I | indépendant de l'écran | rien |
+| A | à partir du bloom (après FSR) | rien |
+
+« S » est déduit du code des shaders ; **il n'a pas été essayé en jeu avec une zone réduite**.
+
+## Passes, dans l'ordre de l'image
+
+Tailles relevées : cibles 2560x1440 sauf mention ; viewport égal à la taille de la cible (de la zone pour les
+mips). Entre parenthèses : empreinte du pixel ou compute shader.
+
+| Passe | Lit (taille d'écran) | Classe |
+|---|---|---|
+| Particules sur le GPU (compute) | rien d'écran (descripteurs restés branchés) | I |
+| Effet 256x256 `RGBA16F` | – | I |
+| Pré-passe `R32F` + `D24S8` | – ; tramage `ff7bd478` calculé depuis la position à l'écran (motif seulement) | G |
+| Tri des lumières par tuiles, compute (`3d6ebaa8`) | profondeur `R32F` | **U3** |
+| Choix des sondes de reflet par pixel, compute (`11e63974`) | profondeur `R32F` | **U3** |
+| Atlas d'ombres 8192² (4 quarts) | – | I |
+| Masque d'ombres `RGBA8` (`ca178a58`, DXIL) | profondeur (au `TEXCOORD0`), atlas ; rayon de vue en `TEXCOORD1` | **U2** (UV et rayon séparés : seul le vertex shader serait à changer) |
+| Table 1024x1 des particules | – | I |
+| Carte d'ombre réduite 4096² (`9a6a74ea`) | atlas seul | I |
+| Diffusion dans l'air (`e82de664`) → `R11G11B10F` | profondeur, au `TEXCOORD0` | **U2** |
+| Réduction de la profondeur 1280x720 (`31742814`) | copie de la profondeur | U1 |
+| Mips de cette profondeur (`c8f21080`, 5 passes) | niveau précédent | U1 |
+| Occlusion ambiante 1280x720 (`a6a0b6a1`) | profondeur réduite | **U2** |
+| Flous de l'occlusion (`8e613194`, 3 passes) | occlusion | U1 |
+| Agrandissement de l'occlusion → `R8` (`229651a1`) | occlusion 1280x720, profondeur | U1 |
+| Éclairage à part, probablement la peau (`c6511a99`) | masque d'ombres, occlusion | G + S |
+| Flou de cet éclairage, 2 sens (`c33cefcf`, `bb0283bd`) | couleur, profondeur | **U2** |
+| Mélange de ce flou (`006932cb`) | couleur | U1 |
+| Scène opaque (≈ 20 shaders) | masque d'ombres, occlusion, résultat de cet éclairage (`6e0bc4b7`) | G + S |
+| 22 dessins avec mélange, profondeur écrite (matériaux) | idem | G + S |
+| Diffusion : 2 flous + composition (`0eaa8d95`, `fbea3d8b`, `949b272a`) | diffusion, profondeur | U1 |
+| Brouillard/volumes (`be598b2e`, `54291010`) | profondeur par `SV_Position` | G + S |
+| Copie de la scène au milieu (`5dd069a9`) → `T157` | scène, au `TEXCOORD0` | U1 |
+| Transparents et particules (≈ 20 shaders) | copie de la scène, profondeur, diffusion, par `SV_Position` | G + S |
+| Réduction de luminosité 1920x1080 → 100x56, flous du bloom | scène **après** l'emplacement de FSR | A |
+| Exposition, compute (`f027bb3c`) | image 100x56 | A |
+| Composition scène + bloom (`43643d37`) | scène, bloom | A |
+| Netteté du jeu, compute CAS (`d61ae07f`) | image composée | A |
+| UI (4 dessins, scissor plein écran), puis back buffer | – | A |
+
+Copies de textures d'écran pendant l'image : profondeur linéaire → `T150` (avant la réduction), profondeur
+`D24S8` → `T173`, scène → `T157` (passe de copie ci-dessus). Les copies entières restent valables avec une zone
+réduite.
+
+Aucune passe après le bloom ne lit la profondeur **dans ce relevé** : l'agrandissement de la profondeur de P2.5
+ne serait pas nécessaire ici (à revoir avec la profondeur de champ).
+
+## Faisabilité de P2
+
+Aucune constante introuvable. À modifier :
+
+- **U1** : 9 pixel shaders, une seule correction (UV × échelle). À première vue faisable en remplaçant le
+  vertex shader plein écran pour ces passes (non essayé).
+- **U2** : 5 passes. Masque d'ombres : vertex shader seul. Les 4 autres (`e82de664`, `a6a0b6a1`, `c33cefcf`,
+  `bb0283bd`) ont besoin de deux UV différentes **dans le pixel shader** : il faut les réécrire ou retoucher leur
+  code compilé. **Aucune des deux méthodes n'a été essayée.**
+- **U3** : `3d6ebaa8` lit la taille dans `g_TargetUvParam.zw` et indexe ses tuiles avec une autre constante :
+  donner la taille de la zone à ce seul calcul suffit. `11e63974` utilise `g_TexSizeParam.x` à la fois pour la
+  position et pour ranger ses résultats (relus par les matériaux) : le shader est à réécrire.
+- Risque commun : les flous lisent un peu au-delà du bord de la zone, dans des pixels jamais dessinés.
+
+## Pour les phases suivantes
+
+- P3 (masque réactif) : le premier dessin avec mélange sur la scène est dans les « 22 dessins avec mélange,
+  profondeur écrite », **avant** la composition de la diffusion et la copie de la scène. Les vrais transparents
+  commencent après la copie (`5dd069a9`).
+- P4 (vecteurs d'objets) : passe de vitesse non observée (voir plus haut).
+- P5 (image sans UI) : UI = 4 dessins avec mélange dans la sortie de CAS, seuls à poser un scissor plein écran.

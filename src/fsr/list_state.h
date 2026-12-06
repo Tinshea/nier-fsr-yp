@@ -4,6 +4,8 @@
 
 #include <d3d12.h>
 
+#include <functional>
+
 namespace list_state {
 
 // Les fonctions de command list, telles que le jeu les appellerait sans nous.
@@ -42,6 +44,22 @@ void on_uav(const void* list, Bind bind, UINT root, D3D12_GPU_VIRTUAL_ADDRESS ad
 
 // Dernier pipeline branché par le jeu sur cette command list, ou nul.
 ID3D12PipelineState* current_pipeline(const void* list);
+
+// Lecture de ce qui est branché, pour les relevés. Sur le thread qui enregistre la command list.
+enum class Kind : unsigned char { None, Table, Constants, Cbv, Srv, Uav };
+
+struct Param {
+    UINT root;
+    Kind kind;
+    UINT64 value;       // table ou adresse
+    const UINT* words;  // constantes : `word_count` mots depuis le début du paramètre
+    UINT word_count;
+};
+
+ID3D12RootSignature* current_signature(const void* list, Bind bind);
+void for_each_root(const void* list, Bind bind, const std::function<void(const Param&)>& action);
+// Vrai pendant nos propres appels (voir Ours).
+bool ours_active();
 
 // Rebranche sur `list` tout ce qui a été observé depuis son dernier Reset.
 void restore(ID3D12GraphicsCommandList* list, const Calls& calls);

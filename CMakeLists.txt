@@ -21,6 +21,7 @@ add_library(nier_fsr SHARED
     src/capture/dump.cpp
     src/capture/constants.cpp
     src/capture/shaders.cpp
+    src/capture/inventory.cpp
     src/camera/camera.cpp
     src/view/debug_view.cpp
     src/menu/menu.cpp
@@ -111,6 +112,13 @@ target_include_directories(mip_test PRIVATE src)
 target_link_libraries(mip_test PRIVATE d3d12)
 add_test(NAME mip COMMAND mip_test)
 set_tests_properties(mip PROPERTIES RESOURCE_LOCK log)
+
+add_executable(inventory_test tests/inventory_test.cpp src/capture/inventory.cpp src/capture/constants.cpp
+               src/fsr/list_state.cpp src/hooks/patch.cpp src/diag/log.cpp)
+target_include_directories(inventory_test PRIVATE src)
+target_link_libraries(inventory_test PRIVATE d3d12 dxgi d3dcompiler)
+add_test(NAME inventory COMMAND inventory_test)
+set_tests_properties(inventory PROPERTIES RESOURCE_LOCK log)
 
 add_executable(jitter_test tests/jitter_test.cpp src/fsr/jitter.cpp)
 target_include_directories(jitter_test PRIVATE src)

@@ -9,8 +9,6 @@ namespace {
 // Une signature racine fait au plus 64 mots : au plus 64 paramètres et 64 constantes au total.
 constexpr UINT kRoots = 64;
 
-enum class Kind : unsigned char { None, Table, Constants, Cbv, Srv, Uav };
-
 struct Root {
     Kind kind = Kind::None;
     UINT64 value = 0;  // table ou adresse
@@ -152,6 +150,37 @@ ID3D12PipelineState* current_pipeline(const void* list) {
     const auto found = t_states.find(list);
     return found == t_states.end() ? nullptr : found->second.pipeline;
 }
+
+ID3D12RootSignature* current_signature(const void* list, Bind bind) {
+    const auto found = t_states.find(list);
+    return found == t_states.end() ? nullptr : found->second.bindings[bind].signature;
+}
+
+void for_each_root(const void* list, Bind bind, const std::function<void(const Param&)>& action) {
+    const auto found = t_states.find(list);
+    if (found == t_states.end()) {
+        return;
+    }
+    const Bindings& bindings = found->second.bindings[bind];
+    for (UINT root = 0; root < bindings.used; ++root) {
+        const Root& entry = bindings.roots[root];
+        if (entry.kind == Kind::None) {
+            continue;
+        }
+        Param param{root, entry.kind, entry.value, nullptr, 0};
+        if (entry.kind == Kind::Constants) {
+            param.words = &bindings.words[entry.first];
+            for (UINT i = 0; i < kRoots; ++i) {
+                if (entry.set >> i & 1) {
+                    param.word_count = i + 1;
+                }
+            }
+        }
+        action(param);
+    }
+}
+
+bool ours_active() { return t_ours != 0; }
 
 void restore(ID3D12GraphicsCommandList* list, const Calls& calls) {
     const auto found = t_states.find(list);

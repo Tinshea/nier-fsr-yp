@@ -16,6 +16,7 @@ namespace slot = hooks::slot;
 std::atomic<float> g_bias{0};
 std::atomic<unsigned> g_samplers{0};
 std::atomic<unsigned> g_static{0};
+void (*g_observer)(const void*, const void*, size_t) = nullptr;
 
 using CreateSamplerFn = void(STDMETHODCALLTYPE*)(ID3D12Device*, const D3D12_SAMPLER_DESC*, D3D12_CPU_DESCRIPTOR_HANDLE);
 using CreateRootFn = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, UINT, const void*, SIZE_T, REFIID, void**);
@@ -73,11 +74,19 @@ HRESULT STDMETHODCALLTYPE create_root_hook(ID3D12Device* self, UINT node, const 
             blob->Release();
             if (SUCCEEDED(result)) {
                 g_static += changed;
+                // La disposition des paramètres est la même : la description du jeu convient.
+                if (g_observer && signature && *signature) {
+                    g_observer(*signature, data, size);
+                }
                 return result;
             }
         }
     }
-    return original(self, node, data, size, riid, signature);
+    const HRESULT result = original(self, node, data, size, riid, signature);
+    if (SUCCEEDED(result) && g_observer && signature && *signature) {
+        g_observer(*signature, data, size);
+    }
+    return result;
 }
 
 }  // namespace
@@ -90,6 +99,8 @@ float for_widths(unsigned render_width, unsigned display_width) {
 }
 
 void set(float bias) { g_bias = bias; }
+
+void set_root_observer(void (*observer)(const void*, const void*, size_t)) { g_observer = observer; }
 
 void install(ID3D12Device* device) {
     hooks::patch_vtable(device, slot::kDeviceCreateSampler, reinterpret_cast<void*>(&create_sampler_hook));

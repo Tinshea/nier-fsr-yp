@@ -3,10 +3,12 @@
 #include "camera/camera.h"
 #include "capture/constants.h"
 #include "capture/dump.h"
+#include "capture/inventory.h"
 #include "capture/shaders.h"
 #include "fsr/control.h"
 #include "fsr/jitter.h"
 #include "fsr/list_hooks.h"
+#include "fsr/mip_bias.h"
 #include "view/debug_view.h"
 
 #include <windows.h>
@@ -77,6 +79,7 @@ struct ListLog {
     unsigned draws = 0;
     unsigned dispatches = 0;
     unsigned indirect = 0;
+    inventory::Pass inventory;  // ce que le jeu a demandé pour la passe en cours
 };
 
 std::mutex g_lists_mutex;
@@ -245,6 +248,23 @@ void add_line(const void* object, std::string line) {
     });
 }
 
+// Nom pour l'inventaire : seules les textures écrites par la carte graphique et le back buffer sont suivies.
+std::string tracked_name(const void* resource) {
+    const std::shared_lock lock(g_registry_mutex);
+    const auto found = g_resources.find(resource);
+    return found == g_resources.end() ? std::string() : found->second.name;
+}
+
+// Un dessin ou un calcul du jeu, pendant la première image du relevé.
+void note_inventory(const ID3D12GraphicsCommandList* self, bool compute) {
+    if (!inventory::active() || g_frame_number.load() != 1 || list_state::ours_active()) {
+        return;
+    }
+    inventory::Pass pass;
+    with_list(self, [&](ListLog& list) { pass = list.inventory; });
+    inventory::draw(self, pass, compute);
+}
+
 // ---------------------------------------------------------------- command list
 
 using RootCbvFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, UINT, D3D12_GPU_VIRTUAL_ADDRESS);
@@ -255,10 +275,13 @@ using DrawIndexedFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, UINT,
 using DispatchFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, UINT, UINT, UINT);
 using CopyTextureFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, const D3D12_TEXTURE_COPY_LOCATION*, UINT,
                                                UINT, UINT, const D3D12_TEXTURE_COPY_LOCATION*, const D3D12_BOX*);
+using CopyBufferFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, ID3D12Resource*, UINT64, ID3D12Resource*,
+                                              UINT64, UINT64);
 using CopyResourceFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, ID3D12Resource*, ID3D12Resource*);
 using ResolveFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, ID3D12Resource*, UINT, ID3D12Resource*, UINT,
                                            DXGI_FORMAT);
 using ViewportsFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, UINT, const D3D12_VIEWPORT*);
+using ScissorFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, UINT, const D3D12_RECT*);
 using BarrierFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, UINT, const D3D12_RESOURCE_BARRIER*);
 using SetTargetsFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, UINT, const D3D12_CPU_DESCRIPTOR_HANDLE*,
                                               BOOL, const D3D12_CPU_DESCRIPTOR_HANDLE*);
@@ -296,6 +319,7 @@ void STDMETHODCALLTYPE draw_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b
     if (recording()) {
         with_list(self, [](ListLog& list) { ++list.draws; });
         note_shader(self);
+        note_inventory(self, false);
     }
     ORIGINAL(DrawFn, slot::kListDrawInstanced)(self, a, b, c, d);
 }
@@ -304,6 +328,7 @@ void STDMETHODCALLTYPE draw_indexed_hook(ID3D12GraphicsCommandList* self, UINT a
     if (recording()) {
         with_list(self, [](ListLog& list) { ++list.draws; });
         note_shader(self);
+        note_inventory(self, false);
     }
     ORIGINAL(DrawIndexedFn, slot::kListDrawIndexedInstanced)(self, a, b, c, d, e);
 }
@@ -311,6 +336,7 @@ void STDMETHODCALLTYPE draw_indexed_hook(ID3D12GraphicsCommandList* self, UINT a
 void STDMETHODCALLTYPE dispatch_hook(ID3D12GraphicsCommandList* self, UINT x, UINT y, UINT z) {
     if (recording()) {
         with_list(self, [](ListLog& list) { ++list.dispatches; });
+        note_inventory(self, true);
     }
     ORIGINAL(DispatchFn, slot::kListDispatch)(self, x, y, z);
 }
@@ -320,6 +346,7 @@ void STDMETHODCALLTYPE indirect_hook(ID3D12GraphicsCommandList* self, ID3D12Comm
                                      UINT64 counter_offset) {
     if (recording()) {
         with_list(self, [](ListLog& list) { ++list.indirect; });
+        note_inventory(self, false);
     }
     ORIGINAL(IndirectFn, slot::kListExecuteIndirect)(self, signature, count, arguments, offset, counter,
                                                      counter_offset);
@@ -369,6 +396,7 @@ void STDMETHODCALLTYPE viewports_hook(ID3D12GraphicsCommandList* self, UINT coun
     if (recording() && count && viewports) {
         const D3D12_VIEWPORT& v = viewports[0];
         add_line(self, text("      viewport %.2f,%.2f %.2fx%.2f", v.TopLeftX, v.TopLeftY, v.Width, v.Height));
+        with_list(self, [&](ListLog& list) { list.inventory.viewport = v; });
     }
     D3D12_VIEWPORT adjusted[D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
     if (viewports && count && count <= D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE) {
@@ -379,6 +407,24 @@ void STDMETHODCALLTYPE viewports_hook(ID3D12GraphicsCommandList* self, UINT coun
         }
     }
     ORIGINAL(ViewportsFn, slot::kListRSSetViewports)(self, count, viewports);
+}
+
+void STDMETHODCALLTYPE scissor_hook(ID3D12GraphicsCommandList* self, UINT count, const D3D12_RECT* rects) {
+    if (recording() && count && rects) {
+        const D3D12_RECT& r = rects[0];
+        add_line(self, text("      scissor %ld,%ld %ld,%ld", r.left, r.top, r.right, r.bottom));
+        with_list(self, [&](ListLog& list) { list.inventory.scissor = r; });
+    }
+    ORIGINAL(ScissorFn, slot::kListRSSetScissorRects)(self, count, rects);
+}
+
+void STDMETHODCALLTYPE copy_buffer_hook(ID3D12GraphicsCommandList* self, ID3D12Resource* target, UINT64 target_offset,
+                                        ID3D12Resource* source, UINT64 source_offset, UINT64 size) {
+    if (inventory::active() && target && source) {
+        inventory::on_copy(target->GetGPUVirtualAddress() + target_offset,
+                           source->GetGPUVirtualAddress() + source_offset, size);
+    }
+    ORIGINAL(CopyBufferFn, slot::kListCopyBufferRegion)(self, target, target_offset, source, source_offset, size);
 }
 
 void copy_finished_targets(ID3D12GraphicsCommandList* self, UINT count, const D3D12_RESOURCE_BARRIER* barriers) {
@@ -518,15 +564,22 @@ void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT co
     }
     if (recording()) {
         std::string line = "    cibles :";
+        std::string names;
         for (UINT i = 0; targets && i < count; ++i) {
             D3D12_CPU_DESCRIPTOR_HANDLE handle = targets[contiguous ? 0 : i];
             if (contiguous) {
                 handle.ptr += static_cast<SIZE_T>(i) * g_rtv_increment;
             }
             line += text(" [%u] ", i) + view_name(handle);
+            names += (i ? "," : "") + view_name(handle);
         }
         line += " | profondeur " + (depth ? view_name(*depth) : std::string("-"));
-        with_list(self, [&](ListLog& list) { list.pass = line.substr(4); });
+        const std::string depth_name = depth ? view_name(*depth) : std::string("-");
+        with_list(self, [&](ListLog& list) {
+            list.pass = line.substr(4);
+            list.inventory.targets = names;
+            list.inventory.depth = depth_name;
+        });
         add_line(self, std::move(line));
     }
     // Avant de passer à la suite : FSR s'exécute quand le jeu quitte la scène pour le bloom.
@@ -649,9 +702,13 @@ void patch_list(void* list) {
     patch(slot::kListDispatch, &dispatch_hook);
     patch(slot::kListExecuteIndirect, &indirect_hook);
     patch(slot::kListCopyTextureRegion, &copy_texture_hook);
+    if (inventory::active()) {
+        patch(slot::kListCopyBufferRegion, &copy_buffer_hook);
+    }
     patch(slot::kListCopyResource, &copy_resource_hook);
     patch(slot::kListResolveSubresource, &resolve_hook);
     patch(slot::kListRSSetViewports, &viewports_hook);
+    patch(slot::kListRSSetScissorRects, &scissor_hook);
     patch(slot::kListResourceBarrier, &barrier_hook);
     patch(slot::kListSetGraphicsRootCbv, &graphics_cbv_hook);
     patch(slot::kListSetComputeRootCbv, &compute_cbv_hook);
@@ -719,6 +776,7 @@ HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_G
                                                                                                pipeline);
     if (SUCCEEDED(result) && desc && pipeline && *pipeline) {
         shaders::on_pipeline_created(static_cast<ID3D12PipelineState*>(*pipeline), *desc);
+        inventory::on_graphics_pipeline(static_cast<ID3D12PipelineState*>(*pipeline), *desc);
     }
     return result;
 }
@@ -827,6 +885,7 @@ void write_report() {
     }
     std::fwrite(g_report.data(), 1, g_report.size(), file);
     std::fclose(file);
+    inventory::write(diag::directory(), g_capture_index);
     diag::log("capture %d écrite (%zu octets)", g_capture_index, g_report.size());
 }
 
@@ -844,6 +903,10 @@ void on_device(ID3D12Device* device) {
     if (SUCCEEDED(device->QueryInterface(__uuidof(ID3D12Device4), reinterpret_cast<void**>(&device4)))) {
         hooks::patch_vtable(device4, slot::kDeviceCreateCommandList1, reinterpret_cast<void*>(&create_list1_hook));
         device4->Release();
+    }
+    inventory::install(device, &tracked_name);
+    if (inventory::active()) {
+        mip_bias::set_root_observer(&inventory::on_root_signature);
     }
 }
 
@@ -881,7 +944,13 @@ void on_texture(ID3D12Resource* resource, const D3D12_RESOURCE_DESC& desc) {
     g_resources[resource] = Texture{text("T%03d %s", g_next_resource++, describe_desc(desc).c_str()), desc};
 }
 
-void on_buffer(ID3D12Resource* resource, const D3D12_RESOURCE_DESC& desc) { constants::on_buffer(resource, desc); }
+void on_buffer(ID3D12Resource* resource, const D3D12_RESOURCE_DESC& desc) {
+    constants::on_buffer(resource, desc);
+    D3D12_HEAP_PROPERTIES heap{};
+    if (inventory::active() && SUCCEEDED(resource->GetHeapProperties(&heap, nullptr))) {
+        inventory::on_buffer(resource->GetGPUVirtualAddress(), desc.Width, heap.Type);
+    }
+}
 
 void on_present(IDXGISwapChain* chain) {
     check_view_key();
@@ -902,6 +971,7 @@ void on_present(IDXGISwapChain* chain) {
             if (g_readback_wait == 0 && g_device && capture_requested()) {
                 dump::begin(g_device);
                 constants::begin();
+                inventory::begin();
                 g_frame_number = 0;
                 const std::lock_guard lock(g_lists_mutex);
                 g_lists.clear();
