@@ -208,6 +208,7 @@ HRESULT STDMETHODCALLTYPE present_hook(IDXGISwapChain* chain, UINT interval, UIN
         keep_window_visible(chain);
         generating = framegen::present();
     }
+    const diag::watch::Scope scope("Present d'origine");
     return original_of<PresentFn>(chain, slot::kSwapChainPresent)(chain, interval, flags);
 }
 
@@ -220,6 +221,7 @@ HRESULT STDMETHODCALLTYPE present1_hook(IDXGISwapChain1* chain, UINT interval, U
         keep_window_visible(chain);
         generating = framegen::present();
     }
+    const diag::watch::Scope scope("Present1 d'origine");
     return original_of<Present1Fn>(chain, slot::kSwapChainPresent1)(chain, interval, flags, parameters);
 }
 

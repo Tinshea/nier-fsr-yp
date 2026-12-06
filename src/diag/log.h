@@ -26,4 +26,21 @@ private:
     bool on_ = false;
 };
 
+// Chien de garde : note ce que fait chaque thread dans les appels qui peuvent attendre longtemps (verrous,
+// FidelityFX, Present). Si l'un d'eux dure plus de 2 s, le journal reçoit le thread, la phase et les derniers
+// événements. Coût : quelques écritures atomiques par appel.
+namespace watch {
+class Scope {
+public:
+    explicit Scope(const char* what, unsigned long long detail = 0);
+    ~Scope();
+    Scope(const Scope&) = delete;
+    Scope& operator=(const Scope&) = delete;
+
+private:
+    const char* what_;
+    unsigned long long detail_;
+};
+}  // namespace watch
+
 }  // namespace diag

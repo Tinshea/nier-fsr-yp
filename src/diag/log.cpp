@@ -2,10 +2,12 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <cstdarg>
 #include <cstdio>
 #include <mutex>
 #include <string>
+#include <thread>
 
 namespace diag {
 namespace {
@@ -74,5 +76,108 @@ void log(const char* format, ...) {
     std::fputs("\r\n", g_file);
     std::fflush(g_file);
 }
+
+namespace watch {
+namespace {
+
+struct Event {
+    std::atomic<unsigned long long> time{0};
+    std::atomic<unsigned long long> detail{0};
+    std::atomic<const char*> what{nullptr};
+    std::atomic<unsigned> thread{0};
+    std::atomic<char> kind{' '};  // '>' entrée, '<' sortie
+};
+
+constexpr unsigned kEvents = 128;
+constexpr unsigned kSlots = 32;
+Event g_events[kEvents];
+std::atomic<unsigned> g_next{0};
+
+struct Slot {
+    std::atomic<unsigned> thread{0};
+    std::atomic<const char*> what{nullptr};   // phase la plus récente du thread
+    std::atomic<unsigned long long> since{0};
+    std::atomic<unsigned long long> detail{0};
+    std::atomic<int> depth{0};
+    std::atomic<unsigned long long> reported{0};
+};
+Slot g_slots[kSlots];
+std::atomic<bool> g_started{false};
+
+Slot& slot_for(unsigned thread) {
+    for (unsigned i = 0; i < kSlots; ++i) {
+        unsigned expected = 0;
+        if (g_slots[i].thread.load() == thread || g_slots[i].thread.compare_exchange_strong(expected, thread)) {
+            return g_slots[i];
+        }
+    }
+    return g_slots[thread % kSlots];
+}
+
+void record(char kind, const char* what, unsigned long long detail, unsigned thread) {
+    Event& event = g_events[g_next.fetch_add(1) % kEvents];
+    event.kind = kind;
+    event.what = what;
+    event.detail = detail;
+    event.thread = thread;
+    event.time = GetTickCount64();
+}
+
+void dog() {
+    for (;;) {
+        Sleep(500);
+        const unsigned long long now = GetTickCount64();
+        bool dumped = false;
+        for (Slot& slot : g_slots) {
+            const char* what = slot.what.load();
+            const unsigned long long since = slot.since.load();
+            if (!what || slot.depth.load() <= 0 || now - since < 2000 || slot.reported.load() == since) {
+                continue;
+            }
+            slot.reported = since;
+            log("chien de garde : thread %u dans « %s » (détail %llu) depuis %llu ms", slot.thread.load(), what,
+                slot.detail.load(), now - since);
+            dumped = true;
+        }
+        if (dumped) {
+            const unsigned end = g_next.load();
+            for (unsigned i = end > 40 ? end - 40 : 0; i < end; ++i) {
+                const Event& event = g_events[i % kEvents];
+                if (event.what.load()) {
+                    log("chien de garde :   il y a %llu ms, thread %u %c %s (%llu)", now - event.time.load(),
+                        event.thread.load(), event.kind.load(), event.what.load(), event.detail.load());
+                }
+            }
+        }
+    }
+}
+
+}  // namespace
+
+Scope::Scope(const char* what, unsigned long long detail) : what_(what), detail_(detail) {
+    if (!g_started.exchange(true)) {
+        std::thread(dog).detach();
+    }
+    const unsigned thread = GetCurrentThreadId();
+    Slot& slot = slot_for(thread);
+    slot.depth.fetch_add(1);
+    slot.detail = detail;
+    slot.what = what;
+    slot.since = GetTickCount64();
+    record('>', what, detail, thread);
+}
+
+Scope::~Scope() {
+    const unsigned thread = GetCurrentThreadId();
+    Slot& slot = slot_for(thread);
+    record('<', what_, detail_, thread);
+    if (slot.depth.fetch_sub(1) <= 1) {
+        slot.what = nullptr;
+    } else {
+        slot.since = GetTickCount64();  // retour dans l'appel englobant
+    }
+}
+
+}  // namespace watch
 
 }  // namespace diag

@@ -49,6 +49,11 @@ std::atomic<bool> g_enabled{false};
 std::atomic<unsigned> g_generated{0};
 thread_local bool t_creating = false;
 
+std::unique_lock<std::recursive_mutex> take_lock(const char* who) {
+    const diag::watch::Scope scope(who, g_frame);
+    return std::unique_lock<std::recursive_mutex>(g_mutex);
+}
+
 bool load() {
     if (g_ffx.CreateContext) {
         return true;
@@ -86,6 +91,7 @@ void configure(bool enabled) {
                  (g_tear_lines.read() ? FFX_FRAMEGENERATION_FLAG_DRAW_DEBUG_TEAR_LINES : 0) |
                  (g_reset_indicators.read() ? FFX_FRAMEGENERATION_FLAG_DRAW_DEBUG_RESET_INDICATORS : 0);
     desc.frameID = g_frame;
+    const diag::watch::Scope scope("ffxConfigure (génération)", g_frame);
     const ffxReturnCode_t code = g_ffx.Configure(&g_context, &desc.header);
     if (code != FFX_API_RETURN_OK && !g_failed) {
         g_failed = true;
@@ -95,6 +101,7 @@ void configure(bool enabled) {
 
 void wait_for_presents() {
     if (g_swap_context) {
+        const diag::watch::Scope scope("attente des présentations (WaitForPresents)", g_frame);
         ffxDispatchDescFrameGenerationSwapChainWaitForPresentsDX12 wait{};
         wait.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_WAIT_FOR_PRESENTS_DX12;
         g_ffx.Dispatch(&g_swap_context, &wait.header);
@@ -105,7 +112,10 @@ void destroy_context() {
     if (g_context) {
         configure(false);
         wait_for_presents();
-        g_ffx.DestroyContext(&g_context, nullptr);
+        {
+            const diag::watch::Scope scope("DestroyContext (génération)", g_frame);
+            g_ffx.DestroyContext(&g_context, nullptr);
+        }
         g_context = nullptr;
     }
 }
@@ -143,6 +153,7 @@ bool create_context(UINT render_width, UINT render_height, UINT width, UINT heig
     if (checked) {
         desc.flags |= FFX_FRAMEGENERATION_ENABLE_DEBUG_CHECKING;
     }
+    const diag::watch::Scope scope("CreateContext (génération)", g_frame);
     const ffxReturnCode_t code = g_ffx.CreateContext(&g_context, &desc.header, nullptr);
     if (code != FFX_API_RETURN_OK) {
         g_context = nullptr;
@@ -223,7 +234,7 @@ bool creating() { return t_creating; }
 void set_enabled(bool enabled) { g_enabled = enabled; }
 
 void prepare(const fsr::Prepared& in) {
-    const std::lock_guard lock(g_mutex);
+    const auto lock = take_lock("verrou de génération : prepare");
     DXGI_SWAP_CHAIN_DESC1 chain{};
     if (!g_chain || g_failed || !g_enabled || FAILED(g_chain->GetDesc1(&chain)) || chain.Width < in.width ||
         chain.Height < in.height || !create_context(in.width, in.height, chain.Width, chain.Height)) {
@@ -257,6 +268,7 @@ void prepare(const fsr::Prepared& in) {
         view.cameraForward[axis] = in.camera.forward[axis];
     }
     desc.header.pNext = reinterpret_cast<ffxApiHeader*>(&view.header);
+    const diag::watch::Scope scope("ffxDispatch préparation", g_frame);
     const ffxReturnCode_t code = g_ffx.Dispatch(&g_context, &desc.header);
     if (code != FFX_API_RETURN_OK) {
         g_failed = true;
@@ -265,7 +277,7 @@ void prepare(const fsr::Prepared& in) {
 }
 
 std::unique_lock<std::recursive_mutex> present() {
-    std::unique_lock lock(g_mutex);
+    auto lock = take_lock("verrou de génération : present");
     if (!g_swap_context) {
         return {};
     }

@@ -49,6 +49,7 @@ void wait_for(UINT64 value) {
 
 // Tout ce que la file a reçu, travail du jeu compris.
 void wait_idle() {
+    const diag::watch::Scope scope("proxy::wait_idle");
     if (g_queue && g_fence && SUCCEEDED(g_queue->Signal(g_fence, ++g_value))) {
         wait_for(g_value);
     }
@@ -400,6 +401,7 @@ private:
     bool owns() const { return g_owner == this; }
 
     void before_present(UINT flags) {
+        const diag::watch::Scope scope("proxy::before_present");
         const std::lock_guard lock(g_mutex);
         if (owns() && (flags & DXGI_PRESENT_TEST) == 0) {
             copy_current(real_);
@@ -407,6 +409,7 @@ private:
     }
 
     HRESULT after_present(UINT flags, HRESULT result) {
+        const diag::watch::Scope scope("proxy::after_present");
         const std::lock_guard lock(g_mutex);
         if (owns() && (flags & DXGI_PRESENT_TEST) == 0 && SUCCEEDED(result)) {
             g_index = (g_index + 1) % g_count;
