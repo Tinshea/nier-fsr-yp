@@ -7,8 +7,10 @@
 #include <ffx_api_loader.h>
 #include <ffx_framegeneration.h>
 
+#include <algorithm>
 #include <atomic>
 #include <mutex>
+#include <vector>
 
 #include "diag/log.h"
 
@@ -52,6 +54,9 @@ thread_local bool t_creating = false;
 // P5 : image sans interface. La texture est créée avec le contexte, au repos en NON_PIXEL_SHADER_RESOURCE (l'état
 // que FidelityFX attend), et n'est transmise qu'une fois qu'une copie a réussi.
 diag::Flag g_p5{L"nier_fsr_p5.flag"};
+// P5 point 3 : génération en asynchrone (file de calcul asynchrone), à mesurer avant de s'en servir.
+diag::Flag g_p5_async{L"nier_fsr_p5_async.flag"};
+bool g_async = false;  // décidé à la création du contexte
 std::atomic<bool> g_hudless_ready{false};
 std::atomic<unsigned> g_hudless_passed{0};
 
@@ -93,12 +98,13 @@ void configure(bool enabled) {
     desc.frameGenerationEnabled = enabled;
     desc.generationRect = {0, 0, static_cast<int32_t>(g_width), static_cast<int32_t>(g_height)};
     desc.onlyPresentGenerated = g_only.read();
+    desc.allowAsyncWorkloads = g_async;
     desc.flags = (g_debug_view.read() ? FFX_FRAMEGENERATION_FLAG_DRAW_DEBUG_VIEW : 0) |
                  (g_tear_lines.read() ? FFX_FRAMEGENERATION_FLAG_DRAW_DEBUG_TEAR_LINES : 0) |
                  (g_reset_indicators.read() ? FFX_FRAMEGENERATION_FLAG_DRAW_DEBUG_RESET_INDICATORS : 0);
     desc.frameID = g_frame;
     if (g_hudless_ready) {
-        if (ID3D12Resource* hudless = hudless::output()) {
+        if (ID3D12Resource* hudless = hudless::output(g_frame)) {
             desc.HUDLessColor = ffxApiGetResourceDX12(hudless, FFX_API_RESOURCE_STATE_COMPUTE_READ);
             ++g_hudless_passed;
         }
@@ -171,6 +177,10 @@ bool create_context(UINT render_width, UINT render_height, UINT width, UINT heig
     desc.maxRenderSize = {width, height};
     desc.backBufferFormat = FFX_API_SURFACE_FORMAT_R8G8B8A8_UNORM;
     const bool hudless_wanted_here = g_p5.read();
+    g_async = g_p5_async.read();
+    if (g_async) {
+        desc.flags |= FFX_FRAMEGENERATION_ENABLE_ASYNC_WORKLOAD_SUPPORT;
+    }
     const bool checked = GetFileAttributesW((diag::directory() + L"nier_fsr_debugcheck.flag").c_str()) !=
                          INVALID_FILE_ATTRIBUTES;
     if (checked) {
@@ -184,9 +194,10 @@ bool create_context(UINT render_width, UINT render_height, UINT width, UINT heig
         diag::log("génération d'images : contexte refusé (0x%08X)", code);
         return false;
     }
-    diag::log("génération d'images : contexte %ux%u (scène %ux%u)", width, height, render_width, render_height);
+    diag::log("génération d'images : contexte %ux%u (scène %ux%u), travail %s", width, height, render_width,
+              render_height, g_async ? "asynchrone" : "synchrone");
     if (hudless_wanted_here) {
-        const bool made = hudless::create(g_device, width, height);
+        const bool made = hudless::create(g_device, width, height, g_async ? 2 : 1);
         diag::log("P5 : image sans interface %ux%u R8G8B8A8 (copie R11G11B10F, conversion à la présentation) : %s",
                   width, height, made ? "prête" : "indisponible");
     }
@@ -309,6 +320,37 @@ std::unique_lock<std::recursive_mutex> present() {
     if (!g_swap_context) {
         return {};
     }
+    if (g_context && g_wanted && !g_failed) {
+        // P5 point 4 : régularité des images rendues pendant que la génération travaille.
+        static LARGE_INTEGER s_last{};
+        static std::vector<float> s_gaps;
+        LARGE_INTEGER now, frequency;
+        QueryPerformanceCounter(&now);
+        QueryPerformanceFrequency(&frequency);
+        if (s_last.QuadPart != 0) {
+            s_gaps.push_back(static_cast<float>(1000.0 * static_cast<double>(now.QuadPart - s_last.QuadPart) /
+                                                static_cast<double>(frequency.QuadPart)));
+        }
+        s_last = now;
+        if (s_gaps.size() >= 1500) {
+            std::vector<float> sorted = s_gaps;
+            std::sort(sorted.begin(), sorted.end());
+            double sum = 0;
+            for (const float gap : s_gaps) {
+                sum += gap;
+            }
+            const double mean = sum / static_cast<double>(s_gaps.size());
+            unsigned slow = 0;
+            for (const float gap : s_gaps) {
+                slow += gap > 1.5 * mean ? 1 : 0;
+            }
+            diag::log("P5 : régularité sur %zu images rendues : moyenne %.2f ms, 99e centile %.2f, pire %.2f, "
+                      "%u à plus de 1,5 fois la moyenne, travail %s",
+                      s_gaps.size(), mean, sorted[sorted.size() * 99 / 100], sorted.back(), slow,
+                      g_async ? "asynchrone" : "synchrone");
+            s_gaps.clear();
+        }
+    }
     if (g_context) {
         // Image sans scène préparée (menus, chargements) : affichée telle quelle.
         if (!g_configured) {
@@ -327,7 +369,7 @@ std::unique_lock<std::recursive_mutex> present() {
 
 unsigned take_generated() { return g_generated.exchange(0); }
 
-bool hudless_wanted() { return hudless::output() != nullptr && g_enabled; }
+bool hudless_wanted() { return hudless::output(0) != nullptr && g_enabled; }
 
 bool capture_hudless(ID3D12GraphicsCommandList* list, ID3D12Resource* image, D3D12_RESOURCE_STATES state) {
     return g_enabled && hudless::record_copy(list, image, state);
@@ -335,7 +377,8 @@ bool capture_hudless(ID3D12GraphicsCommandList* list, ID3D12Resource* image, D3D
 
 // Avant la présentation du jeu : l'image sans interface de cette image devient utilisable.
 void submit_hudless(ID3D12CommandQueue* queue) {
-    if (hudless::convert(queue)) {
+    const auto lock = take_lock("verrou de génération : image sans interface");
+    if (hudless::convert(queue, g_frame)) {
         g_hudless_ready = true;
     }
 }

@@ -27,7 +27,8 @@ float4 pixel(float4 position : SV_Position) : SV_Target {
 std::mutex g_mutex;
 ID3D12Device* g_device = nullptr;
 ID3D12Resource* g_copy = nullptr;  // R11G11B10F, au repos en PIXEL_SHADER_RESOURCE
-std::atomic<ID3D12Resource*> g_output{nullptr};
+std::atomic<ID3D12Resource*> g_outputs[2] = {};
+UINT g_buffers = 1;
 ID3D12RootSignature* g_root = nullptr;
 ID3D12PipelineState* g_pipeline = nullptr;
 ID3D12DescriptorHeap* g_srv_heap = nullptr;
@@ -102,7 +103,9 @@ bool fail(const char* step, HRESULT result) {
 void destroy_locked() {
     g_pending = false;
     wait_for(g_fence_value);
-    g_output = nullptr;
+    for (std::atomic<ID3D12Resource*>& output : g_outputs) {
+        output = nullptr;
+    }
     release(g_pipeline);
     release(g_root);
     release(g_srv_heap);
@@ -172,21 +175,29 @@ bool create_pipeline() {
 
 }  // namespace
 
-bool create(ID3D12Device* device, UINT width, UINT height) {
+bool create(ID3D12Device* device, UINT width, UINT height, UINT buffers) {
     const std::lock_guard lock(g_mutex);
-    if (g_output.load() && g_device == device && g_width == width && g_height == height) {
+    buffers = buffers > 1 ? 2 : 1;
+    if (g_outputs[0].load() && g_device == device && g_width == width && g_height == height && g_buffers == buffers) {
         return true;
     }
     destroy_locked();
     g_device = device;
+    g_buffers = buffers;
     g_width = width;
     g_height = height;
     g_copy = make_texture(DXGI_FORMAT_R11G11B10_FLOAT, D3D12_RESOURCE_FLAG_NONE,
                           D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    ID3D12Resource* output = make_texture(DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
-                                          D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    if (!g_copy || !output) {
-        release(output);
+    ID3D12Resource* outputs[2] = {};
+    bool made = g_copy != nullptr;
+    for (UINT i = 0; i < buffers; ++i) {
+        outputs[i] = make_texture(DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+                                  D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        made = made && outputs[i] != nullptr;
+    }
+    if (!made) {
+        release(outputs[0]);
+        release(outputs[1]);
         destroy_locked();
         return fail("textures", E_FAIL);
     }
@@ -195,7 +206,7 @@ bool create(ID3D12Device* device, UINT width, UINT height) {
                                     D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0};
     result = device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&g_srv_heap));
     if (SUCCEEDED(result)) {
-        heap = {D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1, D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0};
+        heap = {D3D12_DESCRIPTOR_HEAP_TYPE_RTV, buffers, D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0};
         result = device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&g_rtv_heap));
     }
     for (UINT i = 0; i < kFrames && SUCCEEDED(result); ++i) {
@@ -214,7 +225,8 @@ bool create(ID3D12Device* device, UINT width, UINT height) {
         }
     }
     if (FAILED(result) || !create_pipeline()) {
-        release(output);
+        release(outputs[0]);
+        release(outputs[1]);
         const HRESULT code = result;
         destroy_locked();
         return FAILED(code) ? fail("objets de conversion", code) : false;
@@ -225,27 +237,34 @@ bool create(ID3D12Device* device, UINT width, UINT height) {
     srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     srv.Texture2D.MipLevels = 1;
     device->CreateShaderResourceView(g_copy, &srv, g_srv_heap->GetCPUDescriptorHandleForHeapStart());
-    device->CreateRenderTargetView(output, nullptr, g_rtv_heap->GetCPUDescriptorHandleForHeapStart());
-    g_output = output;
+    const UINT rtv_step = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+    for (UINT i = 0; i < buffers; ++i) {
+        D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtv_heap->GetCPUDescriptorHandleForHeapStart();
+        rtv.ptr += static_cast<SIZE_T>(i) * rtv_step;
+        device->CreateRenderTargetView(outputs[i], nullptr, rtv);
+        g_outputs[i] = outputs[i];
+    }
     return true;
 }
 
 void destroy() {
     const std::lock_guard lock(g_mutex);
-    if (g_output.load()) {
-        ID3D12Resource* output = g_output.exchange(nullptr);
+    if (g_outputs[0].load()) {
+        ID3D12Resource* kept[2] = {g_outputs[0].load(), g_outputs[1].load()};
         destroy_locked();
-        if (output) {
-            output->Release();
+        for (ID3D12Resource* output : kept) {
+            if (output) {
+                output->Release();
+            }
         }
     }
 }
 
-ID3D12Resource* output() { return g_output.load(); }
+ID3D12Resource* output(unsigned long long frame) { return g_outputs[g_buffers > 1 ? frame & 1 : 0].load(); }
 
 bool record_copy(ID3D12GraphicsCommandList* list, ID3D12Resource* image, D3D12_RESOURCE_STATES state) {
     ID3D12Resource* copy = g_copy;
-    if (!list || !image || !copy || !g_output.load()) {
+    if (!list || !image || !copy || !g_outputs[0].load()) {
         return false;
     }
     const D3D12_RESOURCE_DESC wanted = copy->GetDesc();
@@ -266,12 +285,13 @@ bool record_copy(ID3D12GraphicsCommandList* list, ID3D12Resource* image, D3D12_R
     return true;
 }
 
-bool convert(ID3D12CommandQueue* queue) {
+bool convert(ID3D12CommandQueue* queue, unsigned long long frame) {
     if (!queue || !g_pending.exchange(false)) {
         return false;
     }
     const std::lock_guard lock(g_mutex);
-    ID3D12Resource* output = g_output.load();
+    const UINT which = g_buffers > 1 ? static_cast<UINT>(frame & 1) : 0;
+    ID3D12Resource* output = g_outputs[which].load();
     if (!output) {
         return false;
     }
@@ -291,7 +311,8 @@ bool convert(ID3D12CommandQueue* queue) {
     const D3D12_RECT scissor{0, 0, static_cast<LONG>(g_width), static_cast<LONG>(g_height)};
     g_list->RSSetViewports(1, &viewport);
     g_list->RSSetScissorRects(1, &scissor);
-    const D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtv_heap->GetCPUDescriptorHandleForHeapStart();
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtv_heap->GetCPUDescriptorHandleForHeapStart();
+    rtv.ptr += static_cast<SIZE_T>(which) * g_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
     g_list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
     g_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     g_list->DrawInstanced(3, 1, 0, 0);
