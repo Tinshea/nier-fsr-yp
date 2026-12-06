@@ -82,7 +82,7 @@ Resistance Camp, 2560x1440, standing still, frame generation off. FPS over 10 se
 - FSR costs about **2.3 ms** with FSR 4 at every ratio, and **0.6 to 1.3 ms** with FSR 3.1.
 - Against the previous approach (stretching the final image, render scale 0.75): no loss above 10 %, Native AA is equal, Quality gains 9 % with FSR 4 and ties with FSR 3.1.
 - AMD's debug checker (FSR 3.1) reports no warning over 4 runs; 6 consecutive Alt+Tab cycles do not hang the game.
-- The reactive mask adds about **0.06 ms** to FSR 3.1 Quality.
+- The reactive mask adds **0.06 to 0.08 ms** to FSR 3.1 Quality (camp and fireworks viewpoint).
 - Run-to-run noise of the built-in benchmark is under 1 FPS on the average ([`notes/benchmark.md`](notes/benchmark.md)).
 
 ---
@@ -123,7 +123,7 @@ Work is organised in phases, each ending with a build, the tests, an in-game tri
 | **P0** | Reference measurements before the rework | Done, [`notes/reference.md`](notes/reference.md) |
 | **P1** | Render inventory: passes, shaders, constants, textures | Done, [`notes/passes.md`](notes/passes.md) |
 | **P2** | Reduced render region, FSR upscales it | Done, with open points, [`notes/p2_bilan.md`](notes/p2_bilan.md) |
-| **P3** | Reactive mask for transparent effects | **In progress**: the mask is generated and marks the right things in the camp; its effect on ghosting is not judged yet |
+| **P3** | Reactive mask for transparent effects | **In progress**: the mask is generated and marks the right things in the camp; it marks the fireworks area, costs 0.08 ms; its effect on ghosting is not judged yet |
 | P4 | Motion vectors for objects, not only the camera | Not started |
 | P5 | UI-free image for frame generation | Not started |
 | P6 | Final audit against AMD's checklist | Not started |
@@ -132,7 +132,7 @@ Work is organised in phases, each ending with a build, the tests, an in-game tri
 
 - **One machine, one scene.** Everything was tried on an RX 7700 XT and almost only in the Resistance Camp. No combat, no cutscene, no other area.
 - **Sharpness in motion is not evaluated.** On still captures, Quality is 9 to 11 % less fine than the old 0.75 path, but the ratio is not the same (1.5 against 1.33).
-- **The reactive mask's effect on ghosting is not judged.** In the camp it marks about 400 pixels, mostly the animated blue wall screen. Particles, sparks and smoke still have to be tried.
+- **The reactive mask's effect on ghosting is not judged.** At the park fireworks viewpoint the exported mask marks about 3000 pixels around the fireworks, and 50 to 70 when none are on screen. Side-by-side captures cannot show the difference because the fireworks are random; a measurement on a sequence is still missing.
 - **FSR 4 cannot run with AMD's debug checker**, so only FSR 3.1 is checked that way.
 - **About 1.1 ms are unexplained** in Quality mode: shadows and geometry do not shrink with the region.
 - **NAMS' own render scale below 1** stretches the image itself and ignores FSR modes since the old path was removed.

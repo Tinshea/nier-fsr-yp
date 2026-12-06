@@ -277,3 +277,17 @@ FSR 3.1, Quality, échelle 1, génération coupée, sauvegarde du parc (`p3p_off
 - **Masque exporté** (6 relevés) : 0 pixel marqué dans 2, 19 à 75 pixels dans les 4 autres (zones de 20 à 100 pixels de large, à 229/255), soit moins de 0,003 % de l'image.
 - **Scène vue** : à l'arrêt, 2B devant un distributeur et la grille du parc ; en rotation, une place avec arbres et bâtiments. **Aucun feu d'artifice, aucune étincelle ni petit robot dans les captures** : la caméra de chargement ne regarde pas les effets. Les images avec et sans masque ne montrent donc pas de différence exploitable (2B n'est pas dans la même pose d'un lancement à l'autre).
 - **Conclusion** : la génération marche, coûte peu, mais l'effet sur les traînées n'est **pas jugé**. Il faut une sauvegarde dont la caméra regarde des effets lumineux ou des particules.
+
+## P3 devant les feux d'artifice (2026-12-06)
+
+Point de vue : sauvegarde rapide de l'utilisateur au parc, puis marche automatique (`tools/trial/goto_spot.py`, option `-Park` de `trial.ps1`) jusqu'à (646,7 ; 14,3 ; 375,6), caméra vers (0,87 ; 0,18 ; -0,46). La sauvegarde n'est pas consommée au chargement (fichiers identiques après). FSR 3.1, Quality, échelle 1, génération d'images coupée, 4 captures espacées de 3 s par lancement. Les trois lancements (`p3f_off`, `p3f_on`, `p3f_exp`) arrivent à environ 2 m de la cible ; l'export arrive un peu plus loin (647,2 ; 15,4 ; 381,7) : la marche n'est pas exactement répétable.
+
+| Lancement | Coût de FSR | FPS |
+|---|---|---|
+| sans masque | 0,95 ms (FSR 0,84) | 141,1 |
+| avec masque | 1,03 ms (FSR 0,92) | 139,6 |
+
+- **Surcoût du masque** : +0,08 ms (+0,06 ms dans le camp). Aucun avertissement.
+- **Masque exporté** (3 relevés de 2 images) : au premier relevé 3133 puis 2799 pixels marqués (0,08 %), dans une zone en haut au centre (x 726..1205, y 0..701, valeur max 229), là où sont les feux d'artifice ; aux deux autres relevés 49 à 66 pixels. La lecture du fichier suppose que les octets utiles sont les derniers 2560x1440 du fichier : non vérifié.
+- **Effet sur les traînées : non jugé.** Les captures avec et sans masque ne montrent pas les mêmes phases des feux d'artifice (aléatoires), donc une comparaison à l'œil ne prouve rien. Pas de traînée gênante vue dans aucune des deux, mais ce n'est pas une mesure.
+- **Pas fait** : FSR 4 avec le masque, génération d'images avec le masque, mesure de traînées sur une séquence (par exemple différence d'images successives), T&C.
