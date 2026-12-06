@@ -42,15 +42,25 @@ Mesure (essais `p5t_sync` et `p5t_async`, mêmes réglages : FSR 3.1, Quality, �
 - Les 60 images par seconde vues pendant les chargements ou les menus sont la cadence du jeu sans scène préparée, pas un réglage.
 - Le plugin n'impose rien : le journal contient « P5 : régularité sur 1500 images rendues » (moyenne, 99e centile, pire, images lentes) pour juger sur n'importe quelle machine.
 
+## Changement fenêtré / plein écran (point 5)
+
+Essai `p5w` (FSR 3.1, Quality, échelle 1, génération d'images, image sans interface, vérificateur actif) : après le chargement, Alt+Entrée deux fois (fenêtre, puis retour), envoyés par le script, à 12 secondes d'écart.
+
+- **Journal** : à chaque changement le jeu redemande son mode (« plein écran demandé par le jeu : non » puis « oui »), la swap chain est recréée (textures de 2560x1440, sortie de l'interpolation de FidelityFX recréée), la génération se coupe puis se rétablit **deux images plus tard** (images 19884 puis 19886 ; 21138 puis 21140).
+- **Effet** : un à-coup d'environ 0,2 s à chaque changement (images les plus longues : 222,8 ms, 180,1 ms), puis retour à 9,2–9,4 ms par image rendue, 1498 à 1500 images intercalées sur 1500 (7 à 8 attentes sur la fenêtre du changement, 0 ensuite).
+- **Aucun avertissement ni erreur** du vérificateur d'AMD dans tout le journal. Le jeu ne se bloque pas. L'image sans interface continue d'être copiée et transmise à chaque image (1498 à 1500 sur 1500).
+- **Captures** (`p5w_a1.png` fenêtré, `p5w_a2.png` retour) : l'image est correcte dans les deux modes. En mode fenêtré une bande noire d'environ 60 pixels apparaît en bas de la capture : c'est la zone cliente de la fenêtre, pas cherchée plus loin (le remplacement par « sans bordure » du proxy existait avant P5).
+- Sauvegardes, `SystemData.dat`, `Graphic.ini` et réglages du plugin identiques après l'essai.
+- **Limites** : Alt+Entrée seulement (pas le menu d'options du jeu), un seul écran de 240 Hz, pas d'essai de redimensionnement de la résolution.
+
 ## Ce qui n'est pas montré
 
 - **Gain visible** : sur ta sauvegarde le HUD est caché ; seul le réticule est dessiné. Sur les images générées seules il est net avec et sans l'image sans interface (`p5_reticule.png`) : un réticule fixe n'est pas abîmé par l'interpolation. Pour voir un écart, il faut une scène avec jauges et textes visibles qui bougent.
 - **Menu pause** : aucune image n'est intercalée dans les menus (pas de scène préparée), donc rien à comparer là.
 - **Images sans interface dans le jeu** : si une image n'a pas de dessin d'interface, la texture garde le contenu de l'image précédente (le chemin « image finale » ne s'est jamais déclenché ici). Compteur dans le journal : `P5 : ... au branchement de la swap chain`.
-- **Point 5 de la spécification** : le changement fenêtré / plein écran avec génération n'est pas essayé.
 
 ## Suite possible
 
 1. Une scène avec le HUD visible (tu l'actives) pour mesurer la netteté des textes et jauges avec et sans l'image sans interface.
-2. Essayer le changement fenêtré / plein écran avec la génération (point 5).
+2. Un changement de résolution depuis le menu du jeu avec la génération.
 3. P6, seulement sur ton accord.
