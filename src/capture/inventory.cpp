@@ -3,6 +3,8 @@
 #include <windows.h>
 
 #include <atomic>
+#include <cctype>
+#include <cstring>
 #include <map>
 #include <cstdio>
 #include <mutex>
@@ -406,6 +408,67 @@ Collected collect(const void* list, list_state::Bind bind) {
 }  // namespace
 
 bool active() { return g_active.load(std::memory_order_relaxed); }
+
+bool skipped(const void* pipeline) {
+    static std::atomic<bool> any{false};
+    static std::atomic<ULONGLONG> checked{0};
+    static std::mutex mutex;
+    static std::vector<std::string> prefixes;
+    if (!g_active.load(std::memory_order_relaxed) || !pipeline) {
+        return false;
+    }
+    const ULONGLONG now = GetTickCount64();
+    if (now - checked.load(std::memory_order_relaxed) > 1000) {
+        checked.store(now, std::memory_order_relaxed);
+        std::vector<std::string> read;
+        FILE* file = nullptr;
+        if (_wfopen_s(&file, (diag::directory() + L"nier_fsr_p2skip.txt").c_str(), L"rb") == 0 && file) {
+            char text[1024] = {};
+            const size_t size = std::fread(text, 1, sizeof(text) - 1, file);
+            std::fclose(file);
+            std::string word;
+            for (size_t i = 0; i <= size; ++i) {
+                const char c = i < size ? text[i] : ' ';
+                if (std::isxdigit(static_cast<unsigned char>(c))) {
+                    word += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                } else if (!word.empty()) {
+                    read.push_back(word);
+                    word.clear();
+                }
+            }
+        }
+        const std::lock_guard lock(mutex);
+        if (read != prefixes) {
+            prefixes = read;
+            diag::log("P2 : recherche de cause, %zu shader(s) ignoré(s)", prefixes.size());
+        }
+        any.store(!prefixes.empty(), std::memory_order_relaxed);
+    }
+    if (!any.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    UINT64 ps = 0, cs = 0;
+    {
+        const std::shared_lock lock(g_objects_mutex);
+        const auto found = g_pipelines.find(pipeline);
+        if (found == g_pipelines.end()) {
+            return false;
+        }
+        ps = found->second.ps;
+        cs = found->second.cs;
+    }
+    char text[2][17];
+    std::snprintf(text[0], sizeof(text[0]), "%016llx", static_cast<unsigned long long>(ps));
+    std::snprintf(text[1], sizeof(text[1]), "%016llx", static_cast<unsigned long long>(cs));
+    const std::lock_guard lock(mutex);
+    for (const std::string& prefix : prefixes) {
+        if ((ps && std::strncmp(text[0], prefix.c_str(), prefix.size()) == 0) ||
+            (cs && std::strncmp(text[1], prefix.c_str(), prefix.size()) == 0)) {
+            return true;
+        }
+    }
+    return false;
+}
 
 void install(ID3D12Device* device, Namer namer, bool forced) {
     if (!forced && GetFileAttributesW((diag::directory() + L"nier_fsr_inventory.flag").c_str()) ==

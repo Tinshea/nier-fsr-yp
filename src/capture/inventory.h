@@ -34,6 +34,11 @@ struct Pass {
     D3D12_RECT scissor{};
 };
 
+// Recherche de cause (P2) : les dessins et calculs dont le shader figure dans nier_fsr_p2skip.txt (début d'empreinte
+// en hexadécimal, séparés par des espaces ou des lignes) sont ignorés. Le fichier est relu une fois par seconde.
+// Seulement quand l'inventaire est actif.
+bool skipped(const void* pipeline);
+
 void begin();
 // Un dessin (ou un calcul) du jeu sur `list`. Les dessins identiques d'une même passe sont comptés ensemble.
 void draw(const void* list, const Pass& pass, bool compute);

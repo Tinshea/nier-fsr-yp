@@ -1,9 +1,10 @@
-﻿param([string]$Name, [string]$Scale = '0.6667', [string]$Fsr4 = 'true', [switch]$Dump, [int]$Sharp = 2, [string]$Fg = 'false', [switch]$AltTab, [switch]$Move, [switch]$Views, [switch]$Inventory, [switch]$Bench, [string]$Region = '')
+﻿param([string]$Name, [string]$Scale = '0.6667', [string]$Fsr4 = 'true', [switch]$Dump, [int]$Sharp = 2, [string]$Fg = 'false', [switch]$AltTab, [switch]$Move, [switch]$Views, [switch]$Inventory, [switch]$Bench, [string]$Region = '', [string]$Skip = '')
 # Lance le jeu, charge la partie (camp de la Résistance), capture (et relève des images), puis ferme et restaure.
 # Les sauvegardes sont copiées avant et comparées après. Mesures et journal : out\<Name>.txt et .log.
 # -Views : captures des vues de débogage d'AMD (fichiers drapeaux), une par une.
 # -Bench : benchmark en trois segments (arrêt 20 s, rotation, course) ; résumé comparé aux passages précédents.
 # -Region <ratio> : essai P2, zone de rendu réduite (2 = moitié) ; lodmod render_scale doit rester à 1.
+# -Skip "a;b c;d" : recherche de cause P2 (avec -Region) : ignore tour à tour des groupes de shaders (débuts d'empreinte) et mesure la luminance des quatre quarts d'écran.
 # -Inventory : inventaire des passes à l'arrêt, après rotation et en courant ; fichiers dans out\<Name>\.
 if (Get-Process NAMS -ErrorAction SilentlyContinue) { "JEU OUVERT : arrêt"; exit 1 }
 $S = Join-Path $PSScriptRoot "out"; New-Item -ItemType Directory -Force $S | Out-Null
@@ -32,7 +33,7 @@ try {
     [IO.File]::WriteAllText($set, "{`n  `"fsr`": true,`n  `"upscaler`": `"$up`",`n  `"sharpness`": `"$($Sharp * 25)`",`n  `"frame_generation`": $Fg`n}`n", $utf8)
     # Doit exister avant que le jeu crée son device.
     if ($Region) { [IO.File]::WriteAllText((Join-Path $plug 'nier_fsr_p2.flag'), $Region) }
-    if ($Inventory) { New-Item -ItemType File "$plug\nier_fsr_inventory.flag" -Force | Out-Null }
+    if ($Inventory -or $Skip) { New-Item -ItemType File "$plug\nier_fsr_inventory.flag" -Force | Out-Null }
     Start-Process (Join-Path ([Environment]::GetFolderPath('Desktop')) 'NieR Automata (YoRHa Protocol).lnk')
     Start-Sleep 65
     & $py $g "focus; sleep 3000; tap enter; sleep 6000; tap enter; sleep 4000; tap enter; sleep 4000; tap enter; sleep 2000; tap a; sleep 600; shot $S/$($Name)_confirm.png"
@@ -60,6 +61,30 @@ try {
             Remove-Item -LiteralPath "$plug\nier_fsr_$f.flag"
             Start-Sleep 2
         }
+    }
+    if ($Skip) {
+        Add-Type -AssemblyName System.Drawing
+        $n = 0
+        foreach ($set in @('') + ($Skip -split ';')) {
+            [IO.File]::WriteAllText((Join-Path $plug 'nier_fsr_p2skip.txt'), $set, $utf8)
+            & $py $g "focus; sleep 5000; shot $S/$($Name)_skip$n.png full"
+            $img = New-Object Drawing.Bitmap "$S\$($Name)_skip$n.png"
+            $q = @()
+            foreach ($box in @(@(0, 0), @(1280, 0), @(0, 720), @(1280, 720))) {
+                $sum = 0.0; $count = 0
+                for ($y = $box[1] + 20; $y -lt $box[1] + 700; $y += 40) {
+                    for ($x = $box[0] + 20; $x -lt $box[0] + 1260; $x += 40) {
+                        if ($x -gt 2350 -and $y -lt 220) { continue }
+                        $c = $img.GetPixel($x, $y); $sum += 0.3 * $c.R + 0.6 * $c.G + 0.1 * $c.B; $count++
+                    }
+                }
+                $q += [math]::Round($sum / $count, 1)
+            }
+            $img.Dispose()
+            "skip[$n] '$set' : haut-gauche $($q[0]), haut-droit $($q[1]), bas-gauche $($q[2]), bas-droit $($q[3])"
+            $n++
+        }
+        [IO.File]::WriteAllText((Join-Path $plug 'nier_fsr_p2skip.txt'), '', $utf8)
     }
     if ($Inventory) {
         # Un relevé par point de vue. Le plugin supprime le drapeau quand il le prend.
@@ -93,7 +118,7 @@ finally {
             Set-Content -LiteralPath "$S\$($Name)_piles.txt" -Encoding utf8
     }
     if ($p) { $p.CloseMainWindow() | Out-Null; $p.WaitForExit(30000) | Out-Null }
-    Remove-Item -Path "$plug\nier_fsr_*.flag" -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path "$plug\nier_fsr_*.flag", "$plug\nier_fsr_p2skip.txt" -Force -ErrorAction SilentlyContinue
     if ($Bench -and (Test-Path "$plug\nier_fsr_bench.csv")) {
         Move-Item -LiteralPath "$plug\nier_fsr_bench.csv" -Destination "$S\$Name.bench.csv" -Force
         $env:PYTHONIOENCODING = 'utf-8'

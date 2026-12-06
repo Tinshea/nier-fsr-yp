@@ -321,6 +321,9 @@ void note_shader(ID3D12GraphicsCommandList* self) {
 }
 
 void STDMETHODCALLTYPE draw_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b, UINT c, UINT d) {
+    if (inventory::skipped(list_state::current_pipeline(self))) {
+        return;
+    }
     list_state::choose_pipeline(self);
     if (recording()) {
         with_list(self, [](ListLog& list) { ++list.draws; });
@@ -331,6 +334,9 @@ void STDMETHODCALLTYPE draw_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b
 }
 
 void STDMETHODCALLTYPE draw_indexed_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b, UINT c, INT d, UINT e) {
+    if (inventory::skipped(list_state::current_pipeline(self))) {
+        return;
+    }
     list_state::choose_pipeline(self);
     if (recording()) {
         with_list(self, [](ListLog& list) { ++list.draws; });
@@ -341,6 +347,9 @@ void STDMETHODCALLTYPE draw_indexed_hook(ID3D12GraphicsCommandList* self, UINT a
 }
 
 void STDMETHODCALLTYPE dispatch_hook(ID3D12GraphicsCommandList* self, UINT x, UINT y, UINT z) {
+    if (inventory::skipped(list_state::current_pipeline(self))) {
+        return;
+    }
     if (recording()) {
         with_list(self, [](ListLog& list) { ++list.dispatches; });
         note_inventory(self, true);
