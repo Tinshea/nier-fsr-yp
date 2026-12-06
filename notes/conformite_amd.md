@@ -13,7 +13,7 @@ vérification en jeu, un test hors jeu, ou la lecture du code citée en face.
 | Jitter correct | conforme | Test `jitter_ffx` (nouveau) : pour les cinq modes à 2560x1440, le nombre de phases (8, 18, 23, 32, 72) et chaque décalage du plugin sont identiques à ceux que renvoie la vraie DLL (écart maximal 0,000000 px). La mise à jour des phases au changement de mode est dans `control.cpp`. Le jitter est appliqué dans les passes de géométrie seulement (`notes/passes.md`). |
 | Bonne place des post-traitements | conforme, avec points ouverts | FSR est lancé au début du bloom, sur la scène HDR ; ombres, occlusion ambiante, brouillard, reflets sont avant et travaillent sur la zone réduite (`notes/passes.md`, `notes/p2_bilan.md`). Points ouverts : l'écart de 1,1 ms de coût à Quality reste expliqué en partie seulement (`notes/p2_bilan.md`). |
 | Bon usage du masque réactif | conforme, effet petit | P3 : masque généré par `ffxQueryDescUpscaleGenerateReactiveMask` avec la scène sans transparents ; coût mesuré 0,08 ms, vérificateur d'AMD sans avertissement, effet visible petit sur les feux d'artifice (`notes/p3_bilan.md`). Réglage « Reactive mask » dans le menu. FSR 4 : aucun effet montré. |
-| Bon usage du masque de transparence et de composition | écart justifié | Non fournie. Le masque réactif fait le travail pour ce que le jeu dessine ; la scène sans transparents ne donne pas de séparation fiable pour cette seconde masque. Non essayée. |
+| Bon usage du masque de transparence et de composition | écart justifié | Non fournie et non essayée : le plugin ne produit que le masque réactif. Aucune raison technique n'a été établie ; c'est une piste ouverte. |
 | Bon biais de mip | conforme | `mip_bias.cpp` : `log2(rendu / affichage) - 1`, aussi en Native AA (test `mip`). Suit le mode lu au démarrage ; un changement de mode en jeu agit au lancement suivant (écrit dans l'aide du menu). |
 | Contexts de génération et de swap chain | conforme | `framegen.cpp` : contexte de génération et swap chain FidelityFX. |
 | Prepare dispatch et configure | conforme | Une fois par image, avec un `frameID` unique (un doublon déclencherait un reset). Vérificateur d'AMD actif : aucun avertissement. |
@@ -36,7 +36,7 @@ vérification en jeu, un test hors jeu, ou la lecture du code citée en face.
 | `reset` | conforme | Vrai au changement de mode, de version, ou après une caméra discontinue. |
 | Netteté (`sharpness`, `enableSharpening`) | conforme | Réglage « FSR sharpness » (0 à 100 par 25). |
 | `frameTimeDelta` | conforme | Durée de l'image en ms. |
-| `viewSpaceToMetersFactor` | écart justifié | 1 : l'échelle du jeu en mètres n'est pas connue. |
+| `viewSpaceToMetersFactor` | écart justifié | 1 : valeur neutre, l'échelle du jeu en mètres n'a pas été recherchée. |
 | Mémoire de travail | non vérifié | Les tableaux d'AMD (par exemple 106 Mo à 2560x1440 en Quality) n'ont pas été comparés à la mémoire vidéo réellement prise. |
 
 ## 3. Ce qui reste à faire pour clore P6
