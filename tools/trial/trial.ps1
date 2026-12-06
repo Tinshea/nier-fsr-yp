@@ -1,4 +1,4 @@
-﻿param([string]$Name, [string]$Scale = '0.6667', [string]$Fsr4 = 'true', [int]$Sharp = 2, [string]$Fg = 'false', [switch]$AltTab, [switch]$Move, [switch]$Views, [switch]$Inventory, [switch]$Bench, [string]$Region = '', [string]$Skip = '', [string]$Mode = '', [switch]$Check)
+﻿param([string]$Name, [string]$Scale = '0.6667', [string]$Fsr4 = 'true', [int]$Sharp = 2, [string]$Fg = 'false', [switch]$AltTab, [switch]$Move, [switch]$Views, [switch]$Inventory, [switch]$Bench, [string]$Region = '', [string]$Skip = '', [string]$Mode = '', [switch]$Check, [switch]$Passtime)
 # Lance le jeu, charge la partie (camp de la Résistance), capture (et relève des images), puis ferme et restaure.
 # Les sauvegardes sont copiées avant et comparées après. Mesures et journal : out\<Name>.txt et .log.
 # -Views : captures des vues de débogage d'AMD (fichiers drapeaux), une par une.
@@ -6,6 +6,7 @@
 # -Region <ratio> : essai P2, zone de rendu réduite (2 = moitié) ; lodmod render_scale doit rester à 1.
 # -Mode off|native|quality|balanced|performance|ultra : mode FSR écrit dans nier_fsr.json (sans -Region).
 # -Skip "a;b c;d" : recherche de cause P2 (avec -Region) : ignore tour à tour des groupes de shaders (débuts d'empreinte) et mesure la luminance des quatre quarts d'écran.
+# -Passtime : comme -Inventory, avec le temps GPU par passe (nier_fsr_passtime_N.txt, dans out\<Name>\).
 # -Inventory : inventaire des passes à l'arrêt, après rotation et en courant ; fichiers dans out\<Name>\.
 if (Get-Process NAMS -ErrorAction SilentlyContinue) { "JEU OUVERT : arrêt"; exit 1 }
 $S = Join-Path $PSScriptRoot "out"; New-Item -ItemType Directory -Force $S | Out-Null
@@ -36,6 +37,7 @@ try {
     # Doit exister avant que le jeu crée son device.
     if ($Region) { [IO.File]::WriteAllText((Join-Path $plug 'nier_fsr_p2.flag'), $Region) }
     if ($Check) { [IO.File]::WriteAllText((Join-Path $plug 'nier_fsr_debugcheck.flag'), '') }
+    if ($Passtime) { $Inventory = [switch]$true; New-Item -ItemType File "$plug\nier_fsr_passtime.flag" -Force | Out-Null }
     if ($Inventory -or $Skip) { New-Item -ItemType File "$plug\nier_fsr_inventory.flag" -Force | Out-Null }
     Start-Process (Join-Path ([Environment]::GetFolderPath('Desktop')) 'NieR Automata (YoRHa Protocol).lnk')
     Start-Sleep 65
@@ -130,7 +132,7 @@ finally {
     if ($Inventory) {
         $d = "$S\$Name"; New-Item -ItemType Directory -Force $d | Out-Null
         Get-ChildItem -LiteralPath $plug -Filter 'nier_fsr_*' |
-            Where-Object { $_.Name -match '^nier_fsr_(frame_|passes_|shader|dump_|cb_)' } |
+            Where-Object { $_.Name -match '^nier_fsr_(frame_|passes_|passtime_|shader|dump_|cb_)' } |
             ForEach-Object { Move-Item -LiteralPath $_.FullName -Destination $d -Force }
         "relevés : $(@(Get-ChildItem $d -Filter 'nier_fsr_passes_*').Count) inventaires, $(@(Get-ChildItem "$d\nier_fsr_shaders" -ErrorAction SilentlyContinue).Count) shaders"
     }

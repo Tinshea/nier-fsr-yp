@@ -4,6 +4,7 @@
 #include "capture/constants.h"
 #include "capture/dump.h"
 #include "capture/inventory.h"
+#include "capture/passtime.h"
 #include "capture/shader_patch.h"
 #include "capture/shaders.h"
 #include "fsr/control.h"
@@ -74,6 +75,7 @@ UINT g_rtv_increment = 0;
 
 enum class State { Idle, Armed, Writing };
 std::atomic<State> g_state{State::Idle};
+std::atomic<bool> g_passtime_on{false};  // nier_fsr_passtime.flag présent au début du relevé
 std::atomic<int> g_frame_number{0};  // image relevée en cours d'enregistrement
 
 // Contenu d'une command list pendant une capture.
@@ -84,6 +86,7 @@ struct ListLog {
     unsigned dispatches = 0;
     unsigned indirect = 0;
     inventory::Pass inventory;  // ce que le jeu a demandé pour la passe en cours
+    std::string last_mark;      // dernière étiquette d'horodatage posée sur cette liste (temps par passe)
 };
 
 std::mutex g_lists_mutex;
@@ -267,6 +270,19 @@ void note_inventory(const ID3D12GraphicsCommandList* self, bool compute) {
     inventory::Pass pass;
     with_list(self, [&](ListLog& list) { pass = list.inventory; });
     inventory::draw(self, pass, compute);
+    if (g_passtime_on.load()) {
+        // Un horodatage à chaque changement de cibles ou de shader (voir capture/passtime.h).
+        const std::string label = (compute ? std::string("calcul") : pass.targets + " | " + pass.depth) + " | " +
+                                  inventory::label(list_state::current_pipeline(self));
+        bool changed = false;
+        with_list(self, [&](ListLog& list) {
+            changed = list.last_mark != label;
+            list.last_mark = label;
+        });
+        if (changed) {
+            passtime::mark(const_cast<ID3D12GraphicsCommandList*>(self), label);
+        }
+    }
 }
 
 // ---------------------------------------------------------------- command list
@@ -1140,6 +1156,8 @@ void on_present(IDXGISwapChain* chain) {
                 dump::begin(g_device);
                 constants::begin();
                 inventory::begin();
+                g_passtime_on = GetFileAttributesW((diag::directory() + L"nier_fsr_passtime.flag").c_str()) !=
+                                INVALID_FILE_ATTRIBUTES;
                 g_frame_number = 0;
                 const std::lock_guard lock(g_lists_mutex);
                 g_lists.clear();
@@ -1162,6 +1180,9 @@ void on_present(IDXGISwapChain* chain) {
             const std::lock_guard lock(g_lists_mutex);
             g_report += "==== Present ====\n";
             ++g_frame_number;
+            if (g_passtime_on.load() && g_frame_number.load() == 2) {
+                passtime::finish(g_device, g_queue, diag::directory(), g_capture_index);
+            }
             if (--g_frames_left == 0) {
                 g_state = State::Idle;
                 write_report();

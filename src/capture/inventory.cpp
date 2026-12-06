@@ -470,6 +470,26 @@ bool skipped(const void* pipeline) {
     return false;
 }
 
+std::string label(const void* pipeline) {
+    UINT64 ps = 0, cs = 0;
+    {
+        const std::shared_lock lock(g_objects_mutex);
+        const auto found = g_pipelines.find(pipeline);
+        if (found == g_pipelines.end()) {
+            return {};
+        }
+        ps = found->second.ps;
+        cs = found->second.cs;
+    }
+    char text[32];
+    if (cs) {
+        std::snprintf(text, sizeof(text), "cs %08llx", static_cast<unsigned long long>(cs >> 32));
+    } else {
+        std::snprintf(text, sizeof(text), "ps %08llx", static_cast<unsigned long long>(ps >> 32));
+    }
+    return text;
+}
+
 void install(ID3D12Device* device, Namer namer, bool forced) {
     if (!forced && GetFileAttributesW((diag::directory() + L"nier_fsr_inventory.flag").c_str()) ==
                        INVALID_FILE_ATTRIBUTES) {

@@ -39,6 +39,9 @@ struct Pass {
 // Seulement quand l'inventaire est actif.
 bool skipped(const void* pipeline);
 
+// Étiquette courte d'un pipeline suivi ("ps xxxxxxxx" ou "cs xxxxxxxx", début de l'empreinte), ou vide.
+std::string label(const void* pipeline);
+
 void begin();
 // Un dessin (ou un calcul) du jeu sur `list`. Les dessins identiques d'une même passe sont comptés ensemble.
 void draw(const void* list, const Pass& pass, bool compute);
