@@ -197,3 +197,9 @@ Non vérifié : la ligne du menu de NAMS en jeu (seulement `menu_test` sur le vr
 Retiré : `fsr::prepare` / `fsr::upscale` (et leur contexte d'agrandissement), l'agrandissement par étirement ou FSR dans `present/proxy` (`display_size`, `candidate`, `active`, `follow_window`, shader d'étirement), `present/frame_dump`, l'option `-Dump` de `trial.ps1`. `proxy` reste une enveloppe de swap chain qui copie (génération d'images). Avec une échelle de rendu de NAMS inférieure à 1, NAMS étire lui-même l'image (plus de FSR) ; un mode FSR est alors ignoré et journalisé.
 
 Hors jeu : build propre, 16 tests (proxy_test réécrit : enveloppe, copie, redimensionnement). Non vérifié en jeu au moment de l'écriture : échelle de rendu de NAMS < 1 sans mode, avec un mode (garde-fou), génération d'images avec un mode.
+
+## P2, étape 5 (suite) : essais après retrait, vérificateur d'AMD (2026-12-06)
+
+Après le retrait de l'ancien chemin (camp, 2560x1440) : échelle NAMS 0,75 sans mode 161 FPS ; avec Quality, mode ignoré (journalisé) 158 FPS ; échelle 1, Quality, génération d'images 111 FPS (non interprété : à comparer à P0).
+Vérificateur d'AMD, FSR 3.1.4, échelle 1 : Quality 171 FPS (FSR 0,95 ms), Performance 189 FPS (0,75 ms), Quality + génération 133 FPS (1,07 ms) : aucun avertissement ni erreur. Un 4e lancement confirme par le journal « FSR : vérificateur AMD activé » (nouvelle ligne) : même résultat, aucun avertissement.
+Non vérifié : vue de débogage d'AMD, passes de calcul `3d6ebaa8` / `11e63974`, Balanced et Ultra Performance, FSR 4 avec vérificateur (refuse de tourner).

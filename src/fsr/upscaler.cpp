@@ -327,6 +327,9 @@ bool create_sized(Sized& current, Sized& retired, UINT width, UINT height, UINT 
     }
     current = sized;
     g_debug_refused = false;
+    if ((create.flags & FFX_UPSCALE_ENABLE_DEBUG_CHECKING) != 0) {
+        diag::log("FSR : vérificateur AMD activé");
+    }
     if (native) {
         diag::log("FSR : contexte créé en %ux%u (Native AA), version %s", width, height, version);
     } else {
