@@ -1,8 +1,13 @@
 <p align="center">
+  <img src="assets/banner.jpg" alt="nier-fsr-yp: FSR 3.1 / FSR 4, Native AA and frame generation for NieR:Automata" width="100%">
+</p>
+
+<p align="center">
   <img src="https://img.shields.io/badge/C%2B%2B-20-00599C" alt="C++20">
   <img src="https://img.shields.io/badge/DirectX-12-107C10" alt="DirectX 12">
   <img src="https://img.shields.io/badge/AMD%20FSR-3.1%20%7C%204-ED1C24" alt="AMD FSR 3.1 and 4">
   <img src="https://img.shields.io/badge/platform-Windows-lightgrey" alt="Windows">
+  <img src="https://img.shields.io/badge/license-PolyForm%20Noncommercial-blue" alt="PolyForm Noncommercial 1.0.0">
   <img src="https://img.shields.io/badge/status-work%20in%20progress-orange" alt="Work in progress">
 </p>
 
@@ -180,4 +185,4 @@ An unofficial fan project, **not affiliated with Square Enix, PlatinumGames, AMD
 
 ## License
 
-No license has been chosen yet, so by default all rights are reserved.
+[PolyForm Noncommercial 1.0.0](LICENSE). You can use, copy, modify and share it freely for any non-commercial purpose; you may not sell it or use it commercially. This is a source-available license, not an OSI-approved open-source one. The AMD documentation extracts in `notes/amd/` remain AMD's and are not covered by it.
