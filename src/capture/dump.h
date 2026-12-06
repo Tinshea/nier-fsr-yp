@@ -6,7 +6,7 @@
 
 namespace capture::dump {
 
-enum class Role { None, Scene, LinearDepth, Depth, Velocity, Count };
+enum class Role { None, Scene, LinearDepth, Depth, Velocity, ReactiveMask, OpaqueScene, Count };
 
 // Images conservées : les numéros 1 et 2 du relevé, qui sont complètes et successives.
 constexpr int kFirstFrame = 1;

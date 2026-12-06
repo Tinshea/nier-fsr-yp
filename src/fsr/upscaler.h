@@ -71,6 +71,9 @@ bool dispatch(const Inputs& inputs);
 bool capture_opaque(ID3D12GraphicsCommandList* list, ID3D12Resource* color, UINT width, UINT height);
 // Oublie la copie (nouvelle image).
 void discard_opaque();
+// Vrai une fois après chaque lancement qui a généré un masque : donne le masque (au repos en UAV) et la copie de
+// la scène (au repos en COPY_DEST), pour les copier vers le disque pendant un relevé.
+bool take_reactive_textures(ID3D12Resource*& mask, ID3D12Resource*& opaque);
 // Masques réactifs générés depuis le dernier appel.
 unsigned take_reactive_count();
 

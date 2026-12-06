@@ -10,7 +10,7 @@ import struct
 import sys
 import zlib
 
-R11G11B10F, RGBA8, R32F, D24S8 = 26, 28, 41, 45
+R11G11B10F, RGBA8, R32F, D24S8, R8 = 26, 28, 41, 45, 61
 
 
 def write_png(path, width, height, rows):
@@ -44,7 +44,22 @@ def convert(path, output):
     fmt, width, height, pitch = int(fmt), int(width), int(height), int(pitch)
     lines = [body[y * pitch:y * pitch + width * 4] for y in range(height)]
 
-    if fmt == RGBA8:
+    if fmt == R8:
+        # Masque réactif : 0 = pas réactif, 255 = réactif. Affiché tel quel.
+        values = [line[:width] for line in (body[y * pitch:y * pitch + pitch] for y in range(height))]
+        flat = b''.join(values)
+        hist = [0] * 5
+        for v in flat:
+            hist[0 if v == 0 else 1 if v < 64 else 2 if v < 128 else 3 if v < 224 else 4] += 1
+        total = len(flat)
+        print(f'{path.name} : {width}x{height} R8, max {max(flat)}, nul {hist[0] / total:.2%}, 1..63 {hist[1] / total:.2%}, '
+              f'64..127 {hist[2] / total:.2%}, 128..223 {hist[3] / total:.2%}, 224..255 {hist[4] / total:.2%}')
+        rows = []
+        for line in values:
+            row = bytearray(width * 3)
+            row[0::3] = row[1::3] = row[2::3] = line
+            rows.append(bytes(row))
+    elif fmt == RGBA8:
         # Vitesse : neutre à 0.5. On amplifie l'écart pour le rendre visible.
         red = [v for line in lines for v in line[0::4]]
         green = [v for line in lines for v in line[1::4]]

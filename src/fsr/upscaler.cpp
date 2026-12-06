@@ -440,6 +440,7 @@ UINT g_opaque_region_width = 0;
 UINT g_opaque_region_height = 0;
 bool g_opaque_ready = false;
 unsigned g_reactive_count = 0;
+bool g_reactive_made = false;  // le dernier lancement a généré un masque
 
 // Vue de débogage d'AMD, dessinée par FSR sur son résultat.
 diag::Flag g_debug_view{L"nier_fsr_upscale_debug.flag"};
@@ -489,6 +490,7 @@ bool generate_reactive(const Inputs& in) {
     barrier = transition(g_current.reactive, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, kRead);
     in.list->ResourceBarrier(1, &barrier);
     ++g_reactive_count;
+    g_reactive_made = true;
     return true;
 }
 
@@ -705,6 +707,17 @@ bool capture_opaque(ID3D12GraphicsCommandList* list, ID3D12Resource* color, UINT
 void discard_opaque() {
     const std::lock_guard lock(g_mutex);
     g_opaque_ready = false;
+}
+
+bool take_reactive_textures(ID3D12Resource*& mask, ID3D12Resource*& opaque) {
+    const std::lock_guard lock(g_mutex);
+    if (!g_reactive_made) {
+        return false;
+    }
+    g_reactive_made = false;
+    mask = g_current.reactive;
+    opaque = g_opaque;
+    return mask != nullptr && opaque != nullptr;
 }
 
 unsigned take_reactive_count() {

@@ -12,6 +12,7 @@
 #include "fsr/list_hooks.h"
 #include "fsr/region.h"
 #include "fsr/transparents.h"
+#include "fsr/upscaler.h"
 #include "fsr/mip_bias.h"
 #include "menu/menu.h"
 #include "view/debug_view.h"
@@ -640,6 +641,17 @@ void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT co
             }
         }
         fsr_control::on_targets(self, target, depth != nullptr);
+        // P3 : pendant un relevé, le masque généré et la scène copiée partent aussi vers le disque.
+        ID3D12Resource* mask = nullptr;
+        ID3D12Resource* opaque = nullptr;
+        if (fsr::take_reactive_textures(mask, opaque) && recording()) {
+            const dump::Calls calls{ORIGINAL(BarrierFn, slot::kListResourceBarrier),
+                                    ORIGINAL(CopyTextureFn, slot::kListCopyTextureRegion)};
+            const int frame = g_frame_number.load();
+            dump::copy_texture(self, calls, dump::Role::ReactiveMask, mask, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                               frame);
+            dump::copy_texture(self, calls, dump::Role::OpaqueScene, opaque, D3D12_RESOURCE_STATE_COPY_DEST, frame);
+        }
     }
     ORIGINAL(SetTargetsFn, slot::kListOMSetRenderTargets)(self, count, targets, contiguous, depth);
     if (region::enabled()) {
