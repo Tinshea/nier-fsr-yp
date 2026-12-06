@@ -27,6 +27,14 @@ bool scale_input_uv(const void* code, size_t size, float scale, const std::set<u
 // shader n'a pas la forme attendue (rien n'est alors modifié).
 bool signed_object_velocity(const void* code, size_t size, std::vector<uint8_t>& out);
 
+// P4 : pixel shader de la vitesse de la caméra (`4f81d3c6a6ea2fae`) : écrit le neutre partout, pour que la cible de
+// vitesse ne contienne que celle des objets.
+bool neutral_camera_velocity(const void* code, size_t size, std::vector<uint8_t>& out);
+
+// P4 : pixel shader qui applique le flou de mouvement (`4b724da853e48ecf`) : le décalage devient nul, la scène
+// ressort telle quelle.
+bool disable_motion_blur(const void* code, size_t size, std::vector<uint8_t>& out);
+
 // Vertex shader du masque d'ombres (`c23e3f4c4e25a4da`, DXIL) refait : mêmes sorties, mais le TEXCOORD0 lu pour la
 // profondeur est divisé par `ratio` ; le rayon de vue (TEXCOORD1) ne l'est pas. Faux si ce ratio n'est pas précompilé.
 bool compile_shadow_mask_vertex(float ratio, std::vector<uint8_t>& out);

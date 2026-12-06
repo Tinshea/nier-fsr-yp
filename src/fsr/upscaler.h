@@ -26,6 +26,9 @@ struct Inputs {
     bool reset;  // oublier les images précédentes
     UINT render_width = 0;  // zone de rendu dans la scène (P2) ; 0 : toute la scène
     UINT render_height = 0;
+    // P4 : cible de vitesse des objets du jeu (RGBA8, neutre à 128) et son état ; nul : pas de vitesse d'objets.
+    ID3D12Resource* velocity = nullptr;
+    D3D12_RESOURCE_STATES velocity_state = D3D12_RESOURCE_STATE_COMMON;
 };
 
 // Profondeur et vecteurs de mouvement préparés pour l'image en cours, en lecture pour un shader de calcul.

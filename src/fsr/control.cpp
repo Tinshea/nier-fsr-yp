@@ -28,6 +28,8 @@ struct Scene {
     bool on_scene_target = false;  // la cible courante est la scène, avec la profondeur de la scène
     bool copy_seen = false;        // P3 : la copie de la scène a été dessinée
     bool captured = false;         // P3 : la scène a été copiée au début des transparents
+    ID3D12Resource* velocity = nullptr;  // P4 : cible de vitesse des objets du jeu, de cette image
+    D3D12_RESOURCE_STATES velocity_state = D3D12_RESOURCE_STATE_RENDER_TARGET;
 };
 
 // La scène d'une image est enregistrée par un seul thread, dans une seule command list.
@@ -41,6 +43,8 @@ std::atomic<bool> g_prepared{false};
 std::atomic<unsigned> g_prepasses{0};
 std::atomic<unsigned> g_blooms{0};
 std::atomic<unsigned> g_captures{0};
+std::atomic<unsigned> g_velocity_runs{0};
+diag::Flag g_p4{L"nier_fsr_p4.flag"};  // P4 : vitesse des objets du jeu envoyée à FSR (lue au lancement du jeu)
 
 ID3D12Resource* resource(const void* pointer) {
     return static_cast<ID3D12Resource*>(const_cast<void*>(pointer));
@@ -83,6 +87,11 @@ void run(ID3D12GraphicsCommandList* list) {
                              elapsed_ms(),
                              g_reset.exchange(false)};
     fsr::Inputs sized_inputs = inputs;
+    if (t_scene.velocity != nullptr && g_p4.read()) {
+        sized_inputs.velocity = t_scene.velocity;
+        sized_inputs.velocity_state = t_scene.velocity_state;
+        ++g_velocity_runs;
+    }
     if (region::enabled()) {
         const D3D12_RESOURCE_DESC scene = t_scene.color->GetDesc();
         region::render_size(static_cast<UINT>(scene.Width), scene.Height, sized_inputs.render_width,
@@ -120,6 +129,13 @@ void on_scene(const void* list, const void* color) {
         t_scene.color = resource(color);
         t_scene.color_state = D3D12_RESOURCE_STATE_RENDER_TARGET;
         t_scene.on_scene_target = true;
+    }
+}
+
+void on_velocity(const void* list, const void* target) {
+    if (t_scene.list == list) {
+        t_scene.velocity = resource(target);
+        t_scene.velocity_state = D3D12_RESOURCE_STATE_RENDER_TARGET;
     }
 }
 
@@ -162,6 +178,10 @@ void on_barriers(const void* list, UINT count, const D3D12_RESOURCE_BARRIER* bar
         return;
     }
     for (UINT i = 0; i < count; ++i) {
+        if (barriers[i].Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION && t_scene.velocity != nullptr &&
+            barriers[i].Transition.pResource == t_scene.velocity) {
+            t_scene.velocity_state = barriers[i].Transition.StateAfter;
+        }
         if (barriers[i].Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION &&
             barriers[i].Transition.pResource == t_scene.color) {
             t_scene.color_state = barriers[i].Transition.StateAfter;
@@ -213,6 +233,9 @@ void on_present(ID3D12CommandQueue* queue) {
         diag::log("FSR : sur %u images, pré-passe vue %u fois, bloom reconnu %u fois, lancé %u fois", presents,
                   g_prepasses.exchange(0), g_blooms.exchange(0), launched);
         presents = launched = 0;
+        if (g_p4.read()) {
+            diag::log("P4 : sur 1500 images, vitesse des objets du jeu envoyée à FSR %u fois", g_velocity_runs.exchange(0));
+        }
         if (transparents::enabled()) {
             diag::log("P3 : sur 1500 images, scène copiée au début des transparents %u fois, masque réactif généré "
                       "%u fois", g_captures.exchange(0), fsr::take_reactive_count());

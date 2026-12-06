@@ -13,6 +13,8 @@ void on_prepass(const void* list, const void* depth);
 void on_scene(const void* list, const void* color);
 // La cible branchée n'est pas la scène (ou pas avec la profondeur de la scène).
 void on_other_target(const void* list);
+// P4 : la cible courante est la cible de vitesse des objets du jeu (RGBA8, avec sa profondeur).
+void on_velocity(const void* list, const void* target);
 // P3 : avant chaque dessin. Repère le début des transparents et y copie la scène (voir fsr/transparents.h).
 void on_draw(ID3D12GraphicsCommandList* list, const ID3D12PipelineState* pipeline);
 void on_barriers(const void* list, UINT count, const D3D12_RESOURCE_BARRIER* barriers);

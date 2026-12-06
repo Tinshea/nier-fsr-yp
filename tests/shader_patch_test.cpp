@@ -125,6 +125,18 @@ int main(int argc, char** argv) {
         CHECK(!patch::signed_object_velocity(out.data(), out.size(), out));  // déjà retouché : plus rien à faire
         std::printf("vitesse des objets : retouchée, %zu octets\n", source.size());
     }
+    // Optionnel : la vitesse de la caméra et le flou de mouvement du jeu (chemin, puis « camera » ou « flou »).
+    if (argc == 3 && (std::string(argv[2]) == "camera" || std::string(argv[2]) == "flou")) {
+        const bool camera = std::string(argv[2]) == "camera";
+        std::ifstream game(argv[1], std::ios::binary);
+        const std::string source((std::istreambuf_iterator<char>(game)), std::istreambuf_iterator<char>());
+        CHECK(patch::fingerprint(source.data(), source.size()) == (camera ? 0x4f81d3c6a6ea2faeull : 0x4b724da853e48ecfull));
+        CHECK((camera ? patch::neutral_camera_velocity(source.data(), source.size(), out)
+                      : patch::disable_motion_blur(source.data(), source.size(), out)));
+        CHECK(out.size() == source.size());
+        std::ofstream(std::string(argv[1]) + ".p4", std::ios::binary).write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size()));
+        std::printf("%s : retouché, %zu octets\n", camera ? "vitesse de la caméra" : "flou de mouvement", source.size());
+    }
     // Optionnel : le vrai flou du jeu (chemin en argument) doit donner exactement la sortie de l'outil Python.
     if (argc == 4) {
         std::ifstream game(argv[1], std::ios::binary), reference(argv[2], std::ios::binary);

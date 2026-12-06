@@ -109,8 +109,34 @@ void container_checksum(const uint8_t* data, size_t size, uint8_t out[16]) {
     std::memcpy(out, state, 16);
 }
 
-bool signed_object_velocity(const void* code, size_t size, std::vector<uint8_t>& out) {
-    constexpr uint32_t kAdd = 0x00, kMov = 0x36, kNop = 0x3A, kSaturate = 0x2000;
+namespace {
+
+constexpr uint32_t kMovOp = 0x36, kNopOp = 0x3A, kSaturateBit = 0x2000;
+
+// Remplace l'instruction `inst` par un `mov` d'une destination et d'un immédiat à quatre composantes, suivi de
+// `nop` pour garder la même longueur. `dst` : jeton de destination puis son indice (2 mots).
+bool replace_with_mov_imm(std::vector<uint32_t>& tokens, const Instruction& inst, const uint32_t dst[2],
+                          const float value[4]) {
+    if (inst.length < 8) {
+        return false;
+    }
+    tokens[inst.at] = kMovOp | (8u << 24);
+    tokens[inst.at + 1] = dst[0];
+    tokens[inst.at + 2] = dst[1];
+    tokens[inst.at + 3] = 2u | (4u << 12);
+    for (size_t k = 0; k < 4; ++k) {
+        std::memcpy(&tokens[inst.at + 4 + k], &value[k], 4);
+    }
+    for (size_t k = 8; k < inst.length; ++k) {
+        tokens[inst.at + k] = kNopOp | (1u << 24);
+    }
+    return true;
+}
+
+// Lit un shader DXBC du type de programme voulu (0 pixel, 1 vertex), laisse `edit` en retoucher le code, puis
+// reconstruit le conteneur avec sa somme de contrôle.
+bool rewrite_code(const void* code, size_t size, uint32_t program,
+                  bool (*edit)(std::vector<uint32_t>&, const std::vector<Instruction>&), std::vector<uint8_t>& out) {
     const auto* data = static_cast<const uint8_t*>(code);
     if (size < 36 || std::memcmp(data, "DXBC", 4) != 0) {
         return false;
@@ -150,30 +176,49 @@ bool signed_object_velocity(const void* code, size_t size, std::vector<uint8_t>&
     }
     std::vector<uint32_t> tokens(chunks[code_chunk].payload.size() / 4);
     std::memcpy(tokens.data(), chunks[code_chunk].payload.data(), chunks[code_chunk].payload.size());
-    // Vertex shader seulement (type de programme 1).
-    if (tokens.size() < 4 || (tokens[0] >> 16) != 1) {
+    if (tokens.size() < 4 || (tokens[0] >> 16) != program) {
         return false;
     }
     std::vector<Instruction> all;
-    if (!decode(tokens, all)) {
+    if (!decode(tokens, all) || !edit(tokens, all)) {
         return false;
     }
-    uint32_t zero;
+    chunks[code_chunk].payload.resize(tokens.size() * 4);
+    std::memcpy(chunks[code_chunk].payload.data(), tokens.data(), tokens.size() * 4);
+
+    std::vector<uint8_t> result(header, 0);
+    std::memcpy(result.data(), data, header);
+    std::vector<uint32_t> offsets;
+    for (const Chunk& chunk : chunks) {
+        offsets.push_back(static_cast<uint32_t>(result.size()));
+        const uint32_t length = static_cast<uint32_t>(chunk.payload.size());
+        result.insert(result.end(), chunk.tag, chunk.tag + 4);
+        result.insert(result.end(), reinterpret_cast<const uint8_t*>(&length),
+                      reinterpret_cast<const uint8_t*>(&length) + 4);
+        result.insert(result.end(), chunk.payload.begin(), chunk.payload.end());
+    }
+    const uint32_t total = static_cast<uint32_t>(result.size());
+    std::memcpy(result.data() + 24, &total, 4);
+    std::memcpy(result.data() + 32, offsets.data(), offsets.size() * 4);
+    container_checksum(result.data(), result.size(), result.data() + 4);
+    out = std::move(result);
+    return true;
+}
+
+// Vitesse des objets : le `add_sat` du seuil devient une recopie, l'étirement des sommets (`mul` par 0,3) est annulé.
+bool edit_object_velocity(std::vector<uint32_t>& tokens, const std::vector<Instruction>& all) {
     const float stretch = 0.3f;
-    uint32_t stretch_bits;
+    uint32_t stretch_bits, zero;
     std::memcpy(&stretch_bits, &stretch, 4);
     const float none = 0.0f;
     std::memcpy(&zero, &none, 4);
-    // Le déplacement est la différence des positions à l'image courante et à la précédente, après un `add_sat`
-    // (déplacements négatifs et sous le seuil ramenés à zéro) : on le remplace par une recopie. L'étirement des
-    // sommets est un `mul` par 0,3 : on met 0,3 à zéro.
     int clamps = 0, stretches = 0;
     for (const Instruction& inst : all) {
-        if (inst.opcode == kAdd && (tokens[inst.at] & kSaturate) && inst.length == 9) {
-            // add_sat dst, a, -b  ->  mov dst, a  puis quatre nop (la longueur de l'ancienne instruction reste).
-            tokens[inst.at] = kMov | (5u << 24);
+        if (inst.opcode == 0x00 && (tokens[inst.at] & kSaturateBit) && inst.length == 9) {
+            // add_sat dst, a, -b  ->  mov dst, a  puis quatre nop.
+            tokens[inst.at] = kMovOp | (5u << 24);
             for (size_t k = 5; k < inst.length; ++k) {
-                tokens[inst.at + k] = kNop | (1u << 24);
+                tokens[inst.at + k] = kNopOp | (1u << 24);
             }
             ++clamps;
         } else if (inst.opcode == 0x38 && inst.length == 7 && tokens[inst.at + 5] == (1u | (4u << 12)) &&
@@ -182,27 +227,57 @@ bool signed_object_velocity(const void* code, size_t size, std::vector<uint8_t>&
             ++stretches;
         }
     }
-    if (clamps != 1 || stretches != 1) {
-        return false;
-    }
-    chunks[code_chunk].payload.resize(tokens.size() * 4);
-    std::memcpy(chunks[code_chunk].payload.data(), tokens.data(), tokens.size() * 4);
+    return clamps == 1 && stretches == 1;
+}
 
-    out.assign(header, 0);
-    std::memcpy(out.data(), data, header);
-    std::vector<uint32_t> offsets;
-    for (const Chunk& chunk : chunks) {
-        offsets.push_back(static_cast<uint32_t>(out.size()));
-        const uint32_t length = static_cast<uint32_t>(chunk.payload.size());
-        out.insert(out.end(), chunk.tag, chunk.tag + 4);
-        out.insert(out.end(), reinterpret_cast<const uint8_t*>(&length), reinterpret_cast<const uint8_t*>(&length) + 4);
-        out.insert(out.end(), chunk.payload.begin(), chunk.payload.end());
+// Vitesse de la caméra : le `mad o0.xy, ..., l(0.5, 0.5, 0, 0)` devient l'écriture du neutre (0,5 ; 0,5).
+bool edit_camera_velocity(std::vector<uint32_t>& tokens, const std::vector<Instruction>& all) {
+    int found = 0;
+    for (const Instruction& inst : all) {
+        // mad o0.xy, r0.xyxx, cb1[0].xxxx, l(0.5, 0.5, 0, 0)
+        if (inst.opcode == kMad && inst.length == 13 && tokens[inst.at + 1] == 0x102032 &&
+            tokens[inst.at + 8] == 0x4002 && tokens[inst.at + 9] == 0x3f000000) {
+            const uint32_t dst[2] = {tokens[inst.at + 1], tokens[inst.at + 2]};
+            const float half[4] = {0.5f, 0.5f, 0.0f, 0.0f};
+            if (!replace_with_mov_imm(tokens, inst, dst, half)) {
+                return false;
+            }
+            ++found;
+        }
     }
-    const uint32_t total = static_cast<uint32_t>(out.size());
-    std::memcpy(out.data() + 24, &total, 4);
-    std::memcpy(out.data() + 32, offsets.data(), offsets.size() * 4);
-    container_checksum(out.data(), out.size(), out.data() + 4);
-    return true;
+    return found == 1;
+}
+
+// Flou de mouvement : le décalage lu dans la vitesse (`mul r1.xy, r1.xyxx, cb12[0].xyxx`) devient zéro : les 32
+// lectures tombent toutes sur le même pixel et la moyenne rend la scène telle quelle.
+bool edit_motion_blur(std::vector<uint32_t>& tokens, const std::vector<Instruction>& all) {
+    int found = 0;
+    for (const Instruction& inst : all) {
+        if (inst.opcode == 0x38 && inst.length == 8 && tokens[inst.at + 1] == 0x100032 && tokens[inst.at + 5] == 0x208046 &&
+            tokens[inst.at + 6] == 12) {
+            const uint32_t dst[2] = {tokens[inst.at + 1], tokens[inst.at + 2]};
+            const float zero[4] = {0, 0, 0, 0};
+            if (!replace_with_mov_imm(tokens, inst, dst, zero)) {
+                return false;
+            }
+            ++found;
+        }
+    }
+    return found == 1;
+}
+
+}  // namespace
+
+bool signed_object_velocity(const void* code, size_t size, std::vector<uint8_t>& out) {
+    return rewrite_code(code, size, 1, &edit_object_velocity, out);
+}
+
+bool neutral_camera_velocity(const void* code, size_t size, std::vector<uint8_t>& out) {
+    return rewrite_code(code, size, 0, &edit_camera_velocity, out);
+}
+
+bool disable_motion_blur(const void* code, size_t size, std::vector<uint8_t>& out) {
+    return rewrite_code(code, size, 0, &edit_motion_blur, out);
 }
 
 bool scale_input_uv(const void* code, size_t size, float scale, const std::set<unsigned>& keep,

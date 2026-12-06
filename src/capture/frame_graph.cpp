@@ -600,6 +600,7 @@ void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT co
         const bool velocity = found != g_resources.end() && found->second.role == dump::Role::Velocity;
         if (velocity) {
             t_velocity_list = self;
+            fsr_control::on_velocity(self, color);
         } else if (t_velocity_list == self) {
             t_velocity_list = nullptr;
         }
@@ -947,25 +948,43 @@ HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_G
         }
     }
     static diag::Flag s_velocity_flag{L"nier_fsr_p4.flag"};
-    if (SUCCEEDED(result) && desc && pipeline && *pipeline && desc->VS.pShaderBytecode && s_velocity_flag.read() &&
-        shader_patch::fingerprint(desc->VS.pShaderBytecode, desc->VS.BytecodeLength) == 0xa4f4147be50789eeull) {
-        // P4 : vitesse des objets du jeu, avec son signe, sans seuil ni étirement.
-        std::vector<uint8_t> vertex;
-        if (shader_patch::signed_object_velocity(desc->VS.pShaderBytecode, desc->VS.BytecodeLength, vertex)) {
+    if (SUCCEEDED(result) && desc && pipeline && *pipeline && s_velocity_flag.read()) {
+        // P4 : les trois shaders du jeu qui font la vitesse et le flou de mouvement (voir notes/passes.md).
+        struct VelocityShader {
+            uint64_t fingerprint;
+            bool vertex;
+            bool (*patch)(const void*, size_t, std::vector<uint8_t>&);
+            const char* name;
+        };
+        static const VelocityShader kVelocityShaders[] = {
+            {0xa4f4147be50789eeull, true, &shader_patch::signed_object_velocity, "vitesse des objets (signe, sans seuil ni étirement)"},
+            {0x4f81d3c6a6ea2faeull, false, &shader_patch::neutral_camera_velocity, "vitesse de la caméra (neutre)"},
+            {0x4b724da853e48ecfull, false, &shader_patch::disable_motion_blur, "flou de mouvement (coupé)"},
+        };
+        const D3D12_SHADER_BYTECODE& code_of_vertex = desc->VS;
+        const D3D12_SHADER_BYTECODE& code_of_pixel = desc->PS;
+        for (const VelocityShader& shader : kVelocityShaders) {
+            const D3D12_SHADER_BYTECODE& code = shader.vertex ? code_of_vertex : code_of_pixel;
+            if (!code.pShaderBytecode || shader_patch::fingerprint(code.pShaderBytecode, code.BytecodeLength) != shader.fingerprint) {
+                continue;
+            }
+            std::vector<uint8_t> patched;
+            if (!shader.patch(code.pShaderBytecode, code.BytecodeLength, patched)) {
+                diag::log("P4 : %s : retouche impossible", shader.name);
+                continue;
+            }
             D3D12_GRAPHICS_PIPELINE_STATE_DESC replaced = *desc;
-            replaced.VS = {vertex.data(), vertex.size()};
+            (shader.vertex ? replaced.VS : replaced.PS) = {patched.data(), patched.size()};
             ID3D12PipelineState* variant = nullptr;
             const HRESULT made = ORIGINAL(CreatePipelineFn, slot::kDeviceCreateGraphicsPipelineState)(
                 self, &replaced, IID_PPV_ARGS(&variant));
             if (SUCCEEDED(made)) {
                 static_cast<ID3D12PipelineState*>(*pipeline)->AddRef();
                 list_state::set_always_variant(static_cast<ID3D12PipelineState*>(*pipeline), variant);
-                diag::log("P4 : vitesse des objets : version avec signe, sans seuil ni étirement prête");
+                diag::log("P4 : %s : version prête", shader.name);
             } else {
-                diag::log("P4 : vitesse des objets : version refusée (0x%08x)", static_cast<unsigned>(made));
+                diag::log("P4 : %s : version refusée (0x%08x)", shader.name, static_cast<unsigned>(made));
             }
-        } else {
-            diag::log("P4 : vitesse des objets : retouche impossible");
         }
     }
     if (SUCCEEDED(result) && region::enabled() && desc && pipeline && *pipeline && desc->PS.pShaderBytecode) {

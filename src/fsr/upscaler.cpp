@@ -26,8 +26,11 @@ cbuffer Constants : register(b0) {
     float2 size;
     float2 jitter;
     uint moving;
+    float2 vel_extent;  // P4 : taille, en texels, de la zone de la cible de vitesse qui couvre la zone de rendu
+    uint use_velocity;
 };
 Texture2D<float> depth_in : register(t0);
+Texture2D<float4> velocity_in : register(t1);
 RWTexture2D<float> depth_out : register(u0);
 RWTexture2D<float2> motion_out : register(u1);
 
@@ -47,11 +50,24 @@ void main(uint3 id : SV_DispatchThreadID) {
             motion = (float2(before.x, -before.y) / before.w * 0.5 + 0.5 - uv) * size;  // en pixels
         }
     }
+    if (use_velocity) {
+        // Vitesse des objets du jeu (RGBA8, neutre à 128) : position courante moins précédente, en NDC, multipliée
+        // par 10 puis codée 0,5 + 2 x. FSR veut l'inverse (précédente moins courante), en pixels, y vers le bas.
+        // La vitesse de la caméra n'est pas dans cette cible (shader neutralisé) : un pixel non neutre est un objet.
+        const float2 uv = (float2(id.xy) + 0.5 - jitter) / size;
+        const uint2 extent = uint2(vel_extent);
+        const uint2 texel = min(uint2(max(uv, 0) * vel_extent), extent - 1);
+        const float2 delta = velocity_in[texel].xy * 255.0 - 128.0;
+        if (any(abs(delta) > 1.0)) {
+            const float2 ndc = delta / 255.0 / 20.0;
+            motion = float2(-ndc.x * size.x * 0.5, ndc.y * size.y * 0.5);
+        }
+    }
     motion_out[id.xy] = motion;
 }
 )";
 
-constexpr UINT kConstants = 21;
+constexpr UINT kConstants = 24;
 constexpr int kMaxMessages = 20;
 
 struct Constants {
@@ -59,6 +75,8 @@ struct Constants {
     float size[2];
     float jitter[2];
     UINT moving;
+    float vel_extent[2];
+    UINT use_velocity;
 };
 static_assert(sizeof(Constants) == kConstants * sizeof(UINT));
 
@@ -76,6 +94,7 @@ struct Sized {
     ID3D12Resource* output = nullptr;      // au repos en UAV ; Native AA seulement
     ID3D12Resource* reactive = nullptr;    // R8_UNORM, masque réactif (P3), au repos en UAV
     ID3D12DescriptorHeap* heap = nullptr;
+    ID3D12Resource* velocity_view = nullptr;  // P4 : cible de vitesse du jeu lue par la case 1 du tas
 };
 
 std::mutex g_mutex;
@@ -170,8 +189,8 @@ bool create_shared() {
         return fail("fonctions FidelityFX absentes", 0);
     }
 
-    D3D12_DESCRIPTOR_RANGE ranges[2] = {{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, 0},
-                                        {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 2, 0, 0, 1}};
+    D3D12_DESCRIPTOR_RANGE ranges[2] = {{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 0, 0, 0},
+                                        {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 2, 0, 0, 2}};
     D3D12_ROOT_PARAMETER parameters[2] = {};
     parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     parameters[0].Constants = {0, 0, kConstants};
@@ -278,7 +297,7 @@ bool create_sized(Sized& current, Sized& retired, UINT width, UINT height, UINT 
     }
     // Facultatif : sans lui, FSR tourne sans masque réactif.
     sized.reactive = create_texture(width, height, DXGI_FORMAT_R8_UNORM, kUav, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    const D3D12_DESCRIPTOR_HEAP_DESC heap{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 3,
+    const D3D12_DESCRIPTOR_HEAP_DESC heap{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 4,
                                           D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0};
     g_device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&sized.heap));
     if (!sized.depth_copy || !sized.depth || !sized.motion || (native && !sized.output) || !sized.heap) {
@@ -294,6 +313,10 @@ bool create_sized(Sized& current, Sized& retired, UINT width, UINT height, UINT 
     srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     srv.Texture2D.MipLevels = 1;
     g_device->CreateShaderResourceView(sized.depth_copy, &srv, handle);
+    handle.ptr += step;
+    // Case 1 : la cible de vitesse du jeu (P4), vide tant qu'elle n'est pas lue.
+    srv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    g_device->CreateShaderResourceView(nullptr, &srv, handle);
     handle.ptr += step;
     g_device->CreateUnorderedAccessView(sized.depth, nullptr, nullptr, handle);
     handle.ptr += step;
@@ -497,7 +520,7 @@ bool generate_reactive(const Inputs& in) {
     return true;
 }
 
-void prepare_inputs(const Inputs& in, const Sized& sized) {
+void prepare_inputs(const Inputs& in, Sized& sized) {
     ID3D12GraphicsCommandList* list = in.list;
     // Plan 0 (profondeur) seul : le stencil ne sert pas.
     D3D12_RESOURCE_BARRIER barrier = transition(in.depth, in.depth_state, D3D12_RESOURCE_STATE_COPY_SOURCE, 0);
@@ -519,6 +542,29 @@ void prepare_inputs(const Inputs& in, const Sized& sized) {
     };
     list->ResourceBarrier(3, before);
 
+    // P4 : la cible de vitesse du jeu, lisible pour ce calcul le temps de l'appel.
+    const bool velocity = in.velocity != nullptr;
+    const bool velocity_barrier = velocity && !(in.velocity_state & kRead);
+    if (velocity) {
+        if (sized.velocity_view != in.velocity) {
+            const D3D12_RESOURCE_DESC desc = in.velocity->GetDesc();
+            D3D12_SHADER_RESOURCE_VIEW_DESC view{};
+            view.Format = desc.Format == DXGI_FORMAT_R8G8B8A8_TYPELESS ? DXGI_FORMAT_R8G8B8A8_UNORM : desc.Format;
+            view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            view.Texture2D.MipLevels = 1;
+            D3D12_CPU_DESCRIPTOR_HANDLE slot_1 = sized.heap->GetCPUDescriptorHandleForHeapStart();
+            slot_1.ptr += g_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            g_device->CreateShaderResourceView(in.velocity, &view, slot_1);
+            sized.velocity_view = in.velocity;
+            diag::log("P4 : cible de vitesse du jeu lue par FSR (%llux%u, format %d)", static_cast<unsigned long long>(desc.Width), desc.Height, static_cast<int>(desc.Format));
+        }
+        if (velocity_barrier) {
+            const D3D12_RESOURCE_BARRIER to_read = transition(in.velocity, in.velocity_state, kRead);
+            list->ResourceBarrier(1, &to_read);
+        }
+    }
+
     Constants constants{};
     if (in.camera.continuous) {
         std::memcpy(constants.reprojection, in.camera.reprojection, sizeof(constants.reprojection));
@@ -530,6 +576,13 @@ void prepare_inputs(const Inputs& in, const Sized& sized) {
     constants.jitter[0] = in.jitter_x;
     constants.jitter[1] = in.jitter_y;
     constants.moving = in.camera.continuous ? 1 : 0;
+    if (velocity) {
+        // La cible de vitesse suit la zone de rendu comme la scène (zone réduite, P2).
+        const D3D12_RESOURCE_DESC desc = in.velocity->GetDesc();
+        constants.vel_extent[0] = static_cast<float>(desc.Width) * static_cast<float>(render_width) / static_cast<float>(sized.width);
+        constants.vel_extent[1] = static_cast<float>(desc.Height) * static_cast<float>(render_height) / static_cast<float>(sized.height);
+        constants.use_velocity = 1;
+    }
     ID3D12DescriptorHeap* heap = sized.heap;
     list->SetDescriptorHeaps(1, &heap);
     list->SetComputeRootSignature(g_root);
@@ -544,6 +597,10 @@ void prepare_inputs(const Inputs& in, const Sized& sized) {
         transition(sized.motion, kUav, kRead),
     };
     list->ResourceBarrier(3, after);
+    if (velocity_barrier) {
+        const D3D12_RESOURCE_BARRIER back = transition(in.velocity, kRead, in.velocity_state);
+        list->ResourceBarrier(1, &back);
+    }
     if (g_prepared_callback) {
         g_prepared_callback({list, sized.depth, sized.motion, render_width, render_height, in.jitter_x, in.jitter_y,
                              in.camera, in.frame_ms, in.reset});
@@ -579,7 +636,7 @@ bool dispatch(const Inputs& in) {
         !create_sized(g_current, g_retired, width, color.Height, width, color.Height, color.Format)) {
         return false;
     }
-    const Sized& sized = g_current;
+    Sized& sized = g_current;
     if (g_frequency && !g_queries) {
         create_timer();
     }
