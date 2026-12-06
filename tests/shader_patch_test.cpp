@@ -114,6 +114,17 @@ int main(int argc, char** argv) {
         std::ofstream(std::string(argv[1]) + ".fit", std::ios::binary).write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size()));
         std::printf("occlusion ambiante : %u lectures de l'écran, %zu octets\n", changed, out.size());
     }
+    // Optionnel : la vitesse des objets du jeu (chemin, puis le mot « vitesse »), écrite en <chemin>.vel pour relecture.
+    if (argc == 3 && std::string(argv[2]) == "vitesse") {
+        std::ifstream game(argv[1], std::ios::binary);
+        const std::string source((std::istreambuf_iterator<char>(game)), std::istreambuf_iterator<char>());
+        CHECK(patch::fingerprint(source.data(), source.size()) == 0xa4f4147be50789eeull);
+        CHECK(patch::signed_object_velocity(source.data(), source.size(), out));
+        CHECK(out.size() == source.size());
+        std::ofstream(std::string(argv[1]) + ".vel", std::ios::binary).write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size()));
+        CHECK(!patch::signed_object_velocity(out.data(), out.size(), out));  // déjà retouché : plus rien à faire
+        std::printf("vitesse des objets : retouchée, %zu octets\n", source.size());
+    }
     // Optionnel : le vrai flou du jeu (chemin en argument) doit donner exactement la sortie de l'outil Python.
     if (argc == 4) {
         std::ifstream game(argv[1], std::ios::binary), reference(argv[2], std::ios::binary);

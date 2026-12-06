@@ -22,6 +22,11 @@ void container_checksum(const uint8_t* data, size_t size, uint8_t out[16]);
 bool scale_input_uv(const void* code, size_t size, float scale, const std::set<unsigned>& keep,
                     std::vector<uint8_t>& out, unsigned* changed = nullptr, bool fit_screen = false);
 
+// P4 : vertex shader de la vitesse des objets (`a4f4147be50789ee`) : le déplacement n'est plus ramené à zéro quand
+// il est négatif ou sous le seuil du jeu, et l'étirement des sommets le long du mouvement est supprimé. Faux si le
+// shader n'a pas la forme attendue (rien n'est alors modifié).
+bool signed_object_velocity(const void* code, size_t size, std::vector<uint8_t>& out);
+
 // Vertex shader du masque d'ombres (`c23e3f4c4e25a4da`, DXIL) refait : mêmes sorties, mais le TEXCOORD0 lu pour la
 // profondeur est divisé par `ratio` ; le rayon de vue (TEXCOORD1) ne l'est pas. Faux si ce ratio n'est pas précompilé.
 bool compile_shadow_mask_vertex(float ratio, std::vector<uint8_t>& out);

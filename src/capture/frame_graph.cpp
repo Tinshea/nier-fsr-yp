@@ -946,6 +946,28 @@ HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_G
             diag::log("P2 : masque d'ombres : pas de vertex shader précompilé pour ce ratio");
         }
     }
+    static diag::Flag s_velocity_flag{L"nier_fsr_p4.flag"};
+    if (SUCCEEDED(result) && desc && pipeline && *pipeline && desc->VS.pShaderBytecode && s_velocity_flag.read() &&
+        shader_patch::fingerprint(desc->VS.pShaderBytecode, desc->VS.BytecodeLength) == 0xa4f4147be50789eeull) {
+        // P4 : vitesse des objets du jeu, avec son signe, sans seuil ni étirement.
+        std::vector<uint8_t> vertex;
+        if (shader_patch::signed_object_velocity(desc->VS.pShaderBytecode, desc->VS.BytecodeLength, vertex)) {
+            D3D12_GRAPHICS_PIPELINE_STATE_DESC replaced = *desc;
+            replaced.VS = {vertex.data(), vertex.size()};
+            ID3D12PipelineState* variant = nullptr;
+            const HRESULT made = ORIGINAL(CreatePipelineFn, slot::kDeviceCreateGraphicsPipelineState)(
+                self, &replaced, IID_PPV_ARGS(&variant));
+            if (SUCCEEDED(made)) {
+                static_cast<ID3D12PipelineState*>(*pipeline)->AddRef();
+                list_state::set_always_variant(static_cast<ID3D12PipelineState*>(*pipeline), variant);
+                diag::log("P4 : vitesse des objets : version avec signe, sans seuil ni étirement prête");
+            } else {
+                diag::log("P4 : vitesse des objets : version refusée (0x%08x)", static_cast<unsigned>(made));
+            }
+        } else {
+            diag::log("P4 : vitesse des objets : retouche impossible");
+        }
+    }
     if (SUCCEEDED(result) && region::enabled() && desc && pipeline && *pipeline && desc->PS.pShaderBytecode) {
         const uint64_t print = shader_patch::fingerprint(desc->PS.pShaderBytecode, desc->PS.BytecodeLength);
         for (const RegionShader& shader : kRegionShaders) {

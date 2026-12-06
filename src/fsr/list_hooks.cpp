@@ -35,6 +35,8 @@ void STDMETHODCALLTYPE heaps_hook(List* self, UINT count, ID3D12DescriptorHeap* 
 std::shared_mutex g_variants_mutex;
 std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*> g_variant;
 std::atomic<bool> g_any_variant{false};
+// P4 : variantes liées dans tous les cas (pas seulement dans la zone réduite).
+std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*> g_always;
 // Pipeline que nous avons lié nous-mêmes (variante), par command list ; le jeu le remplace en liant le sien.
 thread_local std::unordered_map<List*, ID3D12PipelineState*> t_ours;
 
@@ -123,6 +125,12 @@ void set_region_variant(ID3D12PipelineState* original, ID3D12PipelineState* vari
     g_any_variant = true;
 }
 
+void set_always_variant(ID3D12PipelineState* original, ID3D12PipelineState* variant) {
+    const std::unique_lock lock(g_variants_mutex);
+    g_always[original] = variant;
+    g_any_variant = true;
+}
+
 void on_list_reset(ID3D12GraphicsCommandList* list) { t_ours.erase(list); }
 
 void choose_pipeline(ID3D12GraphicsCommandList* list) {
@@ -131,11 +139,20 @@ void choose_pipeline(ID3D12GraphicsCommandList* list) {
     }
     ID3D12PipelineState* game = current_pipeline(list);
     ID3D12PipelineState* wanted = nullptr;
-    if (game && region::reduced(list)) {
+    if (game) {
+        const bool reduced = region::reduced(list);
         const std::shared_lock lock(g_variants_mutex);
-        const auto found = g_variant.find(game);
-        if (found != g_variant.end()) {
-            wanted = found->second;
+        if (reduced) {
+            const auto found = g_variant.find(game);
+            if (found != g_variant.end()) {
+                wanted = found->second;
+            }
+        }
+        if (!wanted) {
+            const auto always = g_always.find(game);
+            if (always != g_always.end()) {
+                wanted = always->second;
+            }
         }
     }
     const auto bound = t_ours.find(list);
