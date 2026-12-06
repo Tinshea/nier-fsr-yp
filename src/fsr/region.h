@@ -24,6 +24,9 @@ void on_reset(const void* list);
 // Renvoie vrai si le facteur de réduction a changé : à l'appelant de renvoyer viewports et scissors.
 bool on_targets(const void* list, UINT width, UINT height);
 
+// Les cibles courantes de cette command list sont réduites (les passes de classe U doivent lire la zone).
+bool reduced(const void* list);
+
 // Viewports et scissors du jeu -> ceux à transmettre. Les valeurs du jeu sont retenues.
 void scale_viewports(const void* list, UINT count, const D3D12_VIEWPORT* in, D3D12_VIEWPORT* out);
 void scale_scissors(const void* list, UINT count, const D3D12_RECT* in, D3D12_RECT* out);

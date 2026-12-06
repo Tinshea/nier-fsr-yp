@@ -4,6 +4,7 @@
 #include <shared_mutex>
 #include <unordered_map>
 
+#include "fsr/region.h"
 #include "hooks/patch.h"
 #include "hooks/slots.h"
 
@@ -31,21 +32,16 @@ void STDMETHODCALLTYPE heaps_hook(List* self, UINT count, ID3D12DescriptorHeap* 
     original<HeapsFn>(self, slot::kListSetDescriptorHeaps)(self, count, heaps);
 }
 
-std::atomic<bool> g_alternatives{false};
-std::shared_mutex g_alternatives_mutex;
-std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*> g_alternative;
+std::shared_mutex g_variants_mutex;
+std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*> g_variant;
+std::atomic<bool> g_any_variant{false};
+// Pipeline que nous avons lié nous-mêmes (variante), par command list ; le jeu le remplace en liant le sien.
+thread_local std::unordered_map<List*, ID3D12PipelineState*> t_ours;
 
 void STDMETHODCALLTYPE pipeline_hook(List* self, ID3D12PipelineState* pipeline) {
     on_pipeline(self, pipeline);
-    ID3D12PipelineState* bound = pipeline;
-    if (g_alternatives.load(std::memory_order_relaxed)) {
-        const std::shared_lock lock(g_alternatives_mutex);
-        const auto found = g_alternative.find(pipeline);
-        if (found != g_alternative.end()) {
-            bound = found->second;
-        }
-    }
-    original<PipelineFn>(self, slot::kListSetPipelineState)(self, bound);
+    t_ours.erase(self);
+    original<PipelineFn>(self, slot::kListSetPipelineState)(self, pipeline);
 }
 
 template <Bind bind, unsigned index>
@@ -121,11 +117,36 @@ Calls original_calls(List* list) {
     return calls;
 }
 
-void set_alternative(ID3D12PipelineState* original, ID3D12PipelineState* alternative) {
-    const std::unique_lock lock(g_alternatives_mutex);
-    g_alternative[original] = alternative;
+void set_region_variant(ID3D12PipelineState* original, ID3D12PipelineState* variant) {
+    const std::unique_lock lock(g_variants_mutex);
+    g_variant[original] = variant;
+    g_any_variant = true;
 }
 
-void use_alternatives(bool enabled) { g_alternatives.store(enabled); }
+void on_list_reset(ID3D12GraphicsCommandList* list) { t_ours.erase(list); }
+
+void choose_pipeline(ID3D12GraphicsCommandList* list) {
+    if (!g_any_variant.load(std::memory_order_relaxed) || ours_active()) {
+        return;
+    }
+    ID3D12PipelineState* game = current_pipeline(list);
+    ID3D12PipelineState* wanted = nullptr;
+    if (game && region::reduced(list)) {
+        const std::shared_lock lock(g_variants_mutex);
+        const auto found = g_variant.find(game);
+        if (found != g_variant.end()) {
+            wanted = found->second;
+        }
+    }
+    const auto bound = t_ours.find(list);
+    ID3D12PipelineState* ours = bound != t_ours.end() ? bound->second : nullptr;
+    if (wanted && ours != wanted) {
+        original<PipelineFn>(list, slot::kListSetPipelineState)(list, wanted);
+        t_ours[list] = wanted;
+    } else if (!wanted && ours && game) {
+        original<PipelineFn>(list, slot::kListSetPipelineState)(list, game);
+        t_ours.erase(list);
+    }
+}
 
 }  // namespace list_state

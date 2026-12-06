@@ -305,6 +305,7 @@ HRESULT STDMETHODCALLTYPE reset_hook(ID3D12GraphicsCommandList* self, ID3D12Comm
     }
     jitter::on_reset(self);
     region::on_reset(self);
+    list_state::on_list_reset(self);
     list_state::on_reset(self, state);
     fsr_control::on_reset(self);
     return ORIGINAL(ResetFn, slot::kListReset)(self, allocator, state);
@@ -320,6 +321,7 @@ void note_shader(ID3D12GraphicsCommandList* self) {
 }
 
 void STDMETHODCALLTYPE draw_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b, UINT c, UINT d) {
+    list_state::choose_pipeline(self);
     if (recording()) {
         with_list(self, [](ListLog& list) { ++list.draws; });
         note_shader(self);
@@ -329,6 +331,7 @@ void STDMETHODCALLTYPE draw_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b
 }
 
 void STDMETHODCALLTYPE draw_indexed_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b, UINT c, INT d, UINT e) {
+    list_state::choose_pipeline(self);
     if (recording()) {
         with_list(self, [](ListLog& list) { ++list.draws; });
         note_shader(self);
@@ -823,23 +826,6 @@ void remember_view(D3D12_CPU_DESCRIPTOR_HANDLE handle, const void* resource) {
 using CreatePipelineFn = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, const D3D12_GRAPHICS_PIPELINE_STATE_DESC*, REFIID,
                                                      void**);
 
-// Essai P2 : fichier nier_fsr_p2test.flag présent au lancement. Son contenu est l'échelle appliquée aux UV de
-// lecture du flou `c33cefcf` (1 = identique à l'original).
-float g_p2_scale = 0;
-
-void read_p2_flag() {
-    FILE* file = nullptr;
-    if (_wfopen_s(&file, (diag::directory() + L"nier_fsr_p2test.flag").c_str(), L"rb") != 0 || !file) {
-        return;
-    }
-    char text[32] = {};
-    std::fread(text, 1, sizeof(text) - 1, file);
-    std::fclose(file);
-    const float scale = static_cast<float>(std::atof(text));
-    g_p2_scale = scale > 0.05f && scale <= 1.0f ? scale : 1.0f;
-    diag::log("essai P2 : remplacement du flou c33cefcf, échelle %.3f", g_p2_scale);
-}
-
 // Essai P2 : nier_fsr_p2.flag, dont le contenu est le ratio d'agrandissement (1,5 ; 2 ; ...).
 void read_region_flag() {
     FILE* file = nullptr;
@@ -854,32 +840,58 @@ void read_region_flag() {
     diag::log("essai P2 : zone de rendu réduite, ratio %.2f", region::ratio());
 }
 
+// P2 : pixel shaders de classe U (voir notes/passes.md). Les lectures de l'écran au TEXCOORD0 sont ramenées à la
+// zone de rendu ; `keep` : numéros des instructions qui gardent le TEXCOORD0 d'origine (calcul de position).
+struct RegionShader {
+    uint64_t fingerprint;
+    std::set<unsigned> keep;
+    const char* name;
+};
+const RegionShader kRegionShaders[] = {
+    {0x3174281474b6d949ull, {}, "réduction de la profondeur"},
+    {0xc8f210802763947bull, {}, "mips de la profondeur"},
+    {0x8e6131941a2d2cbeull, {}, "flou de l'occlusion"},
+    {0x229651a1d5000ac1ull, {}, "agrandissement de l'occlusion"},
+    {0x006932cb10c74535ull, {}, "mélange du flou de peau"},
+    {0x0eaa8d9503f890e3ull, {}, "diffusion, flou horizontal"},
+    {0xfbea3d8b9615daa5ull, {}, "diffusion, flou vertical"},
+    {0x949b272ad7930215ull, {}, "diffusion, composition"},
+    {0x5dd069a9c80cedd2ull, {}, "copie de la scène"},
+    {0xc33cefcf549abb2eull, {3}, "flou de peau, horizontal"},
+    {0xbb0283bd7ce758e2ull, {3}, "flou de peau, vertical"},
+};
+
 HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_GRAPHICS_PIPELINE_STATE_DESC* desc,
                                                REFIID riid, void** pipeline) {
     const HRESULT result = ORIGINAL(CreatePipelineFn, slot::kDeviceCreateGraphicsPipelineState)(self, desc, riid,
                                                                                                pipeline);
-    if (SUCCEEDED(result) && g_p2_scale > 0 && desc && pipeline && *pipeline && desc->PS.pShaderBytecode &&
-        shader_patch::fingerprint(desc->PS.pShaderBytecode, desc->PS.BytecodeLength) == 0xc33cefcf549abb2eull) {
-        // Deux versions : le jeu garde l'originale ; la retouchée est liée à sa place quand nier_fsr_p2on.flag existe.
-        std::vector<uint8_t> patched;
-        unsigned changed = 0;
-        if (shader_patch::scale_input_uv(desc->PS.pShaderBytecode, desc->PS.BytecodeLength, g_p2_scale, {3}, patched,
-                                         &changed)) {
-            D3D12_GRAPHICS_PIPELINE_STATE_DESC replaced = *desc;
-            replaced.PS = {patched.data(), patched.size()};
-            ID3D12PipelineState* alternative = nullptr;
-            const HRESULT made = ORIGINAL(CreatePipelineFn, slot::kDeviceCreateGraphicsPipelineState)(
-                self, &replaced, IID_PPV_ARGS(&alternative));
-            if (SUCCEEDED(made)) {
-                static_cast<ID3D12PipelineState*>(*pipeline)->AddRef();  // l'adresse ne doit pas être réutilisée
-                list_state::set_alternative(static_cast<ID3D12PipelineState*>(*pipeline), alternative);
-                diag::log("essai P2 : flou c33cefcf, version retouchée prête (%u lectures, échelle %.3f)", changed,
-                          g_p2_scale);
-            } else {
-                diag::log("essai P2 : création de la version retouchée refusée (0x%08x)", static_cast<unsigned>(made));
+    if (SUCCEEDED(result) && region::enabled() && desc && pipeline && *pipeline && desc->PS.pShaderBytecode) {
+        const uint64_t print = shader_patch::fingerprint(desc->PS.pShaderBytecode, desc->PS.BytecodeLength);
+        for (const RegionShader& shader : kRegionShaders) {
+            if (shader.fingerprint != print) {
+                continue;
             }
-        } else {
-            diag::log("essai P2 : flou c33cefcf reconnu mais retouche impossible");
+            std::vector<uint8_t> patched;
+            unsigned changed = 0;
+            if (shader_patch::scale_input_uv(desc->PS.pShaderBytecode, desc->PS.BytecodeLength, 1.0f / region::ratio(),
+                                             shader.keep, patched, &changed)) {
+                D3D12_GRAPHICS_PIPELINE_STATE_DESC replaced = *desc;
+                replaced.PS = {patched.data(), patched.size()};
+                ID3D12PipelineState* variant = nullptr;
+                const HRESULT made = ORIGINAL(CreatePipelineFn, slot::kDeviceCreateGraphicsPipelineState)(
+                    self, &replaced, IID_PPV_ARGS(&variant));
+                if (SUCCEEDED(made)) {
+                    static_cast<ID3D12PipelineState*>(*pipeline)->AddRef();  // l'adresse ne doit pas être réutilisée
+                    list_state::set_region_variant(static_cast<ID3D12PipelineState*>(*pipeline), variant);
+                    diag::log("P2 : %s (%016llx) : version pour la zone réduite prête (%u lectures)", shader.name,
+                              static_cast<unsigned long long>(print), changed);
+                } else {
+                    diag::log("P2 : %s : version pour la zone réduite refusée (0x%08x)", shader.name,
+                              static_cast<unsigned>(made));
+                }
+            } else {
+                diag::log("P2 : %s : retouche impossible", shader.name);
+            }
         }
     }
     if (SUCCEEDED(result) && desc && pipeline && *pipeline) {
@@ -1012,7 +1024,6 @@ void on_device(ID3D12Device* device) {
         hooks::patch_vtable(device4, slot::kDeviceCreateCommandList1, reinterpret_cast<void*>(&create_list1_hook));
         device4->Release();
     }
-    read_p2_flag();
     read_region_flag();
     inventory::install(device, &tracked_name);
     if (inventory::active()) {
@@ -1063,10 +1074,6 @@ void on_buffer(ID3D12Resource* resource, const D3D12_RESOURCE_DESC& desc) {
 }
 
 void on_present(IDXGISwapChain* chain) {
-    static diag::Flag p2_on(L"nier_fsr_p2on.flag");
-    if (g_p2_scale > 0) {
-        list_state::use_alternatives(p2_on.read());
-    }
     check_view_key();
     fsr_control::on_present(g_queue);
     camera::end_frame();

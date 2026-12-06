@@ -107,6 +107,11 @@ bool on_targets(const void* list, UINT width, UINT height) {
     return changed;
 }
 
+bool reduced(const void* list) {
+    const auto found = t_lists.find(list);
+    return found != t_lists.end() && found->second.active && (found->second.fx < 1 || found->second.fy < 1);
+}
+
 void scale_viewports(const void* list, UINT count, const D3D12_VIEWPORT* in, D3D12_VIEWPORT* out) {
     List& state = t_lists[list];
     state.viewport_count = (count < kMax ? count : kMax);

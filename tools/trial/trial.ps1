@@ -1,9 +1,8 @@
-﻿param([string]$Name, [string]$Scale = '0.6667', [string]$Fsr4 = 'true', [switch]$Dump, [int]$Sharp = 2, [string]$Fg = 'false', [switch]$AltTab, [switch]$Move, [switch]$Views, [switch]$Inventory, [switch]$Bench, [string]$P2 = '', [string]$Region = '')
+﻿param([string]$Name, [string]$Scale = '0.6667', [string]$Fsr4 = 'true', [switch]$Dump, [int]$Sharp = 2, [string]$Fg = 'false', [switch]$AltTab, [switch]$Move, [switch]$Views, [switch]$Inventory, [switch]$Bench, [string]$Region = '')
 # Lance le jeu, charge la partie (camp de la Résistance), capture (et relève des images), puis ferme et restaure.
 # Les sauvegardes sont copiées avant et comparées après. Mesures et journal : out\<Name>.txt et .log.
 # -Views : captures des vues de débogage d'AMD (fichiers drapeaux), une par une.
 # -Bench : benchmark en trois segments (arrêt 20 s, rotation, course) ; résumé comparé aux passages précédents.
-# -P2 <échelle> : essai P2, remplace le flou c33cefcf (échelle des UV de lecture ; 1 = identique).
 # -Region <ratio> : essai P2, zone de rendu réduite (2 = moitié) ; lodmod render_scale doit rester à 1.
 # -Inventory : inventaire des passes à l'arrêt, après rotation et en courant ; fichiers dans out\<Name>\.
 if (Get-Process NAMS -ErrorAction SilentlyContinue) { "JEU OUVERT : arrêt"; exit 1 }
@@ -33,7 +32,6 @@ try {
     [IO.File]::WriteAllText($set, "{`n  `"fsr`": true,`n  `"upscaler`": `"$up`",`n  `"sharpness`": `"$($Sharp * 25)`",`n  `"frame_generation`": $Fg`n}`n", $utf8)
     # Doit exister avant que le jeu crée son device.
     if ($Region) { [IO.File]::WriteAllText((Join-Path $plug 'nier_fsr_p2.flag'), $Region) }
-    if ($P2) { [IO.File]::WriteAllText("$plug\nier_fsr_p2test.flag", $P2) }
     if ($Inventory) { New-Item -ItemType File "$plug\nier_fsr_inventory.flag" -Force | Out-Null }
     Start-Process (Join-Path ([Environment]::GetFolderPath('Desktop')) 'NieR Automata (YoRHa Protocol).lnk')
     Start-Sleep 65
@@ -53,14 +51,6 @@ try {
     & $py $g "focus; tap enter; sleep 45000; tap enter; sleep 60000; shot $S/$($Name).png full"
     if ($LASTEXITCODE) { "chargement interrompu"; return }
     $still = Get-Date
-    if ($P2) {
-        # Même lancement, scène immobile : sans la version retouchée, avec, puis de nouveau sans (bruit naturel).
-        & $py $g "focus; sleep 2000; shot $S/$($Name)_a.png full"
-        New-Item -ItemType File "$plug\nier_fsr_p2on.flag" -Force | Out-Null
-        & $py $g "focus; sleep 3000; shot $S/$($Name)_b.png full"
-        Remove-Item -LiteralPath "$plug\nier_fsr_p2on.flag"
-        & $py $g "focus; sleep 3000; shot $S/$($Name)_c.png full"
-    }
     if ($Views) {
         $flags = @('upscale_debug')
         if ($Fg -eq 'true') { $flags += 'fg_debug', 'fg_tearlines', 'fg_resets', 'fgonly' }
@@ -119,7 +109,7 @@ finally {
     $log = Get-Content -LiteralPath "$plug\nier_fsr.log" -Encoding UTF8
     Copy-Item -LiteralPath "$plug\nier_fsr.log" -Destination "$S\$Name.log" -Force
     $summary = @("$Name : render_scale $Scale, FSR4 $Fsr4, génération $Fg, netteté $($Sharp * 25) %")
-    $summary += $log | Where-Object { $_ -match 'contexte|désactivé|refus|erreur|avertissement|essai P2|FSR :' }
+    $summary += $log | Where-Object { $_ -match 'contexte|désactivé|refus|erreur|avertissement|essai P2|P2 :|FSR :' }
     if ($still) {
         # Les 30 secondes à l'arrêt qui précèdent la première capture.
         $summary += $log | Where-Object {

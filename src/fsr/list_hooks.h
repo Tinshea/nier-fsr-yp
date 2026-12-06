@@ -10,9 +10,11 @@ namespace list_state {
 
 void patch_list(void* list);
 
-// Essai : quand `enabled` est vrai, un SetPipelineState sur `original` lie `alternative` à la place.
-void set_alternative(ID3D12PipelineState* original, ID3D12PipelineState* alternative);
-void use_alternatives(bool enabled);
+// P2 : version d'un pipeline du jeu dont le pixel shader lit la zone réduite. Avant chaque dessin, elle est liée
+// à la place de l'original quand les cibles courantes sont réduites (region::reduced), et seulement alors.
+void set_region_variant(ID3D12PipelineState* original, ID3D12PipelineState* variant);
+void choose_pipeline(ID3D12GraphicsCommandList* list);
+void on_list_reset(ID3D12GraphicsCommandList* list);
 
 // Fonctions d'origine de cette command list, pour restore().
 Calls original_calls(ID3D12GraphicsCommandList* list);
