@@ -136,3 +136,20 @@ retouchée à la place de l'originale, en direct. Sans ces fichiers, rien ne cha
 - Les quatre autres passes U2 (`e82de664`, `a6a0b6a1`, `bb0283bd`, masque d'ombres en DXIL) : seul ce flou a
   été retouché. Les shaders DXIL ne sont pas pris en charge par l'outil.
 - Le risque de lecture au-delà du bord de la zone.
+
+## P2, étape 1 : zone réduite + FSR sur cette zone (2026-12-06)
+
+Code : `src/fsr/region.*` (réduction des viewports et scissors des passes dont la cible est de la taille de
+l'écran divisée par 2^k, de la pré-passe de profondeur jusqu'au bloom), `control.cpp` et `upscaler.cpp` (FSR
+lit la zone `renderSize`, écrit `upscaleSize` = scène). Activation d'essai : `nier_fsr_p2.flag` (contenu =
+ratio) au lancement, `lodmod render_scale = 1`. Test hors jeu : `tests/region_test.cpp`.
+
+**Vu en jeu** (`tools/trial/trial.ps1 -Name p2r_2 -Scale 1.0 -Region 2`, FSR 4, génération coupée, camp) :
+- l'image est entière, à la bonne place, ni décalée ni étirée ; pas de blocage ; FSR coûte 2,3 ms ;
+- 143 FPS (contre 111 à 1,0 sans réduction, mêmes réglages) ;
+- **défaut attendu** : un rectangle plus sombre dans le quart supérieur gauche de l'écran, avec une bande
+  horizontale à mi-hauteur : les passes de classe U (masque d'ombres, occlusion, flous…) lisent encore l'écran
+  avec des coordonnées 0..1 non corrigées.
+
+**Non vu** : autres ratios, FSR 3.1, génération d'images, mouvement, autres lieux, menu, réglages, mip bias.
+Les corrections U1/U2/U3 restent à faire, une passe à la fois.
