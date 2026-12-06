@@ -64,6 +64,13 @@ void run(ID3D12GraphicsCommandList* list) {
     if (!camera::recording_motion(motion)) {
         return;
     }
+    // Trajet : position et direction de la caméra, une ligne par seconde, pour relire où le joueur est passé.
+    static ULONGLONG s_path = 0;
+    if (const ULONGLONG tick = GetTickCount64(); tick - s_path >= 1000) {
+        s_path = tick;
+        diag::log("trajet : caméra %.1f %.1f %.1f, regarde %.2f %.2f %.2f", motion.position[0], motion.position[1],
+                  motion.position[2], motion.forward[0], motion.forward[1], motion.forward[2]);
+    }
     const jitter::Offset offset = jitter::current(list);
     const fsr::Inputs inputs{list,
                              t_scene.color,
