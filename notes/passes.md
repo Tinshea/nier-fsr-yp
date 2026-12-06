@@ -110,3 +110,29 @@ Aucune constante introuvable. À modifier :
   commencent après la copie (`5dd069a9`).
 - P4 (vecteurs d'objets) : passe de vitesse non observée (voir plus haut).
 - P5 (image sans UI) : UI = 4 dessins avec mélange dans la sortie de CAS, seuls à poser un scissor plein écran.
+
+## Essai préalable à P2 : remplacement d'un shader du jeu (2026-12-06)
+
+Cible : le flou `c33cefcf` (classe U2). Retouche : les lectures de texture au `TEXCOORD0` (`v1`) utilisent
+`v1 × échelle` ; la ligne qui recalcule la position 3D garde `v1`. Code : `src/capture/shader_patch.cpp` (et
+`tools/dxbc/` en Python, qui donne exactement les mêmes octets). Activation : fichier
+`nier_fsr_p2test.flag` (contenu = échelle) présent **au lancement** ; `nier_fsr_p2on.flag` lie la version
+retouchée à la place de l'originale, en direct. Sans ces fichiers, rien ne change.
+
+**Établi**
+- L'empreinte DXBC recalculée est exacte pour les 127 shaders classiques du jeu, et la réécriture sans
+  modification redonne les mêmes octets.
+- Direct3D 12 accepte le shader retouché ; le jeu tourne (111 à 112 FPS comme sans), sans blocage ni défaut
+  visible, échelles 1 et 0,5, version retouchée liée en direct (2 lancements).
+- Hors jeu, `tests/shader_patch_gpu_test.cpp` (à lancer à la main avec le `.cso` du jeu, non versionné) fait
+  tourner l'original et le retouché sur les mêmes textures et constantes : à l'échelle 1, **0 pixel différent
+  sur 4096** ; à l'échelle 0,5, 4095 pixels différents (la retouche agit).
+
+**Non établi**
+- L'identité **dans le jeu** : la caméra dérive et 2B s'anime, même dans un seul lancement (deux images « sans »
+  à 3 s d'écart diffèrent sur 89 % des pixels) ; les captures du jeu ne peuvent pas servir de preuve ici.
+- Que la lecture à `v1 × échelle` donne le bon résultat dans une chaîne complète à zone réduite (rien d'autre
+  n'était réduit pendant l'essai).
+- Les quatre autres passes U2 (`e82de664`, `a6a0b6a1`, `bb0283bd`, masque d'ombres en DXIL) : seul ce flou a
+  été retouché. Les shaders DXIL ne sont pas pris en charge par l'outil.
+- Le risque de lecture au-delà du bord de la zone.
