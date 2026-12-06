@@ -123,7 +123,7 @@ Work is organised in phases, each ending with a build, the tests, an in-game tri
 | **P0** | Reference measurements before the rework | Done, [`notes/reference.md`](notes/reference.md) |
 | **P1** | Render inventory: passes, shaders, constants, textures | Done, [`notes/passes.md`](notes/passes.md) |
 | **P2** | Reduced render region, FSR upscales it | Done, with open points, [`notes/p2_bilan.md`](notes/p2_bilan.md) |
-| **P3** | Reactive mask for transparent effects | Done, with open points: the mask is generated and costs 0.06 to 0.08 ms; on fireworks the bright area is about 12 % smaller and 25 % sharper with it, no visible difference by eye; AMD's checker reports no warning with it (FSR 3.1 Quality, park); smoke, FSR 4 and frame generation not tried with it, [`notes/p3_bilan.md`](notes/p3_bilan.md) |
+| **P3** | Reactive mask for transparent effects | Done, with open points: the mask is generated and costs 0.06 to 0.08 ms; on fireworks the bright area is about 12 % smaller and 25 % sharper with it, no visible difference by eye; AMD's checker reports no warning with it (FSR 3.1 Quality, park); FSR 4 accepts the mask at no measurable cost but no effect could be shown with it; smoke and frame generation not tried, [`notes/p3_bilan.md`](notes/p3_bilan.md) |
 | P4 | Motion vectors for objects, not only the camera | Not started |
 | P5 | UI-free image for frame generation | Not started |
 | P6 | Final audit against AMD's checklist | Not started |
@@ -132,7 +132,7 @@ Work is organised in phases, each ending with a build, the tests, an in-game tri
 
 - **One machine, one scene.** Everything was tried on an RX 7700 XT and almost only in the Resistance Camp. No combat, no cutscene, no other area.
 - **Sharpness in motion is not evaluated.** On still captures, Quality is 9 to 11 % less fine than the old 0.75 path, but the ratio is not the same (1.5 against 1.33).
-- **The reactive mask's effect on ghosting is only roughly measured.** At the park fireworks viewpoint, switching the mask off and on in the same run (2 rounds of 30 captures each) gives a bright area about 12 % smaller and bright pixels about 25 % sharper with the mask. That fits less smeared trails, but the measure cannot tell a trail from a halo, nothing visible stands out by eye, and the fireworks are random. Smoke, FSR 4 and frame generation are not measured.
+- **The reactive mask's effect on ghosting is only roughly measured, and only with FSR 3.1.** With FSR 4 the same test showed no clear difference (weak measurement), so it is not known whether FSR 4 uses the mask. At the park fireworks viewpoint, switching the mask off and on in the same run (2 rounds of 30 captures each) gives a bright area about 12 % smaller and bright pixels about 25 % sharper with the mask. That fits less smeared trails, but the measure cannot tell a trail from a halo, nothing visible stands out by eye, and the fireworks are random. Smoke, FSR 4 and frame generation are not measured.
 - **FSR 4 cannot run with AMD's debug checker**, so only FSR 3.1 is checked that way.
 - **About 1.1 ms are unexplained** in Quality mode: shadows and geometry do not shrink with the region.
 - **NAMS' own render scale below 1** stretches the image itself and ignores FSR modes since the old path was removed.

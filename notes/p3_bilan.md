@@ -49,3 +49,16 @@ FSR 4.1.2, Quality, échelle 1, parc, vérificateur coupé (FSR 4 refuse de tour
 **Coût de FSR** : dans les deux lancements, 3,70 ms pendant les 3 à 4 premiers relevés après la création du contexte (environ 1 à 2 minutes, pendant la marche), puis 2,43 à 2,44 ms (FSR seul 2,31 à 2,33) tant que la caméra est immobile devant les feux d'artifice. Sans masque : 2,43 à 2,44 ms, FPS 112 à 116 ; avec masque : 2,43 à 2,45 ms, 116 FPS. **Le masque n'ajoute pas de coût mesurable avec FSR 4** (le temps de FSR inclut la génération du masque, voir `upscaler.cpp`), alors qu'il ajoute 0,08 ms avec FSR 3.1 : non expliqué. La phase à 3,70 ms existe aussi sans masque : ce n'est pas le masque (cause inconnue : démarrage de FSR 4, marche ?). Le « 2,3 ms » de P2 au camp est donc retrouvé.
 
 Non vérifié : que FSR 4 se serve du masque (aucune comparaison de traînées avec et sans), génération d'images, fumée et attaques.
+
+## Complément : traînées avec FSR 4, masque coupé puis actif (2026-12-06, essai `p3k4`)
+
+FSR 4.1.2, Quality, échelle 1, parc, même méthode que `p3k` (un lancement, caméra immobile, 4 rafales de 30 captures, `trails.py`). Bascule confirmée par le journal (1500 masques par tranche hors pause, 302 à 487 aux transitions). Caméra différente de l'essai FSR 3.1 (position 637,1 à 637,5 ; 14,1 ; regard plus haut, pente 0,22) : les chiffres ne se comparent pas à ceux de FSR 3.1, seulement entre eux.
+
+| Rafale | Surface lumineuse (moyenne, écart-type) | Netteté |
+|---|---|---|
+| masque coupé 1 | 0,68 % (0,63) | 23,8 |
+| masque actif 1 | 0,65 % (0,73) | 27,4 |
+| masque coupé 2 | 0,78 % (0,78) | 25,2 |
+| masque actif 2 | 0,80 % (0,79) | 25,7 |
+
+**Pas d'effet net avec FSR 4** : la surface ne bouge pas (écart plus petit que l'écart-type) et la netteté monte de 15 % au premier tour mais de 2 % au second, alors qu'avec FSR 3.1 les deux tours allaient dans le même sens (surface -12 %, netteté +25 %). Les feux d'artifice sont en partie hors de la zone mesurée (surface lumineuse moyenne 0,7 % au lieu de 11 %), donc peu d'étincelles comptées. Résultat : on ne montre ni un effet ni son absence ; la mesure est trop faible. Ce qui est établi : FSR 4 accepte le masque, sans coût mesurable. Pas établi : qu'il s'en serve.
