@@ -51,9 +51,11 @@ bool g_failed = false;
 std::atomic<bool> g_enabled{false};
 std::atomic<unsigned> g_generated{0};
 thread_local bool t_creating = false;
-// P5 : image sans interface. La texture est créée avec le contexte, au repos en NON_PIXEL_SHADER_RESOURCE (l'état
-// que FidelityFX attend), et n'est transmise qu'une fois qu'une copie a réussi.
-diag::Flag g_p5{L"nier_fsr_p5.flag"};
+// P5 : image sans interface, active par défaut (vérifiée en P5 : copiée et transmise à chaque image, vérificateur d'AMD
+// sans avertissement). Sans elle, FidelityFX interpole aussi l'interface, qui tremble ou se dédouble.
+// nier_fsr_p5_off.flag la coupe, pour comparer. La texture est créée avec le contexte, au repos en
+// NON_PIXEL_SHADER_RESOURCE (l'état que FidelityFX attend), et n'est transmise qu'une fois qu'une copie a réussi.
+diag::Flag g_p5_off{L"nier_fsr_p5_off.flag"};
 // P5 point 3 : génération en asynchrone (file de calcul asynchrone), à mesurer avant de s'en servir.
 diag::Flag g_p5_async{L"nier_fsr_p5_async.flag"};
 bool g_async = false;  // décidé à la création du contexte
@@ -136,6 +138,8 @@ void wait_for_presents() {
 
 void destroy_context() {
     if (g_context) {
+        // Ordre d'AMD (combined.md, Shutdown) : couper la génération et retirer l'image sans interface avant de détruire.
+        g_hudless_ready = false;
         configure(false);
         wait_for_presents();
         {
@@ -143,7 +147,6 @@ void destroy_context() {
             g_ffx.DestroyContext(&g_context, nullptr);
         }
         g_context = nullptr;
-        g_hudless_ready = false;
         hudless::destroy();
     }
 }
@@ -176,7 +179,7 @@ bool create_context(UINT render_width, UINT render_height, UINT width, UINT heig
     desc.displaySize = {width, height};
     desc.maxRenderSize = {width, height};
     desc.backBufferFormat = FFX_API_SURFACE_FORMAT_R8G8B8A8_UNORM;
-    const bool hudless_wanted_here = g_p5.read();
+    const bool hudless_wanted_here = !g_p5_off.read();
     g_async = g_p5_async.read();
     if (g_async) {
         desc.flags |= FFX_FRAMEGENERATION_ENABLE_ASYNC_WORKLOAD_SUPPORT;

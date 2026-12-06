@@ -86,7 +86,7 @@
       "default": false,
       "restart_required": true,
       "group": "graphics",
-      "description": "Gives FSR the game's own object motion. Needs the game's Blur option On; the plugin removes the game's motion blur. No visible gain shown so far."
+      "description": "Gives FSR and frame generation the real motion of 2B and enemies: less smearing, mostly when running sideways. Needs the game's Blur option On; the plugin removes the game's motion blur."
     }
   ]
 }

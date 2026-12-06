@@ -18,9 +18,9 @@ vérification en jeu, un test hors jeu, ou la lecture du code citée en face.
 | Contexts de génération et de swap chain | conforme | `framegen.cpp` : contexte de génération et swap chain FidelityFX. |
 | Prepare dispatch et configure | conforme | Une fois par image, avec un `frameID` unique (un doublon déclencherait un reset). Vérificateur d'AMD actif : aucun avertissement. |
 | Double tampon quand nécessaire | conforme | L'image sans interface est en double tampon en mode asynchrone (`frame & 1`) ; le mode synchrone, gardé par défaut, n'en a pas besoin. |
-| Interface : texture sans interface (option 3 d'AMD) | conforme, gain non montré | P5 : copie au premier dessin de l'interface, conversion en R8G8B8A8 (le seul format accepté par FidelityFX ici), transmise à chaque image (1500 sur 1500). Critère « textes et jauges nets sur les images générées seules » **non démontré** : le HUD est caché dans la sauvegarde de test. |
+| Interface : texture sans interface (option 3 d'AMD) | conforme, gain non montré | Active par défaut depuis le 2026-12-07 (`nier_fsr_p5_off.flag` la coupe). P5 : copie au premier dessin de l'interface, conversion en R8G8B8A8 (le seul format accepté par FidelityFX ici), transmise à chaque image (1500 sur 1500). Critère « textes et jauges nets sur les images générées seules » **non démontré** : le HUD est caché dans la sauvegarde de test. |
 | Génération synchrone ou asynchrone | conforme | Les deux sont implémentées ; mesurées : l'asynchrone est environ 2 % plus lent ici, le synchrone est gardé (`notes/p5_bilan.md`). |
-| Arrêt : désactiver la génération, retirer rappel de présentation, texture sans interface et texture d'interface, puis détruire | **écart** | `destroy_context()` coupe la génération (`configure(false)`), attend les présentations, puis détruit le contexte. Mais `configure(false)` retransmet encore la texture sans interface (`g_hudless_ready` est vrai à ce moment) et ne retire pas le rappel de présentation. AMD demande de les retirer avant de détruire. Aucun incident observé à la fermeture, mais **non corrigé et non testé** : à faire (une ligne : couper `g_hudless_ready` avant `configure(false)`), avec un essai de fermeture. |
+| Arrêt : désactiver la génération, retirer rappel de présentation, texture sans interface et texture d'interface, puis détruire | conforme dans le code, non essayé en jeu | Corrigé le 2026-12-07 : `destroy_context()` retire l'image sans interface (`g_hudless_ready = false`) avant `configure(false)`, attend les présentations, puis détruit. Le plugin ne pose ni rappel de présentation ni texture d'interface. Fermeture non réessayée en jeu depuis. |
 
 ## 2. Tableaux d'entrées de l'upscaler
 
@@ -43,6 +43,5 @@ vérification en jeu, un test hors jeu, ou la lecture du code citée en face.
 
 - **Mesures finales par mode** (FPS calculées et affichées, coût de FSR, latence ressentie demandée à toi) : non faites dans cette séance, elles demandent des lancements du jeu et ton ressenti.
 - **Drapeaux et diagnostics** : 19 drapeaux de diagnostic existent (liste ci-dessous). Aucun n'a encore été retiré. Garder pour le débogage AMD : `nier_fsr_debugcheck.flag`, `nier_fsr_upscale_debug.flag`, `nier_fsr_fg_debug.flag`, `nier_fsr_fg_tearlines.flag`, `nier_fsr_fg_resets.flag`, `nier_fsr_fgonly.flag`. Pour les autres, le choix est ouvert (voir ci-dessous).
-- **Arrêt de la génération** : l'écart du tableau 1.
 
 Drapeaux présents dans le code : `debugcheck`, `passtime`, `p4`, `p2`, `nojitter`, `upscale_debug`, `p5_async`, `p5`, `p4_pause`, `p3_pause`, `p3`, `p2skip.txt`, `inventory`, `fgonly`, `fg_tearlines`, `fg_resets`, `fg_debug`, `capture`, `bench` (tous `nier_fsr_*.flag` sauf indication).

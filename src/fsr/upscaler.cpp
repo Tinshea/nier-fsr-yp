@@ -28,6 +28,7 @@ cbuffer Constants : register(b0) {
     uint moving;
     float2 vel_extent;  // P4 : taille, en texels, de la zone de la cible de vitesse qui couvre la zone de rendu
     uint use_velocity;
+    float vel_scale;    // P4 : durée de l'image / 1/60 s (la vitesse du jeu vaut pour un pas de 60 Hz)
 };
 Texture2D<float> depth_in : register(t0);
 Texture2D<float4> velocity_in : register(t1);
@@ -59,7 +60,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         const uint2 texel = min(uint2(max(uv, 0) * vel_extent), extent - 1);
         const float2 delta = velocity_in[texel].xy * 255.0 - 128.0;
         if (any(abs(delta) > 1.0)) {
-            const float2 ndc = delta / 255.0 / 20.0;
+            const float2 ndc = delta / 255.0 / 20.0 * vel_scale;
             motion = float2(-ndc.x * size.x * 0.5, ndc.y * size.y * 0.5);
         }
     }
@@ -67,7 +68,7 @@ void main(uint3 id : SV_DispatchThreadID) {
 }
 )";
 
-constexpr UINT kConstants = 24;
+constexpr UINT kConstants = 25;
 constexpr int kMaxMessages = 20;
 
 struct Constants {
@@ -77,6 +78,7 @@ struct Constants {
     UINT moving;
     float vel_extent[2];
     UINT use_velocity;
+    float vel_scale;
 };
 static_assert(sizeof(Constants) == kConstants * sizeof(UINT));
 
@@ -582,6 +584,10 @@ void prepare_inputs(const Inputs& in, Sized& sized) {
         constants.vel_extent[0] = static_cast<float>(desc.Width) * static_cast<float>(render_width) / static_cast<float>(sized.width);
         constants.vel_extent[1] = static_cast<float>(desc.Height) * static_cast<float>(render_height) / static_cast<float>(sized.height);
         constants.use_velocity = 1;
+        // Calibration P4 (notes/rendu.md) : le déplacement décodé est 2 à 4 fois plus grand que celui mesuré entre deux
+        // images à environ 150 images par seconde, soit le rapport 6,7 ms / 16,7 ms. La vitesse du jeu est donc ramenée à
+        // la durée de l'image. Hypothèse étayée par cette seule mesure, pas encore vérifiée en jeu.
+        constants.vel_scale = std::clamp(in.frame_ms / (1000.0f / 60.0f), 0.05f, 1.0f);
     }
     ID3D12DescriptorHeap* heap = sized.heap;
     list->SetDescriptorHeaps(1, &heap);
@@ -626,6 +632,15 @@ bool dispatch(const Inputs& in) {
     }
     const D3D12_RESOURCE_DESC color = in.color->GetDesc();
     const D3D12_RESOURCE_DESC depth = in.depth->GetDesc();
+    if (depth.SampleDesc.Count != 1) {
+        // Anti-aliasing MSAA du jeu : la profondeur ne peut pas être copiée telle quelle. FSR remplace le MSAA.
+        static bool s_said = false;
+        if (!s_said) {
+            s_said = true;
+            diag::log("FSR inactif : l'anti-aliasing MSAA du jeu est activé (le couper dans les options du jeu, FSR le remplace)");
+        }
+        return false;
+    }
     if (color.Format != DXGI_FORMAT_R11G11B10_FLOAT || color.MipLevels != 1 || color.SampleDesc.Count != 1 ||
         depth.Width != color.Width || depth.Height != color.Height ||
         (depth.Format != DXGI_FORMAT_D24_UNORM_S8_UINT && depth.Format != DXGI_FORMAT_R24G8_TYPELESS)) {

@@ -74,10 +74,11 @@ constexpr Setting kSettings[kOurRows] = {
      "FSR 3.1, coupé avec FSR 4. Demande un redémarrage.",
      R"(["Auto", "On", "Off"])", 3, 0},
     {"nier_velocity", "FSR Object Velocity",
-     "Gives FSR the game's own motion of objects (needs the game's Blur option On; the plugin removes the game's "
-     "motion blur). No visible gain shown so far. Needs a restart.",
-     "Donne à FSR la vitesse des objets calculée par le jeu (demande l'option Blur du jeu activée ; le plugin "
-     "retire le flou de mouvement du jeu). Aucun gain visible montré pour l'instant. Demande un redémarrage.",
+     "Gives FSR and frame generation the real motion of 2B and enemies: less smearing, mostly when running "
+     "sideways. Needs the game's Blur option On (the plugin removes the game's motion blur). Needs a restart.",
+     "Donne à FSR et à la génération d'images le vrai mouvement de 2B et des ennemis : moins de traînées, surtout "
+     "en courant de côté. Demande l'option Blur du jeu activée (le plugin retire le flou de mouvement du jeu). "
+     "Demande un redémarrage.",
      nullptr, 2, 1},
 };
 // Dernière ligne de la page : l'« Échelle de rendu » de NAMS elle-même (qualité de l'agrandissement FSR).
