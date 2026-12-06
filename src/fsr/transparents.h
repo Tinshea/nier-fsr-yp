@@ -17,6 +17,8 @@ constexpr std::uint64_t kSceneCopy = 0x5dd069a9c80cedd2ull;
 bool enabled();
 // Pour les tests : force l'état sans fichier drapeau.
 void set_enabled(bool on);
+// Vrai tant que nier_fsr_p3_pause.flag existe (lu en cours de partie) : le masque n'est alors pas généré.
+bool paused();
 
 // À l'appel de CreateGraphicsPipelineState. `ps_print` : empreinte du pixel shader (0 : pas de pixel shader).
 void on_pipeline(const ID3D12PipelineState* pipeline, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc,

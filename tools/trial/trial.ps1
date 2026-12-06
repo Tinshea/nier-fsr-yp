@@ -1,4 +1,4 @@
-﻿param([string]$Name, [string]$Scale = '0.6667', [string]$Fsr4 = 'true', [int]$Sharp = 2, [string]$Fg = 'false', [switch]$AltTab, [switch]$Move, [switch]$Views, [switch]$Inventory, [switch]$Bench, [string]$Region = '', [string]$Skip = '', [string]$Mode = '', [switch]$Check, [switch]$Passtime, [switch]$P3, [int]$Slot = 0, [string]$Script = '', [switch]$Park)
+﻿param([string]$Name, [string]$Scale = '0.6667', [string]$Fsr4 = 'true', [int]$Sharp = 2, [string]$Fg = 'false', [switch]$AltTab, [switch]$Move, [switch]$Views, [switch]$Inventory, [switch]$Bench, [string]$Region = '', [string]$Skip = '', [string]$Mode = '', [switch]$Check, [switch]$Passtime, [switch]$P3, [int]$Slot = 0, [string]$Script = '', [switch]$Park, [switch]$Toggle)
 # Lance le jeu, charge la partie (camp de la Résistance), capture (et relève des images), puis ferme et restaure.
 # Les sauvegardes sont copiées avant et comparées après. Mesures et journal : out\<Name>.txt et .log.
 # -Views : captures des vues de débogage d'AMD (fichiers drapeaux), une par une.
@@ -63,6 +63,19 @@ try {
     # Actions libres de gamectl (touches, attentes, captures) après le chargement : $S est le dossier des sorties.
     # -Park : marche du point d'accès jusqu'au point de vue des feux d'artifice (boucle fermée sur le journal).
     if ($Park) { & $py -I "$PSScriptRoot\goto_spot.py" $plug "$S/$($Name)_spot.png"; if ($LASTEXITCODE) { "marche interrompue"; return } }
+    # -Toggle : en un seul lancement, deux fois (masque coupé puis actif), une rafale de 30 captures à la même place.
+    if ($Toggle) {
+        $pause = "$plug
+ier_fsr_p3_pause.flag"
+        foreach ($round in 1..2) {
+            foreach ($state in 'off', 'on') {
+                if ($state -eq 'off') { New-Item -ItemType File $pause -Force | Out-Null } else { Remove-Item -LiteralPath $pause -ErrorAction SilentlyContinue }
+                $burst = 'sleep 2500; ' + ((1..30 | ForEach-Object { 'shot ' + $S + '/' + $Name + '_' + $state + $round + '_' + $_.ToString('00') + '.png; sleep 400' }) -join '; ')
+                & $py $g ("focus; " + $burst)
+                if ($LASTEXITCODE) { "rafale interrompue"; return }
+            }
+        }
+    }
     if ($Script) { & $py $g ("focus; " + $Script.Replace('{S}', $S).Replace('{N}', $Name)) }
     if ($Views) {
         $flags = @('upscale_debug')

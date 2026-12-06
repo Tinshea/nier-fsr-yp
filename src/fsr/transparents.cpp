@@ -13,6 +13,7 @@ std::shared_mutex g_mutex;
 std::unordered_map<const ID3D12PipelineState*, Kind> g_kinds;
 std::atomic<int> g_forced{-1};
 diag::Flag g_flag{L"nier_fsr_p3.flag"};
+diag::Flag g_pause{L"nier_fsr_p3_pause.flag"};
 std::atomic<bool> g_logged{false};
 
 }  // namespace
@@ -23,6 +24,9 @@ bool enabled() {
 }
 
 void set_enabled(bool on) { g_forced = on ? 1 : 0; }
+
+// Pour comparer avec et sans masque dans un même lancement : tant que le fichier existe, plus de copie de la scène.
+bool paused() { return g_pause.read(); }
 
 void on_pipeline(const ID3D12PipelineState* pipeline, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc,
                  std::uint64_t ps_print) {

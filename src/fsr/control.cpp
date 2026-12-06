@@ -131,7 +131,7 @@ void on_other_target(const void* list) {
 
 void on_draw(ID3D12GraphicsCommandList* list, const ID3D12PipelineState* pipeline) {
     if (t_scene.list != list || t_scene.color == nullptr || t_scene.captured || !transparents::enabled() ||
-        !g_active.load(std::memory_order_relaxed)) {
+        !g_active.load(std::memory_order_relaxed) || transparents::paused()) {
         return;
     }
     switch (transparents::kind(pipeline)) {
