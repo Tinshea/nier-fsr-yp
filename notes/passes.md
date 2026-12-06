@@ -268,3 +268,12 @@ Essai en jeu (FSR 3.1.4, Quality, échelle 1, camp, sans puis avec le drapeau) :
 Non vérifié : effet sur les traînées (étincelles, fumée, attaques : aucune scène de combat essayée), contenu du masque (non extrait), FSR 4 (peut refuser la génération : le plugin continue alors sans masque), génération d'images, bords de zone.
 
 Export du masque (essai `p3_dump`, FSR 3.1 Quality, camp, 3 relevés de 2 images) : `nier_fsr_dump_*_reactive.raw` et `_opaque.raw` (outil `tools/dump_to_png.py`, format R8 pris en charge). Le masque est nul sur 99,99 % de la zone, maximum 229 (= 0,9 × 255, la valeur binaire demandée) sur environ 0,01 % des pixels (≈ 400) : un petit rectangle à l'emplacement de l'écran bleu animé du mur (aux coordonnées de la scène, ≈ 1570 x 780) et un trait fin près d'une arme ou d'un reflet. Rien pendant la course (0,00 %). Lecture : la détection des transparents et la génération marchent, et marquent bien des éléments mélangés à la scène ; le camp n'a presque rien d'autre. Reste à voir l'effet sur les traînées dans une scène d'effets (combat, étincelles, fumée).
+
+## P3 au parc, emplacement 0 (2026-12-06)
+
+FSR 3.1, Quality, échelle 1, génération coupée, sauvegarde du parc (`p3p_off`, `p3p_on`, `p3p_exp`). Après correction du blocage mutuel du transpop (chien de garde : le crochet des cibles ne prend plus le verrou de l'upscaler hors relevé).
+
+- **Coût** : FSR 0,94 ms sans masque, 1,03 ms avec (+0,09 ms) ; 136,3 contre 134,4 FPS (−1,4 %). Génération du masque : 1500 copies et 1500 masques sur 1500 images, aucun avertissement.
+- **Masque exporté** (6 relevés) : 0 pixel marqué dans 2, 19 à 75 pixels dans les 4 autres (zones de 20 à 100 pixels de large, à 229/255), soit moins de 0,003 % de l'image.
+- **Scène vue** : à l'arrêt, 2B devant un distributeur et la grille du parc ; en rotation, une place avec arbres et bâtiments. **Aucun feu d'artifice, aucune étincelle ni petit robot dans les captures** : la caméra de chargement ne regarde pas les effets. Les images avec et sans masque ne montrent donc pas de différence exploitable (2B n'est pas dans la même pose d'un lancement à l'autre).
+- **Conclusion** : la génération marche, coûte peu, mais l'effet sur les traînées n'est **pas jugé**. Il faut une sauvegarde dont la caméra regarde des effets lumineux ou des particules.
