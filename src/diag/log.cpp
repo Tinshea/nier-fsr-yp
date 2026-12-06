@@ -51,6 +51,9 @@ void open_log() {
     }
     const std::wstring folder = module_directory();
     if (!folder.empty()) {
+        // Le journal de la session précédente est gardé : un gel ou un plantage se lit après le relancement.
+        MoveFileExW((folder + L"nier_fsr.log").c_str(), (folder + L"nier_fsr.previous.log").c_str(),
+                    MOVEFILE_REPLACE_EXISTING);
         g_file = _wfsopen((folder + L"nier_fsr.log").c_str(), L"wb", _SH_DENYWR);
     }
 }
