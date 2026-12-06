@@ -179,7 +179,7 @@ void on_present(ID3D12CommandQueue* queue) {
     unsigned phases = jitter::kPhases;
     if (proxy::active(render_width, render_height, display_width, display_height)) {
         const float ratio = static_cast<float>(display_width) / static_cast<float>(render_width);
-        phases = static_cast<unsigned>(std::lround(jitter::kPhases * ratio * ratio));
+        phases = static_cast<unsigned>(jitter::kPhases * ratio * ratio);  // comme ffxFsr3UpscalerGetJitterPhaseCount
     }
     jitter::set_phases(phases);
     jitter::next_frame();
