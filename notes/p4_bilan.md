@@ -34,3 +34,13 @@ P4 de `SPEC_AMD.md` : mouvements des objets. Détails et mesures : `passes.md` (
 5. **Aide du menu** : dire que Blur doit rester activé ; **réglage dans le menu** pour la vitesse des objets (aujourd'hui un fichier drapeau, lu au lancement).
 6. **Cause du 60 FPS** vu sur l'essai à l'image cassée : non établie (attribuée à l'image cassée, sans preuve).
 7. **Par défaut** : la vitesse des objets est un réglage du menu « FSR Object Velocity », coupé par défaut (redémarrage nécessaire) ; `nier_fsr_p4.flag` force toujours l'activation. Je ne recommande pas de l'activer : gain non montré, et elle oblige à activer Blur.
+
+## Essai du 2026-12-07 : 2B qui court de côté (`p6s`)
+
+FSR 4, Quality, échelle 1, génération d'images, image sans interface, Blur activé, vitesse ramenée à la durée de l'image ; `trial.ps1 -Strafe` (course D puis A, rafales de 10 captures, vitesse coupée / active / coupée / active).
+
+- **La vitesse arrive à FSR** : 1076 à 1113 fois sur 1500, soit chaque image où FSR a tourné. Aucune erreur ni avertissement.
+- **Première moitié faussée** : jusqu'à 00:44:39 le jeu était bridé à exactement 60 images par seconde (sans doute le plafond « événement » de NAMS juste après le chargement), puis la génération s'est coupée 6,8 s. Les rafales 1 tombent dedans ; seules les rafales 2 sont comparables (94 images rendues par seconde).
+- **Netteté au centre** : coupée 10,53, active 9,77 (écarts-types 3,6 et 3,0) : aucune différence mesurable. La caméra ne reste pas fixe pendant la course de côté (décor différent d'une capture à l'autre) : mesure grossière.
+- **Captures** (`p6s_m2_*.png`, recadrages côte à côte) : 2B elle-même est nette dans les deux états ; l'arme portée dans le dos laisse une traînée dans les deux (coupée : capture 6, image dédoublée ; active : capture 5, traînée étirée). **Aucun gain montré, aucune aggravation démontrée.**
+- **Coût** : FSR 4 en Quality vers 2560x1440 coûte 3,3 à 3,6 ms sur la RX 7700 XT (contre environ 1 à 1,5 ms pour FSR 3.1 dans les essais P5 au même endroit).
