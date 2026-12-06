@@ -1,4 +1,4 @@
-﻿param([string]$Name, [string]$Scale = '0.6667', [string]$Fsr4 = 'true', [int]$Sharp = 2, [string]$Fg = 'false', [switch]$AltTab, [switch]$Move, [switch]$Views, [switch]$Inventory, [switch]$P4, [switch]$Bench, [string]$Region = '', [string]$Skip = '', [string]$Mode = '', [switch]$Check, [switch]$Passtime, [switch]$P3, [int]$Slot = 0, [string]$Script = '', [switch]$Park, [switch]$Toggle)
+﻿param([string]$Name, [string]$Scale = '0.6667', [string]$Fsr4 = 'true', [int]$Sharp = 2, [string]$Fg = 'false', [switch]$AltTab, [switch]$Move, [switch]$Views, [switch]$Inventory, [switch]$P4, [switch]$Run, [switch]$Bench, [string]$Region = '', [string]$Skip = '', [string]$Mode = '', [switch]$Check, [switch]$Passtime, [switch]$P3, [int]$Slot = 0, [string]$Script = '', [switch]$Park, [switch]$Toggle)
 # Lance le jeu, charge la partie (camp de la Résistance), capture (et relève des images), puis ferme et restaure.
 # Les sauvegardes sont copiées avant et comparées après. Mesures et journal : out\<Name>.txt et .log.
 # -Views : captures des vues de débogage d'AMD (fichiers drapeaux), une par une.
@@ -71,6 +71,19 @@ try {
             foreach ($state in 'off', 'on') {
                 if ($state -eq 'off') { New-Item -ItemType File $pause -Force | Out-Null } else { Remove-Item -LiteralPath $pause -ErrorAction SilentlyContinue }
                 $burst = 'sleep 2500; ' + ((1..30 | ForEach-Object { 'shot ' + $S + '/' + $Name + '_' + $state + $round + '_' + $_.ToString('00') + '.png; sleep 400' }) -join '; ')
+                & $py $g ("focus; " + $burst)
+                if ($LASTEXITCODE) { "rafale interrompue"; return }
+            }
+        }
+    }
+    # -Run : en un seul lancement, quatre fois (vitesse des objets coupée, active, coupée, active), 2B court en tournant
+    # pendant une rafale de captures.
+    if ($Run) {
+        $pause = "$plug\nier_fsr_p4_pause.flag"
+        foreach ($round in 1..2) {
+            foreach ($state in 'off', 'on') {
+                if ($state -eq 'off') { New-Item -ItemType File $pause -Force | Out-Null } else { Remove-Item -LiteralPath $pause -ErrorAction SilentlyContinue }
+                $burst = 'sleep 2500; hold w; mouse 1800 0 2600; ' + ((1..10 | ForEach-Object { 'shot ' + $S + '/' + $Name + '_' + $state + $round + '_' + $_.ToString('00') + '.png full; sleep 120' }) -join '; ') + '; release w; sleep 800'
                 & $py $g ("focus; " + $burst)
                 if ($LASTEXITCODE) { "rafale interrompue"; return }
             }

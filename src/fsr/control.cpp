@@ -44,7 +44,8 @@ std::atomic<unsigned> g_prepasses{0};
 std::atomic<unsigned> g_blooms{0};
 std::atomic<unsigned> g_captures{0};
 std::atomic<unsigned> g_velocity_runs{0};
-diag::Flag g_p4{L"nier_fsr_p4.flag"};  // P4 : vitesse des objets du jeu envoyée à FSR (lue au lancement du jeu)
+diag::Flag g_p4{L"nier_fsr_p4.flag"};
+diag::Flag g_p4_pause{L"nier_fsr_p4_pause.flag"};  // pour comparer avec et sans dans un même lancement  // P4 : vitesse des objets du jeu envoyée à FSR (lue au lancement du jeu)
 
 ID3D12Resource* resource(const void* pointer) {
     return static_cast<ID3D12Resource*>(const_cast<void*>(pointer));
@@ -87,7 +88,7 @@ void run(ID3D12GraphicsCommandList* list) {
                              elapsed_ms(),
                              g_reset.exchange(false)};
     fsr::Inputs sized_inputs = inputs;
-    if (t_scene.velocity != nullptr && g_p4.read()) {
+    if (t_scene.velocity != nullptr && g_p4.read() && !g_p4_pause.read()) {
         sized_inputs.velocity = t_scene.velocity;
         sized_inputs.velocity_state = t_scene.velocity_state;
         ++g_velocity_runs;
