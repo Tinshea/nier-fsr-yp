@@ -11,6 +11,7 @@
 #include "fsr/framegen.h"
 #include "fsr/jitter.h"
 #include "fsr/list_hooks.h"
+#include "fsr/region.h"
 #include "fsr/upscaler.h"
 #include "fsr/mip_bias.h"
 #include "menu/menu.h"
@@ -54,6 +55,7 @@ float elapsed_ms() {
 
 void run(ID3D12GraphicsCommandList* list) {
     ++g_blooms;
+    region::end(list);
     camera::Motion motion;
     if (!camera::recording_motion(motion)) {
         return;
@@ -69,6 +71,12 @@ void run(ID3D12GraphicsCommandList* list) {
                              motion,
                              elapsed_ms(),
                              g_reset.exchange(false)};
+    fsr::Inputs sized_inputs = inputs;
+    if (region::enabled()) {
+        const D3D12_RESOURCE_DESC scene = t_scene.color->GetDesc();
+        region::render_size(static_cast<UINT>(scene.Width), scene.Height, sized_inputs.render_width,
+                            sized_inputs.render_height);
+    }
     // Le jeu dessine plus petit que la fenêtre : on prépare ici, FSR agrandira à la fin de l'image.
     UINT render_width, render_height, display_width, display_height;
     const bool scaled = proxy::active(render_width, render_height, display_width, display_height) &&
@@ -76,7 +84,7 @@ void run(ID3D12GraphicsCommandList* list) {
     bool recorded;
     {
         const list_state::Ours ours;
-        recorded = scaled ? fsr::prepare(inputs) : fsr::dispatch(inputs);
+        recorded = scaled ? fsr::prepare(inputs) : fsr::dispatch(sized_inputs);
     }
     if (recorded) {
         list_state::restore(list, list_state::original_calls(list));
@@ -177,7 +185,9 @@ void on_present(ID3D12CommandQueue* queue) {
     // Plus l'agrandissement est fort, plus le cycle de jitter est long.
     UINT render_width, render_height, display_width, display_height;
     unsigned phases = jitter::kPhases;
-    if (proxy::active(render_width, render_height, display_width, display_height)) {
+    if (region::enabled()) {
+        phases = static_cast<unsigned>(jitter::kPhases * region::ratio() * region::ratio());
+    } else if (proxy::active(render_width, render_height, display_width, display_height)) {
         const float ratio = static_cast<float>(display_width) / static_cast<float>(render_width);
         phases = static_cast<unsigned>(jitter::kPhases * ratio * ratio);  // comme ffxFsr3UpscalerGetJitterPhaseCount
     }

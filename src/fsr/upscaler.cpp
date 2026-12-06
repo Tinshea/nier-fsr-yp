@@ -471,8 +471,10 @@ void prepare_inputs(const Inputs& in, const Sized& sized) {
     if (in.camera.continuous) {
         std::memcpy(constants.reprojection, in.camera.reprojection, sizeof(constants.reprojection));
     }
-    constants.size[0] = static_cast<float>(sized.width);
-    constants.size[1] = static_cast<float>(sized.height);
+    const UINT render_width = in.render_width ? in.render_width : sized.width;
+    const UINT render_height = in.render_height ? in.render_height : sized.height;
+    constants.size[0] = static_cast<float>(render_width);
+    constants.size[1] = static_cast<float>(render_height);
     constants.jitter[0] = in.jitter_x;
     constants.jitter[1] = in.jitter_y;
     constants.moving = in.camera.continuous ? 1 : 0;
@@ -482,7 +484,7 @@ void prepare_inputs(const Inputs& in, const Sized& sized) {
     list->SetPipelineState(g_pipeline);
     list->SetComputeRoot32BitConstants(0, kConstants, &constants, 0);
     list->SetComputeRootDescriptorTable(1, heap->GetGPUDescriptorHandleForHeapStart());
-    list->Dispatch((sized.width + 7) / 8, (sized.height + 7) / 8, 1);
+    list->Dispatch((render_width + 7) / 8, (render_height + 7) / 8, 1);
 
     const D3D12_RESOURCE_BARRIER after[] = {
         transition(sized.depth_copy, kRead, D3D12_RESOURCE_STATE_COPY_DEST, 0),
@@ -491,7 +493,7 @@ void prepare_inputs(const Inputs& in, const Sized& sized) {
     };
     list->ResourceBarrier(3, after);
     if (g_prepared_callback) {
-        g_prepared_callback({list, sized.depth, sized.motion, sized.width, sized.height, in.jitter_x, in.jitter_y,
+        g_prepared_callback({list, sized.depth, sized.motion, render_width, render_height, in.jitter_x, in.jitter_y,
                              in.camera, in.frame_ms, in.reset});
     }
 }
@@ -559,7 +561,7 @@ bool dispatch(const Inputs& in) {
     desc.output = ffxApiGetResourceDX12(sized.output, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
     desc.jitterOffset = {in.jitter_x, in.jitter_y};
     desc.motionVectorScale = {1, 1};  // déjà en pixels
-    desc.renderSize = {sized.width, sized.height};
+    desc.renderSize = {in.render_width ? in.render_width : sized.width, in.render_height ? in.render_height : sized.height};
     desc.upscaleSize = {sized.width, sized.height};
     desc.sharpness = g_sharpness.load();
     desc.enableSharpening = desc.sharpness > 0;

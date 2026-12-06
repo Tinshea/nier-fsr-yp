@@ -9,6 +9,7 @@
 #include "fsr/control.h"
 #include "fsr/jitter.h"
 #include "fsr/list_hooks.h"
+#include "fsr/region.h"
 #include "fsr/mip_bias.h"
 #include "view/debug_view.h"
 
@@ -303,6 +304,7 @@ HRESULT STDMETHODCALLTYPE reset_hook(ID3D12GraphicsCommandList* self, ID3D12Comm
         with_list(self, [](ListLog& list) { list = ListLog{}; });
     }
     jitter::on_reset(self);
+    region::on_reset(self);
     list_state::on_reset(self, state);
     fsr_control::on_reset(self);
     return ORIGINAL(ResetFn, slot::kListReset)(self, allocator, state);
@@ -401,7 +403,12 @@ void STDMETHODCALLTYPE viewports_hook(ID3D12GraphicsCommandList* self, UINT coun
         with_list(self, [&](ListLog& list) { list.inventory.viewport = v; });
     }
     D3D12_VIEWPORT adjusted[D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
+    D3D12_VIEWPORT reduced[D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
     if (viewports && count && count <= D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE) {
+        if (region::enabled()) {
+            region::scale_viewports(self, count, viewports, reduced);
+            viewports = reduced;
+        }
         jitter::on_viewports(self, count, viewports, adjusted);
         viewports = adjusted;
         if (recording()) {
@@ -416,6 +423,11 @@ void STDMETHODCALLTYPE scissor_hook(ID3D12GraphicsCommandList* self, UINT count,
         const D3D12_RECT& r = rects[0];
         add_line(self, text("      scissor %ld,%ld %ld,%ld", r.left, r.top, r.right, r.bottom));
         with_list(self, [&](ListLog& list) { list.inventory.scissor = r; });
+    }
+    D3D12_RECT reduced[D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
+    if (region::enabled() && rects && count && count <= D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE) {
+        region::scale_scissors(self, count, rects, reduced);
+        rects = reduced;
     }
     ORIGINAL(ScissorFn, slot::kListRSSetScissorRects)(self, count, rects);
 }
@@ -598,6 +610,45 @@ void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT co
         fsr_control::on_targets(self, target, depth != nullptr);
     }
     ORIGINAL(SetTargetsFn, slot::kListOMSetRenderTargets)(self, count, targets, contiguous, depth);
+    if (region::enabled()) {
+        // Taille de la première cible, ou de la profondeur seule.
+        UINT width = 0, height = 0, depth_width = 0, depth_height = 0;
+        {
+            const std::shared_lock lock(g_registry_mutex);
+            const auto size = [&](const void* resource, UINT& w, UINT& h) {
+                const auto found = g_resources.find(resource);
+                if (found != g_resources.end()) {
+                    w = static_cast<UINT>(found->second.desc.Width);
+                    h = found->second.desc.Height;
+                }
+            };
+            if (count && targets) {
+                size(view_resource(targets[0]), width, height);
+            }
+            if (depth) {
+                size(view_resource(*depth), depth_width, depth_height);
+            }
+        }
+        if (prepass) {
+            region::begin(self, depth_width, depth_height);
+        }
+        if (width == 0) {
+            width = depth_width;
+            height = depth_height;
+        }
+        if (region::on_targets(self, width, height)) {
+            D3D12_VIEWPORT views[D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
+            D3D12_VIEWPORT shifted[D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
+            D3D12_RECT rects[D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
+            if (const UINT n = region::current_viewports(self, views)) {
+                jitter::on_viewports(self, n, views, shifted);
+                ORIGINAL(ViewportsFn, slot::kListRSSetViewports)(self, n, shifted);
+            }
+            if (const UINT n = region::current_scissors(self, rects)) {
+                ORIGINAL(ScissorFn, slot::kListRSSetScissorRects)(self, n, rects);
+            }
+        }
+    }
     if (prepass) {
         fsr_control::on_prepass(self, view_resource(*depth));
     } else if (scene) {
@@ -789,6 +840,20 @@ void read_p2_flag() {
     diag::log("essai P2 : remplacement du flou c33cefcf, échelle %.3f", g_p2_scale);
 }
 
+// Essai P2 : nier_fsr_p2.flag, dont le contenu est le ratio d'agrandissement (1,5 ; 2 ; ...).
+void read_region_flag() {
+    FILE* file = nullptr;
+    if (_wfopen_s(&file, (diag::directory() + L"nier_fsr_p2.flag").c_str(), L"rb") != 0 || !file) {
+        return;
+    }
+    char text[32] = {};
+    std::fread(text, 1, sizeof(text) - 1, file);
+    std::fclose(file);
+    const float ratio = static_cast<float>(std::atof(text));
+    region::configure(ratio >= 1.0f && ratio <= 4.0f ? ratio : 1.0f);
+    diag::log("essai P2 : zone de rendu réduite, ratio %.2f", region::ratio());
+}
+
 HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_GRAPHICS_PIPELINE_STATE_DESC* desc,
                                                REFIID riid, void** pipeline) {
     const HRESULT result = ORIGINAL(CreatePipelineFn, slot::kDeviceCreateGraphicsPipelineState)(self, desc, riid,
@@ -948,6 +1013,7 @@ void on_device(ID3D12Device* device) {
         device4->Release();
     }
     read_p2_flag();
+    read_region_flag();
     inventory::install(device, &tracked_name);
     if (inventory::active()) {
         mip_bias::set_root_observer(&inventory::on_root_signature);

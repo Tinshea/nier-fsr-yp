@@ -1,9 +1,10 @@
-﻿param([string]$Name, [string]$Scale = '0.6667', [string]$Fsr4 = 'true', [switch]$Dump, [int]$Sharp = 2, [string]$Fg = 'false', [switch]$AltTab, [switch]$Move, [switch]$Views, [switch]$Inventory, [switch]$Bench, [string]$P2 = '')
+﻿param([string]$Name, [string]$Scale = '0.6667', [string]$Fsr4 = 'true', [switch]$Dump, [int]$Sharp = 2, [string]$Fg = 'false', [switch]$AltTab, [switch]$Move, [switch]$Views, [switch]$Inventory, [switch]$Bench, [string]$P2 = '', [string]$Region = '')
 # Lance le jeu, charge la partie (camp de la Résistance), capture (et relève des images), puis ferme et restaure.
 # Les sauvegardes sont copiées avant et comparées après. Mesures et journal : out\<Name>.txt et .log.
 # -Views : captures des vues de débogage d'AMD (fichiers drapeaux), une par une.
 # -Bench : benchmark en trois segments (arrêt 20 s, rotation, course) ; résumé comparé aux passages précédents.
 # -P2 <échelle> : essai P2, remplace le flou c33cefcf (échelle des UV de lecture ; 1 = identique).
+# -Region <ratio> : essai P2, zone de rendu réduite (2 = moitié) ; lodmod render_scale doit rester à 1.
 # -Inventory : inventaire des passes à l'arrêt, après rotation et en courant ; fichiers dans out\<Name>\.
 if (Get-Process NAMS -ErrorAction SilentlyContinue) { "JEU OUVERT : arrêt"; exit 1 }
 $S = Join-Path $PSScriptRoot "out"; New-Item -ItemType Directory -Force $S | Out-Null
@@ -31,6 +32,7 @@ try {
     $up = if ($Fsr4 -eq 'true') { '4' } else { '3.1' }
     [IO.File]::WriteAllText($set, "{`n  `"fsr`": true,`n  `"upscaler`": `"$up`",`n  `"sharpness`": `"$($Sharp * 25)`",`n  `"frame_generation`": $Fg`n}`n", $utf8)
     # Doit exister avant que le jeu crée son device.
+    if ($Region) { [IO.File]::WriteAllText((Join-Path $plug 'nier_fsr_p2.flag'), $Region) }
     if ($P2) { [IO.File]::WriteAllText("$plug\nier_fsr_p2test.flag", $P2) }
     if ($Inventory) { New-Item -ItemType File "$plug\nier_fsr_inventory.flag" -Force | Out-Null }
     Start-Process (Join-Path ([Environment]::GetFolderPath('Desktop')) 'NieR Automata (YoRHa Protocol).lnk')
@@ -117,7 +119,7 @@ finally {
     $log = Get-Content -LiteralPath "$plug\nier_fsr.log" -Encoding UTF8
     Copy-Item -LiteralPath "$plug\nier_fsr.log" -Destination "$S\$Name.log" -Force
     $summary = @("$Name : render_scale $Scale, FSR4 $Fsr4, génération $Fg, netteté $($Sharp * 25) %")
-    $summary += $log | Where-Object { $_ -match 'contexte|désactivé|refus|erreur|avertissement|essai P2' }
+    $summary += $log | Where-Object { $_ -match 'contexte|désactivé|refus|erreur|avertissement|essai P2|FSR :' }
     if ($still) {
         # Les 30 secondes à l'arrêt qui précèdent la première capture.
         $summary += $log | Where-Object {

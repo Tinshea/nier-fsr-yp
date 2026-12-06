@@ -28,6 +28,7 @@ add_library(nier_fsr SHARED
     src/view/debug_view.cpp
     src/menu/menu.cpp
     src/fsr/jitter.cpp
+    src/fsr/region.cpp
     src/fsr/list_state.cpp
     src/fsr/list_hooks.cpp
     src/fsr/upscaler.cpp
@@ -135,6 +136,10 @@ add_test(NAME shader_patch COMMAND shader_patch_test)
 add_executable(shader_patch_gpu_test tests/shader_patch_gpu_test.cpp src/capture/shader_patch.cpp)
 target_include_directories(shader_patch_gpu_test PRIVATE src)
 target_link_libraries(shader_patch_gpu_test PRIVATE d3d12 d3dcompiler)
+
+add_executable(region_test tests/region_test.cpp src/fsr/region.cpp)
+target_include_directories(region_test PRIVATE src)
+add_test(NAME region COMMAND region_test)
 
 add_executable(jitter_test tests/jitter_test.cpp src/fsr/jitter.cpp)
 target_include_directories(jitter_test PRIVATE src)

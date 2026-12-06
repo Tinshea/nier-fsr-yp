@@ -24,6 +24,8 @@ struct Inputs {
     camera::Motion camera;
     float frame_ms;
     bool reset;  // oublier les images précédentes
+    UINT render_width = 0;  // zone de rendu dans la scène (P2) ; 0 : toute la scène
+    UINT render_height = 0;
 };
 
 // Profondeur et vecteurs de mouvement préparés pour l'image en cours, en lecture pour un shader de calcul.
