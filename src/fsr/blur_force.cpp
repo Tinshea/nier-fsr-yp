@@ -94,8 +94,12 @@ std::size_t scan_all(const uint8_t (&block)[kBlockSize], uint8_t* (&hits)[kMaxHi
     const uint8_t* cursor = nullptr;
     MEMORY_BASIC_INFORMATION info{};
     while (count < kMaxHits && VirtualQuery(cursor, &info, sizeof(info)) == sizeof(info)) {
+        // Mémoire ordinaire du jeu seulement : les zones partagées avec la carte graphique (write-combined, non mises
+        // en cache) sont extrêmement lentes à lire, et les réglages n'y sont pas.
         const DWORD writable = PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
-        if (info.State == MEM_COMMIT && (info.Protect & writable) != 0 && (info.Protect & PAGE_GUARD) == 0) {
+        const DWORD excluded = PAGE_GUARD | PAGE_NOCACHE | PAGE_WRITECOMBINE;
+        if (info.State == MEM_COMMIT && (info.Type == MEM_PRIVATE || info.Type == MEM_IMAGE) &&
+            (info.Protect & writable) != 0 && (info.Protect & excluded) == 0 && info.RegionSize <= (512ull << 20)) {
             count += scan_region(static_cast<const uint8_t*>(info.BaseAddress), info.RegionSize, block, hits + count,
                                  kMaxHits - count);
         }
@@ -116,6 +120,7 @@ void run(bool wanted) {
         return;
     }
     uint8_t* hits[kMaxHits] = {};
+    diag::log("Blur : recherche des réglages du jeu en mémoire (forçage %s)", wanted ? "demandé" : "non demandé");
     const ULONGLONG begin = GetTickCount64();
     std::size_t count = scan_all(block, hits);
     diag::log("Blur : option du jeu %s dans SystemData.dat ; %zu copie(s) des réglages en mémoire (recherche %llu ms)",
