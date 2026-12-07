@@ -44,3 +44,7 @@ FSR 4, Quality, échelle 1, génération d'images, image sans interface, Blur ac
 - **Netteté au centre** : coupée 10,53, active 9,77 (écarts-types 3,6 et 3,0) : aucune différence mesurable. La caméra ne reste pas fixe pendant la course de côté (décor différent d'une capture à l'autre) : mesure grossière.
 - **Captures** (`p6s_m2_*.png`, recadrages côte à côte) : 2B elle-même est nette dans les deux états ; l'arme portée dans le dos laisse une traînée dans les deux (coupée : capture 6, image dédoublée ; active : capture 5, traînée étirée). **Aucun gain montré, aucune aggravation démontrée.**
 - **Coût** : FSR 4 en Quality vers 2560x1440 coûte 3,3 à 3,6 ms sur la RX 7700 XT (contre environ 1 à 1,5 ms pour FSR 3.1 dans les essais P5 au même endroit).
+
+## Constat de l'utilisateur en jeu (2026-12-07)
+
+Réglages : `render_scale = 1.0` dans `lodmod.toml`, mode Quality, FSR 4, génération d'images, Blur activé dans le jeu, « FSR Object Velocity » activé. L'utilisateur rapporte qu'en courant et en attaquant, **2B n'a plus de flou**. C'est le premier constat favorable à la vitesse des objets ; mes captures (`p6s`) n'avaient montré ni gain ni aggravation. Les deux changements ayant été faits ensemble (échelle de rendu et vitesse des objets), la part de chacun n'est pas séparée.
