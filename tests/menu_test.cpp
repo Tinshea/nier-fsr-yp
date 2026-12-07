@@ -139,20 +139,20 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(write_store("{}"));
     menu::refresh();
     CHECK(menu::mode() == 0);
-    // Masque réactif : Auto = actif avec FSR 3.1 seulement ; vitesse des objets coupée par défaut.
-    CHECK(menu::reactive_mask_wanted() == false && !menu::object_velocity_enabled());  // FSR 4 par défaut
+    // Masque réactif : Auto = actif avec FSR 3.1 seulement ; vitesse des objets active par défaut.
+    CHECK(menu::reactive_mask_wanted() == false && menu::object_velocity_enabled());  // FSR 4 par défaut
     CHECK(write_store("{\n  \"upscaler\": \"3.1\"\n}"));
     menu::refresh();
     CHECK(menu::reactive_mask_wanted());
     CHECK(write_store("{\n  \"upscaler\": \"3.1\",\n  \"reactive_mask\": \"off\"\n}"));
     menu::refresh();
     CHECK(!menu::reactive_mask_wanted());
-    CHECK(write_store("{\n  \"upscaler\": \"4\",\n  \"reactive_mask\": \"on\",\n  \"object_velocity\": true\n}"));
+    CHECK(write_store("{\n  \"upscaler\": \"4\",\n  \"reactive_mask\": \"on\",\n  \"object_velocity\": false\n}"));
     menu::refresh();
-    CHECK(menu::reactive_mask_wanted() && menu::object_velocity_enabled());
+    CHECK(menu::reactive_mask_wanted() && !menu::object_velocity_enabled());
     CHECK(write_store("{}"));
     menu::refresh();
-    CHECK(!menu::reactive_mask_wanted() && !menu::object_velocity_enabled());
+    CHECK(!menu::reactive_mask_wanted() && menu::object_velocity_enabled());
     DeleteFileA("menu_store.json");
 
     auto* self = reinterpret_cast<std::uint8_t*>(GetModuleHandleW(nullptr));

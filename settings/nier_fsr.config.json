@@ -83,10 +83,10 @@
       "key": "object_velocity",
       "label": "FSR object velocity",
       "type": "bool",
-      "default": false,
+      "default": true,
       "restart_required": true,
       "group": "graphics",
-      "description": "Gives FSR and frame generation the real motion of 2B and enemies: less smearing, mostly when running sideways. Needs the game's Blur option On; the plugin removes the game's motion blur."
+      "description": "Gives FSR and frame generation the real motion of 2B and enemies: less smearing, mostly when running sideways. The plugin turns on the game's Blur internally (nothing saved) and removes its motion blur."
     }
   ]
 }

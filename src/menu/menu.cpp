@@ -75,11 +75,12 @@ constexpr Setting kSettings[kOurRows] = {
      R"(["Auto", "On", "Off"])", 3, 0},
     {"nier_velocity", "FSR Object Velocity",
      "Gives FSR and frame generation the real motion of 2B and enemies: less smearing, mostly when running "
-     "sideways. Needs the game's Blur option On (the plugin removes the game's motion blur). Needs a restart.",
+     "sideways. The plugin turns on the game's Blur internally (nothing saved) and removes its motion blur. "
+     "Needs a restart.",
      "Donne à FSR et à la génération d'images le vrai mouvement de 2B et des ennemis : moins de traînées, surtout "
-     "en courant de côté. Demande l'option Blur du jeu activée (le plugin retire le flou de mouvement du jeu). "
-     "Demande un redémarrage.",
-     nullptr, 2, 1},
+     "en courant de côté. Le plugin active Blur dans le jeu en interne (rien n'est enregistré) et retire son flou "
+     "de mouvement. Demande un redémarrage.",
+     nullptr, 2, 0},
 };
 // Dernière ligne de la page : l'« Échelle de rendu » de NAMS elle-même (qualité de l'agrandissement FSR).
 constexpr std::size_t kRenderScaleRow = 0x8048d0;
