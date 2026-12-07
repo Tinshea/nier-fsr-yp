@@ -48,3 +48,11 @@ FSR 4, Quality, échelle 1, génération d'images, image sans interface, Blur ac
 ## Constat de l'utilisateur en jeu (2026-12-07)
 
 Réglages : `render_scale = 1.0` dans `lodmod.toml`, mode Quality, FSR 4, génération d'images, Blur activé dans le jeu, « FSR Object Velocity » activé. L'utilisateur rapporte qu'en courant et en attaquant, **2B n'a plus de flou**. C'est le premier constat favorable à la vitesse des objets ; mes captures (`p6s`) n'avaient montré ni gain ni aggravation. Les deux changements ayant été faits ensemble (échelle de rendu et vitesse des objets), la part de chacun n'est pas séparée.
+
+## Option Blur forcée en mémoire (2026-12-07)
+
+`src/fsr/blur_force.cpp` : quand la vitesse des objets est demandée, le plugin lit `SystemData.dat` (Blur = entier à l'octet 40), cherche le même bloc de réglages en mémoire et y met Blur à 1, sans rien écrire sur le disque. La copie qui décide est dans `game.bin+0x14222a0` ; elle doit être forcée dès le lancement (surveillée toutes les 20 ms pendant 3 minutes), avant que le jeu fasse ses choix de rendu.
+
+- Essai `p6c` (forçage 30 s après le chargement) : vitesse des objets envoyée 0 fois, le jeu avait déjà décidé.
+- Essai `p6d` (Blur coupé dans le fichier, forçage 0,7 s après la swap chain) : vitesse des objets envoyée à FSR à chaque image (1500 sur 1500 à l'arrêt), image correcte. Le fichier de l'utilisateur est resté intact.
+- Pas encore vérifié : ce qu'affiche le menu Options du jeu (Blur peut y apparaître activé), et une version du jeu différente (l'adresse dans game.bin changerait ; il reste alors la recherche générale, trop tardive).
