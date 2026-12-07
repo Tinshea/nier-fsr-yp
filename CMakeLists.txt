@@ -15,6 +15,7 @@ add_library(nier_fsr SHARED
     src/entry/plugin.cpp
     src/diag/log.cpp
     src/diag/bench.cpp
+    src/fsr/blur_force.cpp
     src/hooks/patch.cpp
     src/hooks/d3d12_hooks.cpp
     src/hooks/slots_check.cpp
@@ -45,7 +46,7 @@ if(NOT EXISTS "${FFX_DIR}/ffx-api/include/ffx_api/ffx_api.h")
     message(FATAL_ERROR "FidelityFX absent : python -I tools/fetch_ffx.py")
 endif()
 target_include_directories(nier_fsr SYSTEM PRIVATE "${FFX_DIR}/ffx-api/include/ffx_api")
-target_link_libraries(nier_fsr PRIVATE d3dcompiler d3d12)
+target_link_libraries(nier_fsr PRIVATE d3dcompiler d3d12 shell32 ole32)
 target_include_directories(nier_fsr PRIVATE src)
 target_compile_definitions(nier_fsr PRIVATE NIER_FSR_VERSION="${PROJECT_VERSION}")
 
@@ -151,6 +152,12 @@ add_test(NAME transparents COMMAND transparents_test)
 add_executable(jitter_test tests/jitter_test.cpp src/fsr/jitter.cpp)
 target_include_directories(jitter_test PRIVATE src)
 add_test(NAME jitter COMMAND jitter_test)
+
+add_executable(blur_force_test tests/blur_force_test.cpp src/fsr/blur_force.cpp src/diag/log.cpp)
+target_include_directories(blur_force_test PRIVATE src)
+target_link_libraries(blur_force_test PRIVATE shell32 ole32)
+add_test(NAME blur_force COMMAND blur_force_test)
+set_tests_properties(blur_force PROPERTIES RESOURCE_LOCK log)
 
 # P6 : la suite de jitter du plugin contre celle de la vraie DLL d'AMD.
 add_executable(jitter_ffx_test tests/jitter_ffx_test.cpp src/fsr/jitter.cpp)

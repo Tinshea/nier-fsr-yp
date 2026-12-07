@@ -1,4 +1,4 @@
-﻿param([string]$Name, [string]$Scale = '0.6667', [string]$Fsr4 = 'true', [int]$Sharp = 2, [string]$Fg = 'false', [switch]$AltTab, [switch]$Move, [switch]$Views, [switch]$Inventory, [switch]$Menu, [switch]$P5, [switch]$P5Async, [string]$P5Format = '', [switch]$P4, [switch]$Run, [switch]$Bench, [string]$Region = '', [string]$Skip = '', [string]$Mode = '', [switch]$Check, [switch]$Passtime, [switch]$P3, [int]$Slot = 0, [string]$Script = '', [switch]$Park, [switch]$Toggle, [switch]$Strafe)
+﻿param([string]$Name, [string]$Scale = '0.6667', [string]$Fsr4 = 'true', [int]$Sharp = 2, [string]$Fg = 'false', [switch]$AltTab, [switch]$Move, [switch]$Views, [switch]$Inventory, [switch]$Menu, [switch]$P5, [switch]$P5Async, [string]$P5Format = '', [switch]$P4, [switch]$Run, [switch]$Bench, [string]$Region = '', [string]$Skip = '', [string]$Mode = '', [switch]$Check, [switch]$Passtime, [switch]$P3, [int]$Slot = 0, [string]$Script = '', [switch]$Park, [switch]$Toggle, [switch]$Strafe, [switch]$BlurOff)
 # Lance le jeu, charge la partie (camp de la Résistance), capture (et relève des images), puis ferme et restaure.
 # Les sauvegardes sont copiées avant et comparées après. Mesures et journal : out\<Name>.txt et .log.
 # -Views : captures des vues de débogage d'AMD (fichiers drapeaux), une par une.
@@ -41,6 +41,8 @@ try {
     if ($Check) { [IO.File]::WriteAllText((Join-Path $plug 'nier_fsr_debugcheck.flag'), '') }
     if ($P3) { [IO.File]::WriteAllText((Join-Path $plug 'nier_fsr_p3.flag'), '') }
     if ($P4) { [IO.File]::WriteAllText((Join-Path $plug 'nier_fsr_p4.flag'), '') }
+    # -BlurOff : option Blur du jeu coupée le temps de l'essai (octet 40 de SystemData.dat), fichier d'origine remis à la fin.
+    if ($BlurOff) { $sys = Join-Path $saves 'SystemData.dat'; $bytes = [IO.File]::ReadAllBytes($sys); if ($bytes.Length -eq 72) { $bytes[40] = 0; [IO.File]::WriteAllBytes($sys, $bytes); "Blur coupé pour l'essai" } }
     if ($P5Async) { $P5 = [switch]$true; New-Item -ItemType File "$plug\nier_fsr_p5_async.flag" -Force | Out-Null }
     if ($P5) { [IO.File]::WriteAllText((Join-Path $plug 'nier_fsr_p5.flag'), $P5Format) }
     if ($Passtime) { $Inventory = [switch]$true; New-Item -ItemType File "$plug\nier_fsr_passtime.flag" -Force | Out-Null }
@@ -212,6 +214,7 @@ finally {
     if (-not (Get-Process NAMS -ErrorAction SilentlyContinue)) {
         Copy-Item -LiteralPath $bak -Destination $toml -Force
         if ($setExisted) { [IO.File]::WriteAllText($set, $setBefore, $utf8) } else { Remove-Item -LiteralPath $set -Force }
+        if ($BlurOff) { Copy-Item -LiteralPath (Join-Path $savesBak 'SystemData.dat') -Destination (Join-Path $saves 'SystemData.dat') -Force }
         "réglages restaurés"
     } else { "JEU ENCORE OUVERT : réglages non restaurés ($bak)" }
     $changed = @(Get-ChildItem -LiteralPath $savesBak -File | Where-Object {

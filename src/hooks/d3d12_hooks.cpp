@@ -12,6 +12,7 @@
 #include "capture/frame_graph.h"
 #include "diag/bench.h"
 #include "diag/log.h"
+#include "fsr/blur_force.h"
 #include "fsr/framegen.h"
 #include "fsr/mip_bias.h"
 #include "fsr/region.h"
@@ -292,6 +293,10 @@ HRESULT STDMETHODCALLTYPE create_swap_chain_for_hwnd_hook(IDXGIFactory2* factory
         region::configure(1.0f);
         mip_bias::set(0.0f);
     }
+    // P4 : la vitesse des objets n'existe qu'avec l'option Blur du jeu ; elle est forcée en mémoire si la vitesse des
+    // objets est demandée (le flou de mouvement est retiré par le plugin). Les réglages du jeu sont chargés à ce stade.
+    blur_force::start(menu::object_velocity_enabled() ||
+                      GetFileAttributesW((diag::directory() + L"nier_fsr_p4.flag").c_str()) != INVALID_FILE_ATTRIBUTES);
     // Génération d'images : la swap chain de FidelityFX, toujours derrière l'enveloppe.
     bool generating = false;
     if (queue && desc && chain && !output && (!fullscreen || fullscreen->Windowed) &&

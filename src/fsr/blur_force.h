@@ -1,0 +1,32 @@
+// Option Blur du jeu forcée en mémoire, pour que le jeu calcule la vitesse des objets (P4) sans que l'utilisateur
+// ait à activer Blur. Le flou de mouvement lui-même est déjà retiré par le plugin quand la vitesse des objets est
+// demandée. Rien n'est écrit sur le disque : SystemData.dat reste tel quel.
+//
+// SystemData.dat (72 octets) est une copie des réglages du jeu ; Blur est l'entier de 32 bits à l'octet 40
+// (0 coupé, 1 activé ; seule différence entre les deux fichiers relevés). Le plugin cherche en mémoire le bloc
+// des octets 8 à 71 du fichier (Blur masqué), puis met Blur à 1 dans chaque copie trouvée, après avoir revérifié
+// que le bloc est toujours là.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace blur_force {
+
+constexpr std::size_t kFileSize = 72;
+constexpr std::size_t kBlockStart = 8;           // début du bloc cherché dans le fichier
+constexpr std::size_t kBlockSize = kFileSize - kBlockStart;
+constexpr std::size_t kBlurInBlock = 40 - kBlockStart;  // position de Blur dans le bloc
+
+// Positions (décalages) où le bloc apparaît dans `memory`, Blur ignoré. Les positions sont alignées sur 4 octets.
+std::vector<std::size_t> find(const uint8_t* memory, std::size_t size, const uint8_t (&block)[kBlockSize]);
+
+// Le bloc est encore à `at` (Blur ignoré) : Blur est mis à 1 s'il valait 0. Vrai s'il a été changé.
+bool force_at(uint8_t* at, const uint8_t (&block)[kBlockSize]);
+
+// À l'ouverture de la swap chain : lit SystemData.dat, cherche les copies en mémoire et, si `wanted`, garde Blur
+// à 1 dans chacune (thread de fond). Une seule fois par lancement.
+void start(bool wanted);
+
+}  // namespace blur_force
