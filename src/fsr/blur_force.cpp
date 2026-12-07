@@ -134,8 +134,24 @@ void run(bool wanted) {
     if (!wanted) {
         return;
     }
-    // Le jeu peut créer d'autres copies plus tard (menu Options) : nouvelle recherche toutes les 30 s.
+    // Copie des réglages dans game.bin relevée en jeu (game.bin+0x14222a0) : surveillée dès le lancement, toutes les
+    // 20 ms, pour être forcée avant que le jeu en tire ses choix de rendu ; le bloc est revérifié avant chaque écriture.
     unsigned forced = 0;
+    if (auto* game = reinterpret_cast<uint8_t*>(GetModuleHandleW(L"game.bin"))) {
+        uint8_t* known = game + 0x14222a0;
+        const ULONGLONG until = GetTickCount64() + 180000;
+        while (GetTickCount64() < until) {
+            if (force_safely(known, block)) {
+                diag::log("Blur : forcé à 1 dans game.bin+0x14222a0 (%llu ms après la swap chain)",
+                          static_cast<unsigned long long>(GetTickCount64() - begin));
+            }
+            for (std::size_t i = 0; i < count; ++i) {
+                force_safely(hits[i], block);
+            }
+            Sleep(20);
+        }
+    }
+    // Le jeu peut créer d'autres copies plus tard (menu Options) : nouvelle recherche toutes les 30 s.
     ULONGLONG last_scan = GetTickCount64();
     for (;;) {
         for (std::size_t i = 0; i < count; ++i) {
