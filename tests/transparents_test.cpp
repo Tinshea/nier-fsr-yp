@@ -12,8 +12,6 @@
     } while (false)
 
 int main() {
-    transparents::set_enabled(true);
-    CHECK(transparents::enabled());
     D3D12_GRAPHICS_PIPELINE_STATE_DESC blend{};
     blend.NumRenderTargets = 1;
     blend.RTVFormats[0] = DXGI_FORMAT_R11G11B10_FLOAT;
@@ -38,7 +36,5 @@ int main() {
     CHECK(transparents::kind(c) == transparents::Kind::SceneCopy);
     CHECK(transparents::kind(d) == transparents::Kind::None);
     CHECK(transparents::kind(e) == transparents::Kind::None);
-    transparents::set_enabled(false);
-    CHECK(!transparents::enabled());
     return 0;
 }

@@ -14,9 +14,6 @@ enum class Kind { None, SceneCopy, Blend };
 // Empreinte du pixel shader de la copie de la scène (voir notes/passes.md).
 constexpr std::uint64_t kSceneCopy = 0x5dd069a9c80cedd2ull;
 
-bool enabled();
-// Pour les tests : force l'état sans fichier drapeau.
-void set_enabled(bool on);
 // Vrai tant que nier_fsr_p3_pause.flag existe (lu en cours de partie) : le masque n'est alors pas généré.
 bool paused();
 

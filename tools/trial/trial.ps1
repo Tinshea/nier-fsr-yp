@@ -3,7 +3,7 @@
 # Les sauvegardes sont copiées avant et comparées après. Mesures et journal : out\<Name>.txt et .log.
 # -Views : captures des vues de débogage d'AMD (fichiers drapeaux), une par une.
 # -Bench : benchmark en trois segments (arrêt 20 s, rotation, course) ; résumé comparé aux passages précédents.
-# -Region <ratio> : essai P2, zone de rendu réduite (2 = moitié) ; lodmod render_scale doit rester à 1.
+# -Region : retiré (la zone de rendu suit -Mode).
 # -Mode off|native|quality|balanced|performance|ultra : mode FSR écrit dans nier_fsr.json (sans -Region).
 # -Skip "a;b c;d" : recherche de cause P2 (avec -Region) : ignore tour à tour des groupes de shaders (débuts d'empreinte) et mesure la luminance des quatre quarts d'écran.
 # -Passtime : comme -Inventory, avec le temps GPU par passe (nier_fsr_passtime_N.txt, dans out\<Name>\).
@@ -35,12 +35,10 @@ try {
     $up = if ($Fsr4 -eq 'true') { '4' } else { '3.1' }
     $maskValue = if ($P3) { 'on' } else { 'off' }  # sans -P3, le masque reste coupé comme avant le menu
     $modeLine = if ($Mode) { ",`n  `"mode`": `"$Mode`"" } else { '' }
+    if ($P4) { $modeLine += ",`n  `"object_velocity`": true" }
     [IO.File]::WriteAllText($set, "{`n  `"fsr`": true,`n  `"upscaler`": `"$up`",`n  `"sharpness`": `"$($Sharp * 25)`",`n  `"frame_generation`": $Fg$modeLine,`n  `"reactive_mask`": `"$maskValue`"`n}`n", $utf8)
     # Doit exister avant que le jeu crée son device.
-    if ($Region) { [IO.File]::WriteAllText((Join-Path $plug 'nier_fsr_p2.flag'), $Region) }
     if ($Check) { [IO.File]::WriteAllText((Join-Path $plug 'nier_fsr_debugcheck.flag'), '') }
-    if ($P3) { [IO.File]::WriteAllText((Join-Path $plug 'nier_fsr_p3.flag'), '') }
-    if ($P4) { [IO.File]::WriteAllText((Join-Path $plug 'nier_fsr_p4.flag'), '') }
     # -BlurOff : option Blur du jeu coupée le temps de l'essai (octet 40 de SystemData.dat), fichier d'origine remis à la fin.
     if ($BlurOff) { $sys = Join-Path $saves 'SystemData.dat'; $bytes = [IO.File]::ReadAllBytes($sys); if ($bytes.Length -eq 72) { $bytes[40] = 0; [IO.File]::WriteAllBytes($sys, $bytes); "Blur coupé pour l'essai" } }
     if ($P5Async) { $P5 = [switch]$true; New-Item -ItemType File "$plug\nier_fsr_p5_async.flag" -Force | Out-Null }

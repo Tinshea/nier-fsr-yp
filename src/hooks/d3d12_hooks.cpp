@@ -295,8 +295,7 @@ HRESULT STDMETHODCALLTYPE create_swap_chain_for_hwnd_hook(IDXGIFactory2* factory
     }
     // P4 : la vitesse des objets n'existe qu'avec l'option Blur du jeu ; elle est forcée en mémoire si la vitesse des
     // objets est demandée (le flou de mouvement est retiré par le plugin). Les réglages du jeu sont chargés à ce stade.
-    blur_force::start(menu::object_velocity_enabled() ||
-                      GetFileAttributesW((diag::directory() + L"nier_fsr_p4.flag").c_str()) != INVALID_FILE_ATTRIBUTES);
+    blur_force::start(menu::object_velocity_enabled());
     // Génération d'images : la swap chain de FidelityFX, toujours derrière l'enveloppe.
     bool generating = false;
     if (queue && desc && chain && !output && (!fullscreen || fullscreen->Windowed) &&

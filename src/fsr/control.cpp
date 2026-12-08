@@ -77,8 +77,8 @@ std::atomic<unsigned> g_prepasses{0};
 std::atomic<unsigned> g_blooms{0};
 std::atomic<unsigned> g_captures{0};
 std::atomic<unsigned> g_velocity_runs{0};
-diag::Flag g_p4{L"nier_fsr_p4.flag"};
-diag::Flag g_p4_pause{L"nier_fsr_p4_pause.flag"};  // pour comparer avec et sans dans un même lancement  // P4 : vitesse des objets du jeu envoyée à FSR (lue au lancement du jeu)
+// P4 : tant que ce fichier existe, la vitesse des objets n'est plus envoyée à FSR (comparaison dans un même lancement).
+diag::Flag g_p4_pause{L"nier_fsr_p4_pause.flag"};
 
 ID3D12Resource* resource(const void* pointer) {
     return static_cast<ID3D12Resource*>(const_cast<void*>(pointer));
@@ -121,7 +121,7 @@ void run(ID3D12GraphicsCommandList* list) {
                              elapsed_ms(),
                              g_reset.exchange(false)};
     fsr::Inputs sized_inputs = inputs;
-    if (t_scene.velocity != nullptr && (g_p4.read() || menu::object_velocity_enabled()) && !g_p4_pause.read()) {
+    if (t_scene.velocity != nullptr && menu::object_velocity_enabled() && !g_p4_pause.read()) {
         sized_inputs.velocity = t_scene.velocity;
         sized_inputs.velocity_state = t_scene.velocity_state;
         ++g_velocity_runs;
@@ -219,7 +219,7 @@ void on_draw(ID3D12GraphicsCommandList* list, const ID3D12PipelineState* pipelin
         }
     }
     if (t_scene.list != list || t_scene.color == nullptr || t_scene.captured ||
-        !(transparents::enabled() || menu::reactive_mask_wanted()) ||
+        !menu::reactive_mask_wanted() ||
         !g_active.load(std::memory_order_relaxed) || transparents::paused()) {
         return;
     }
@@ -331,7 +331,7 @@ void on_present(ID3D12CommandQueue* queue) {
         diag::log("FSR : sur %u images, pré-passe vue %u fois, bloom reconnu %u fois, lancé %u fois", presents,
                   g_prepasses.exchange(0), g_blooms.exchange(0), launched);
         presents = launched = 0;
-        if (g_p4.read() || menu::object_velocity_enabled()) {
+        if (menu::object_velocity_enabled()) {
             diag::log("P4 : sur 1500 images, vitesse des objets du jeu envoyée à FSR %u fois", g_velocity_runs.exchange(0));
         }
         if (framegen::hudless_wanted()) {
@@ -339,7 +339,7 @@ void on_present(ID3D12CommandQueue* queue) {
                       "au branchement de la swap chain %u fois, transmise à FidelityFX %u fois",
                       g_hud_first.exchange(0), g_hud_spare.exchange(0), framegen::take_hudless_passed());
         }
-        if (transparents::enabled() || menu::reactive_mask_wanted()) {
+        if (menu::reactive_mask_wanted()) {
             diag::log("P3 : sur 1500 images, scène copiée au début des transparents %u fois, masque réactif généré "
                       "%u fois", g_captures.exchange(0), fsr::take_reactive_count());
         }
@@ -384,18 +384,7 @@ void on_present(ID3D12CommandQueue* queue) {
         diag::log("FSR : %s", active ? "activé" : "coupé");
     }
     // Sans FSR, le jitter ferait trembler l'image : il ne s'active que si FSR vient réellement de tourner.
-    // Diagnostic : le fichier nier_fsr_nojitter.flag coupe le jitter tant qu'il existe.
-    static bool still = false;
-    static unsigned polls = 0;
-    if (polls++ % 30 == 0) {
-        const bool found = GetFileAttributesW((diag::directory() + L"nier_fsr_nojitter.flag").c_str()) !=
-                           INVALID_FILE_ATTRIBUTES;
-        if (found != still) {
-            still = found;
-            diag::log("jitter : %s", still ? "coupé pour diagnostic" : "rétabli");
-        }
-    }
-    jitter::set_enabled(active && ran && !still);
+    jitter::set_enabled(active && ran);
     framegen::set_enabled(menu::frame_generation_enabled() && active && ran);
 }
 
