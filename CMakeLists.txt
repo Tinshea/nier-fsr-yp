@@ -193,7 +193,7 @@ if(NIER_FSR_BENCH)
                    src/bench/game_state.cpp src/bench/screen.cpp src/bench/toml.cpp src/bench/scene.cpp
                    src/bench/driver.cpp src/bench/run_safety.cpp src/bench/controller.cpp
                    src/bench/report.cpp src/bench/ui.cpp src/bench/gfx.cpp src/bench/input_block.cpp
-                   src/bench/overlay.cpp)
+                   src/bench/overlay.cpp src/bench/game_jump.cpp)
     # Police de l'interface, intégrée à la DLL comme ressource.
     enable_language(RC)
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/bench_font.rc" "BENCH_FONT RCDATA \"${NOTO_DIR}/NotoSans-Regular.ttf\"

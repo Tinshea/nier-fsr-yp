@@ -2,6 +2,7 @@
 #if NIER_FSR_BENCH
 #include "bench/controller.h"
 #include "bench/game_state.h"
+#include "bench/game_jump.h"
 #include "bench/metrics.h"
 #include "bench/overlay.h"
 #endif
@@ -211,6 +212,7 @@ HRESULT STDMETHODCALLTYPE present_hook(IDXGISwapChain* chain, UINT interval, UIN
     std::unique_lock<std::recursive_mutex> generating;
     if ((flags & DXGI_PRESENT_TEST) == 0) {
 #if NIER_FSR_BENCH
+        bench::game_jump::on_present();  // before any lock of ours
         bench::metrics::on_present();
 #endif
         count_frame(chain);
@@ -230,6 +232,7 @@ HRESULT STDMETHODCALLTYPE present1_hook(IDXGISwapChain1* chain, UINT interval, U
     std::unique_lock<std::recursive_mutex> generating;
     if ((flags & DXGI_PRESENT_TEST) == 0) {
 #if NIER_FSR_BENCH
+        bench::game_jump::on_present();  // before any lock of ours
         bench::metrics::on_present();
 #endif
         count_frame(chain);
