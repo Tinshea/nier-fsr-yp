@@ -167,6 +167,11 @@ def restore(manifest_path: pathlib.Path, state_dir: pathlib.Path, processes=None
             if rel in now and sha256(path) == digest:
                 continue
             path.parent.mkdir(parents=True, exist_ok=True)
+            if path.is_file():
+                # Never lose what is overwritten (a save made during the session): keep it next to the backup.
+                kept = backup / "replaced" / entry["name"] / (rel if rel else path.name)
+                kept.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(path, kept)
             shutil.copy2(_copy_of(backup, entry, rel), path)
             restored.append(str(path))
         for rel in sorted(set(now) - set(entry["files"])):

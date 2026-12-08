@@ -83,6 +83,8 @@ set(NAMS_EXE "" CACHE FILEPATH "NAMS.exe, pour le test du menu")
 add_executable(menu_test tests/menu_test.cpp src/menu/menu.cpp src/diag/log.cpp)
 target_include_directories(menu_test PRIVATE src)
 target_link_libraries(menu_test PRIVATE shell32)
+# La ligne « Benchmark » est testée avec les autres.
+target_compile_definitions(menu_test PRIVATE NIER_FSR_BENCH=1)
 add_test(NAME menu COMMAND menu_test ${NAMS_EXE})
 set_tests_properties(menu PROPERTIES RESOURCE_LOCK log)
 
@@ -189,9 +191,18 @@ if(NIER_FSR_BENCH)
     target_sources(nier_fsr PRIVATE src/bench/stats.cpp src/bench/json.cpp src/bench/results.cpp
                    src/bench/gpu_timer.cpp src/bench/system_info.cpp src/bench/metrics.cpp
                    src/bench/game_state.cpp src/bench/screen.cpp src/bench/toml.cpp src/bench/scene.cpp
-                   src/bench/driver.cpp src/bench/run_safety.cpp src/bench/controller.cpp)
-    target_link_libraries(nier_fsr PRIVATE nier_fsr_imgui bcrypt version shell32 ole32)
+                   src/bench/driver.cpp src/bench/run_safety.cpp src/bench/controller.cpp
+                   src/bench/report.cpp src/bench/ui.cpp src/bench/gfx.cpp src/bench/input_block.cpp
+                   src/bench/overlay.cpp)
+    # Police de l'interface, intégrée à la DLL comme ressource.
+    enable_language(RC)
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/bench_font.rc" "BENCH_FONT RCDATA \"${NOTO_DIR}/NotoSans-Regular.ttf\"
+")
+    target_sources(nier_fsr PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/bench_font.rc")
+    target_link_libraries(nier_fsr PRIVATE nier_fsr_imgui bcrypt version shell32 ole32 dxguid)
     target_compile_definitions(nier_fsr PRIVATE NIER_FSR_BENCH=1)
+    # Table des fonctions (nier_fsr.map) : pour lire une pile d'appels après un blocage.
+    target_link_options(nier_fsr PRIVATE /MAP)
 
     # Le module de mesure sur une vraie file de la carte graphique, hors jeu (images simulées).
     add_executable(bench_metrics_test tests/bench_metrics_test.cpp src/bench/metrics.cpp src/bench/gpu_timer.cpp
@@ -215,6 +226,14 @@ if(NIER_FSR_BENCH)
     target_compile_definitions(bench_b2_test PRIVATE NIER_FSR_VERSION="${PROJECT_VERSION}")
     add_test(NAME bench_b2 COMMAND bench_b2_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/data/bench_states"
              "${CMAKE_CURRENT_SOURCE_DIR}/bench")
+
+    # B3 : écrans de l'interface dessinés sur la carte graphique (images dans <build>/bench_ui), lecture des résultats.
+    add_executable(bench_ui_test tests/bench_ui_test.cpp src/bench/ui.cpp src/bench/gfx.cpp src/bench/report.cpp
+                   src/bench/json.cpp src/bench/results.cpp src/bench/stats.cpp)
+    target_include_directories(bench_ui_test PRIVATE src)
+    target_link_libraries(bench_ui_test PRIVATE nier_fsr_imgui)
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bench_ui")
+    add_test(NAME bench_ui COMMAND bench_ui_test "${NOTO_DIR}/NotoSans-Regular.ttf" "${CMAKE_CURRENT_BINARY_DIR}/bench_ui")
 
     add_executable(bench_imgui_test tests/bench_imgui_test.cpp)
     target_link_libraries(bench_imgui_test PRIVATE nier_fsr_imgui)

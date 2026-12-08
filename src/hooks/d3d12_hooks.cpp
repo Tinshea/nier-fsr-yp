@@ -3,6 +3,7 @@
 #include "bench/controller.h"
 #include "bench/game_state.h"
 #include "bench/metrics.h"
+#include "bench/overlay.h"
 #endif
 
 #include <windows.h>
@@ -216,6 +217,9 @@ HRESULT STDMETHODCALLTYPE present_hook(IDXGISwapChain* chain, UINT interval, UIN
         capture::on_present(chain);
         keep_window_visible(chain);
         generating = framegen::present();
+#if NIER_FSR_BENCH
+        bench::overlay::on_present(chain);
+#endif
     }
     const diag::watch::Scope scope("Present d'origine");
     return original_of<PresentFn>(chain, slot::kSwapChainPresent)(chain, interval, flags);
@@ -232,6 +236,9 @@ HRESULT STDMETHODCALLTYPE present1_hook(IDXGISwapChain1* chain, UINT interval, U
         capture::on_present(chain);
         keep_window_visible(chain);
         generating = framegen::present();
+#if NIER_FSR_BENCH
+        bench::overlay::on_present(chain);
+#endif
     }
     const diag::watch::Scope scope("Present1 d'origine");
     return original_of<Present1Fn>(chain, slot::kSwapChainPresent1)(chain, interval, flags, parameters);
@@ -252,6 +259,7 @@ void record_swap_chain(IUnknown* queue, IDXGISwapChain* chain) {
         capture::on_swap_chain(chain);
 #if NIER_FSR_BENCH
         bench::metrics::on_swap_chain(d3d12_queue, chain);
+        bench::overlay::on_swap_chain(d3d12_queue, chain);
 #endif
         d3d12_queue->Release();
         patch_vtable(chain, slot::kSwapChainPresent, reinterpret_cast<void*>(&present_hook));
@@ -363,6 +371,7 @@ void install_d3d12_hooks() {
         bench::controller::on_frame(ms);
     });
     bench::metrics::set_run_handler(&bench::controller::on_command);
+    menu::set_benchmark_action(&bench::overlay::open_from_menu);
 #endif
     const bool factory = patch_import("dxgi.dll", "CreateDXGIFactory1", reinterpret_cast<void*>(&create_factory_hook),
                                       reinterpret_cast<void**>(&g_create_factory));

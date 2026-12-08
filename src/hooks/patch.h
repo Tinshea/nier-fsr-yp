@@ -7,6 +7,9 @@ namespace hooks {
 // `original` reçoit l'ancienne adresse. Renvoie false si l'import n'existe pas.
 bool patch_import(const char* dll, const char* function, void* detour, void** original);
 
+// La même chose dans la table d'imports de `module`. `function` peut être un numéro (MAKEINTRESOURCEA).
+bool patch_module_import(void* module, const char* dll, const char* function, void* detour, void** original);
+
 // Remplace la case `slot` de la vtable de `object`. Sans effet si cette vtable est déjà patchée.
 bool patch_vtable(void* object, unsigned slot, void* detour);
 

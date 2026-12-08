@@ -4,6 +4,9 @@ This document specifies a **built-in style benchmark** for NieR:Automata, integr
 of this repository. It is written so that a coding agent (for example a fast model such as Sonnet) can implement it
 phase by phase.
 
+Revision 2 (2026-12-08): the benchmark becomes a cinematic show started from the game's options, with no
+preparation by the player (§ 1, § 7, § 8, § 14 from B4). Sections not touched by the revision still apply.
+
 Tags used throughout:
 
 - **[VERIFIED]**: observed on the user's machine during the nier-fsr-yp project (P0 to P6).
@@ -54,40 +57,62 @@ These rules apply for the whole project. They override the agent's default habit
 
 ## 1. Goal
 
-A benchmark that a player starts **from inside the game** and that shows its results **inside the game**, like the
-benchmark modes of recent PC games:
+**Revision 2 (2026-12-08, user decision).** The benchmark is a **show**, like the built-in benchmarks of recent PC
+games: the player picks **Benchmark** in the game's options, and a scripted, cinematic sequence plays by itself
+through several places of the game, with live sensors on screen, then ends on a results screen with a score. Nothing
+is prepared by hand: no save to make, no menu to navigate, no walking to a spot. The first version (B0 to B3: a save
+in a slot, menus driven by injected keys, a closed-loop walk, one place) is kept as **tooling and fallback**, not as
+the product. The user's words: "a real benchmark with a wow effect, not something rigged"; "it is also a
+demonstration"; "test as many environments and things as possible"; "script the fights if needed".
 
-1. In the NAMS menu, **Benchmark > Run** starts it.
-2. The plugin loads prepared scenes one after the other and plays a scripted sequence in each, with no player input.
-3. A **results screen** drawn over the game shows the numbers, the frame time graph and a comparison with earlier
-   runs. It can be browsed with keyboard or gamepad and closed to go back to the game.
-4. Results are also saved as JSON files, so an external **lab tool** can compare many configurations, including those
-   that need a game restart.
+What the player sees:
 
-Uses, in order of priority:
+1. In the options (NAMS menu), **Benchmark** (one row), then a confirmation ("Unsaved progress will be lost").
+2. Fade to black, then about **3 minutes of show** in **5 to 6 acts** (§ 7): flight, ruins, a crowd, solitude,
+   water or forest, a scripted battle with a boss. Each act opens on a title card (place, what it stresses), with
+   cinematic camera moves, no game HUD, and a discreet sensor panel (§ 9.7).
+3. A **results screen**: a score, numbers per act, frame time graphs, sensors over time, comparison with earlier
+   runs. Browsed with keyboard, mouse or gamepad; closing it returns to the title screen.
+4. Results are also saved as JSON files for the lab tool (§ 11).
 
-1. **Compare settings** of this plugin (FSR 4 / 3.1, modes, frame generation, reactive mask, object velocity) and of
-   NAMS (render scale and others) with reliable numbers: averages, 1 % and 0.1 % lows, stutters, GPU time, FSR cost,
-   estimated latency, video memory.
-2. **Detect regressions**: is a new build slower, more stuttery, or does it change the image?
-3. **Measure image quality**: sharpness, flicker and ghosting, on images taken at exactly the same place.
-4. Answer the questions left open by P2 to P6 (§ 13).
+Uses, in order of priority (user decision, 2026-12-08: "the show matters a lot, but what matters most is useful
+data, testing useful things, for useful diagnostics"):
 
-Non-goals: benchmarking other games; distributing save files; touching the player's progress.
+1. **Useful data for diagnostics**: what limits each frame (GPU or CPU), where GPU time goes, what FSR costs and
+   buys, frame pacing with frame generation, stutters and their causes, video memory, thermal throttling (§ 7.6).
+2. **Compare settings** of this plugin and of NAMS with reliable numbers: averages, 1 % and 0.1 % lows, stutters,
+   GPU time, FSR cost, video memory, sensors; and **detect regressions** between builds.
+3. **Demonstration**: a sequence worth watching, built around the measurements, never at their expense.
+4. **Image quality** (lab mode) and the questions left open by P2 to P6 (§ 13).
+
+Non-goals: benchmarking other games; distributing save files; touching the player's progress; copying the look of
+another game's benchmark (§ 0.7).
 
 ### 1.1 Two modes
 
 | | In-game benchmark (player) | Lab mode (developer) |
 |---|---|---|
-| Started from | NAMS menu row, or a hotkey | `tools/bench/nierbench.py` on the command line |
+| Started from | **Benchmark** row in the options, or Ctrl+F10 then Run | `tools/bench/nierbench.py` on the command line |
 | Settings tested | **the current ones** (as in real games) | a matrix of configurations, with game restarts in between |
-| Live switches | FSR version (4 / 3.1), reactive mask, object velocity (A/B within one run) | everything, including mode, frame generation and render scale |
-| Output | results screen in game, plus JSON | the same JSON, aggregated; statistics across runs; optional image quality analysis |
-| External tools | none required; PresentMon used if available | PresentMon, Python analysis |
+| Live switches | FSR version (4 / 3.1), reactive mask, object velocity | everything, including mode, frame generation and render scale |
+| Output | the show, then the results screen, plus JSON | the same JSON, aggregated; statistics across runs; optional image quality analysis |
+| External tools | none required | PresentMon, Python analysis |
 
 Why the in-game mode only tests the current settings: changing the FSR mode, frame generation or `render_scale`
-needs a game restart **[VERIFIED]**, and a benchmark running inside the game cannot restart the game. Changing the
-FSR version takes effect immediately **[VERIFIED, P6]**, so it can be compared within one run.
+needs a game restart **[VERIFIED]**. Changing the FSR version takes effect immediately **[VERIFIED, P6]**.
+
+### 1.2 What makes it a show (requirements)
+
+- **Zero preparation**: the player has nothing to set up; every place is reached by the plugin itself (§ 8.2).
+- **Data first**: every act answers diagnostic questions (§ 7.6); the agent may build other acts if they serve
+  those questions better.
+- **Variety**: open spaces and interiors, many characters and a lone character, fights with heavy effects, a boss,
+  flight, jumps, water, foliage, strong light (§ 7.2).
+- **Cinematic**: fades, title cards, camera paths and shots chosen per act, game HUD hidden, letterbox optional.
+- **Live sensors** on screen and recorded (§ 9.7).
+- **Repeatable where it can be**: camera paths and choreographies are timed, not reactive; acts that cannot be
+  deterministic (fights) are marked **statistical** and shown with their spread.
+- **Honest**: the results screen says which acts were skipped, which are statistical, and the margin of each number.
 
 ---
 
@@ -282,133 +307,187 @@ Starting the in-game benchmark loads another save, so the player loses anything 
 
 ---
 
-## 7. Scenes
+## 7. The show: acts
 
 ### 7.1 Principle
 
-A game's built-in benchmark replays a sequence built by its developers, with a scripted camera. We cannot add
-content to the game, so a **scene** is a save at a chosen place, a script of actions, and a method to make the
-viewpoint repeatable. Three methods, from most to least repeatable:
+The show is a list of **acts**. An act is: a place reached by the plugin (§ 8.2), a short **staging** (camera path,
+2B's moves, enemies if any), and one or more measured **segments**. Between acts, a fade to black hides the load and
+a title card names the next act. The game's content is used as it is: no asset is added to the game, the plugin only
+chooses where to go, where the camera looks, and what 2B does.
 
-| Method | Repeatability | Depends on |
+How each element is made, from most to least repeatable:
+
+| Element | First choice | Fallback |
 |---|---|---|
-| **Imposed camera**: the plugin drives the camera along a path (keyframes interpolated over time) | identical image from run to run, except random effects | phase B4 succeeding |
-| **Real-time cutscene**: a save just before a cutscene rendered by the engine; trigger it, record, quit without saving | identical camera and scene; **capped at 60 FPS** (§ 2) | such a save; detection of pre-rendered videos |
-| **Driven walk**: 2B is moved in closed loop through waypoints (like `goto_spot.py`) | ±1 to 6 m, variable timing | nothing more |
+| Reaching the place | the game's own load function, called by the plugin (§ 8.2) | a save prepared **once by the developer** in the dedicated slot (§ 6.1), loaded automatically |
+| Camera | imposed camera path written into the game's camera (§ 9.5) | game camera driven by injected mouse moves |
+| 2B's moves (run, jump, glide with the Pod, dodge, attack) | a timed **choreography** of injected inputs (§ 7.4) | fewer moves, camera only |
+| Enemies and boss | the game's own spawn functions, or a place where they already are | a save just before a fight or a boss |
+| 2B's survival during fights | health kept full in memory (§ 8.4) | difficulty and auto chips (§ 7.4) |
 
-Each scene declares its method. A scenario can mix them: walk to get there, imposed camera to record.
+### 7.2 Proposed acts **[USER DECISION: confirmed in principle 2026-12-08, 5 to 6 acts, about 3 minutes]**
 
-### 7.2 Proposed scenes
+About 25 to 35 s per act. Each act states what it shows and what it stresses.
 
-Saves are made **by the user** in their own playthrough (§ 7.4). Starting list, to confirm with them depending on
-how far they are in the game **[USER DECISION]**:
+| # | Act | Place | What happens | What it stresses | Main unknown |
+|---|---|---|---|---|---|
+| 1 | **Flight** | Flight Unit section (sky over the ruins or the sea) | 2B in the Flight Unit among enemy flyers, missiles, explosions, fast camera | particles, many moving objects, object velocity, fast motion for frame generation | loading a flight phase directly **[ASSUMPTION]** |
+| 2 | **Ruins** | City Ruins, high point then the streets | camera dive from the top, 2B jumps from a building, glides with the Pod, lands and runs | foliage, draw distance, LOD, shadows | imposed camera (§ 9.5) |
+| 3 | **Crowd** | Amusement Park | many peaceful machines, parade, fireworks, confetti | transparents, particles, many characters (CPU load) | none beyond the camera |
+| 4 | **Alone** | Desert | 2B alone in the wind and sand, strong sun, heat haze, long view | large surfaces, exposure, distant shadows, noise | none beyond the camera |
+| 5 | **Water or forest** | Flooded City, or Forest Kingdom | reflections and waves, or dense foliage and thin details | reflections and stability, or alpha-tested foliage | choice of the user after seeing both |
+| 6 | **Battle** | an arena: a wave of machines, then a boss | scripted combos, Pod fire, dodges with slow motion, explosions, the boss's big attacks | GPU and CPU peak, effects, object velocity, ghosting | spawning or reaching the fight; scripted events capped at 60 FPS **[ASSUMPTION]** (§ 9.6) |
 
-| Id | Place | What it stresses | Notes |
-|---|---|---|---|
-| `park_fireworks` | Amusement Park, fireworks viewpoint | transparents, particles, lights | reactive mask, ghosting. **A quick save already exists** [VERIFIED], with a known path (`goto_spot.py`) |
-| `resistance_camp` | Resistance Camp | interior, NPCs, small lights | reference scene of P0 to P2 |
-| `city_ruins_overlook` | City Ruins, high point | foliage, draw distance, LOD, shadows | geometry cost, grass flicker |
-| `desert` | Desert | large surfaces, heat haze, strong light | exposure, noise, distant shadows |
-| `forest` | Forest Kingdom | dense alpha-tested foliage | thin details, transparency |
-| `flooded_city` | Flooded City | water, reflections | screen-space reflections, stability |
-| `combat_arena` | a repeatable fight (respawning enemies, or an arena) | attack effects, many moving objects | object velocity, ghosting, CPU load; **statistical** (not deterministic) |
-| `cutscene_realtime` | just before a short real-time cutscene | game camera, characters | perfectly repeatable; image quality only unless the cap is lifted |
+Rules:
 
-### 7.3 Scene file (`bench/scenes/<id>.toml`)
+- The order above is a proposal; the **finale is the battle**.
+- A **crowd** act and a **solo** act are both kept: they test the CPU side and the GPU side.
+- Each act is marked `deterministic` (camera and 2B timed, no enemy) or `statistical` (fights, flying enemies).
+- An act that cannot be made to work is **skipped with a reason** on the results screen, never faked.
+- Pre-rendered videos are never measured. Real-time cutscenes may be used for staging (boss entrance) but are capped
+  at 60 FPS by NAMS's `fps_cap_in_events` **[ASSUMPTION]**: their segments are marked "capped" and excluded from the
+  score.
+- No post-load 60 FPS cap exists **[VERIFIED, B2]**: an act can start measuring as soon as its staging begins.
+
+### 7.3 Act file (`bench/acts/<id>.toml`)
 
 ```toml
-id = "park_fireworks"
-title = "Amusement Park - fireworks"      # shown in game
-save = "park_fireworks.dat"               # in nier_fsr_bench/saves/, SHA-256 checked against saves.lock
-expected_spawn = { position = [646.7, 14.3, 375.6], tolerance_m = 8.0 }   # otherwise E_WRONG_SPAWN
-wait_after_load = "until_uncapped"        # wait for the end of the 60 FPS cap (§ 8.3)
-deterministic = true
-
-[[steps]]                                  # run in order
-kind = "walk_to"                           # driven walk, closed loop on the camera position
-target = [646.7, 14.3, 375.6]
-final_forward = [0.87, 0.18, -0.46]
-timeout_s = 120
-
-[[steps]]
-kind = "segment"                           # a measured part
-name = "fireworks_static"
-duration_s = 30
-camera = "hold"                            # hold | path:<file> | game
-iq_capture = { every_s = 5, count = 6 }    # captures for image quality, lab mode only (§ 11.2)
+id = "ruins"
+title = "City Ruins"                         # title card
+subtitle = "Foliage, draw distance, shadows" # title card, second line
+place = { phase = "TBD", spawn = [0.0, 0.0, 0.0], facing = [1.0, 0.0, 0.0] }  # direct load (§ 8.2), found in B4
+fallback_save = "ruins.dat"                  # optional: § 6.1, prepared once by the developer
+kind = "deterministic"                       # deterministic | statistical
+time_of_day = "TBD"                          # if the game allows it to be fixed (research)
 
 [[steps]]
 kind = "segment"
-name = "camera_pan"
+name = "dive"
 duration_s = 12
-camera = "path:park_pan.toml"              # imposed path (B4)
-input_fallback = "mouse 3000 0 12000"      # used if imposed paths are unavailable
+camera = "path:ruins_dive.toml"              # § 9.5
+choreography = "ruins_jump.toml"             # § 7.4, optional
+
+[[steps]]
+kind = "segment"
+name = "streets"
+duration_s = 15
+camera = "follow:behind_low"                 # camera presets relative to 2B
+choreography = "ruins_run.toml"
 ```
 
-Step kinds:
+Step kinds: `segment`, `wait`, `title_card`, `fade`, `spawn` (battle act), `toggle` (live switch for A/B), and the
+B2 kinds kept for the fallback (`walk_to`, `input`).
 
-- `walk_to`, `segment`, `wait`, `screenshot`;
-- `input`: a sequence of driver actions, same verbs as `gamectl.py`;
-- `trigger_cutscene`: a key, then wait for the cutscene state;
-- `toggle`: a live switch for A/B within one run, among FSR version, reactive mask pause and object velocity pause.
+### 7.4 Choreography and scripted fights
 
-### 7.4 Making a scene (procedure for the user, to put in the README)
+- A **choreography** is a list of timed actions for 2B: `run(direction, s)`, `jump`, `double_jump`, `glide(s)`,
+  `dodge`, `light_attack`, `heavy_attack`, `combo(name)`, `pod_fire(s)`, `pod_program`, `lock_on`. They are sent as
+  marked inputs (§ 6.4) at fixed times from the start of the segment.
+- **Fights are scripted from our side only**: 2B's moves are timed; enemies behave as the game decides, so the act
+  is statistical. To keep fights watchable and safe:
+  - 2B must not die: health kept full in memory (§ 8.4), or the game's own auto chips and easy difficulty applied
+    **in memory for the run only** **[ASSUMPTION: research]**;
+  - the fight has a time limit; the act ends on time even if enemies remain;
+  - enemies are spawned by the game's functions if found (§ 8.4), otherwise the act starts from a place where the
+    fight exists.
+- **Boss**: a boss the player can face again (an arena, or Chapter Select if unlocked **[ASSUMPTION]**), started by
+  direct load or by a fallback save made once by the developer.
 
-1. Go to the place in your playthrough, with no enemy nearby (except `combat_arena`), camera facing the intended view.
-2. Save in the dedicated slot (§ 6.1).
-3. In the NAMS menu, choose **Benchmark > Capture scene**, then pick the scene id from the list. The plugin copies the
-   slot into `nier_fsr_bench/saves/<id>.dat`, records the camera position and direction, and writes them into the
-   scene file. The game keeps running.
+### 7.5 Fallback saves (developer only)
+
+When a place cannot be reached by direct load, the developer (the user, once, during development) saves there in
+the dedicated slot, and the plugin copies it into `nier_fsr_bench/saves/<id>.dat` (B2 tooling). Saves are **never
+committed** and never distributed. The player of the finished benchmark has nothing to do.
+
+### 7.6 Diagnostic design (the first priority)
+
+The show must never cost the data. Every act exists to answer measurable questions; the staging is chosen **around**
+those questions, and the agent is free to build other acts, places or stagings than § 7.2 if they serve them better
+(user decision, 2026-12-08). Each act file lists the questions it answers (`questions = [...]`).
+
+| Question | How the show answers it |
+|---|---|
+| What limits this frame: GPU or CPU? | per segment: GPU busy time vs frame time (GPU-bound when GPU time ≥ 90 % of frame time), game thread CPU time; a **crowd** act (CPU heavy) and a **solo** act (GPU heavy) on purpose |
+| What does FSR cost, and what does it buy? | FSR dispatch time per frame; the same deterministic camera path replayed with a live switch (FSR 4 vs 3.1) in one run; native vs FSR in lab mode |
+| Where does GPU time go? | per-pass GPU times (`passtime.cpp`) in one dedicated deterministic segment per act in the Lab preset: shadows, foliage, transparents, post-processing, FSR |
+| Is frame pacing smooth with frame generation? | displayed frame intervals (FidelityFX presents, PresentMon in lab mode), their spread, and fast camera moves (flight, battle) where pacing shows |
+| Are there stutters, and why? | each stutter is logged with its time, act, camera and a cause hint: shader or pipeline creation seen in the D3D12 hooks, load in progress, memory growth, CPU spike |
+| Is video memory enough? | video memory used vs budget (`QueryVideoMemoryInfo`) per second, peak per act, warning near the budget |
+| Does the image hold up? | still views and bursts at fixed camera positions in deterministic acts (lab mode, § 11.2): ghosting on fast objects (battle, flight), flicker in foliage (ruins, forest), reflections (water) |
+| Is it the machine (heat, clocks)? | sensors (§ 9.7): GPU clock and power throttling, CPU clock; a run whose clocks drop is flagged |
+| Did a build or setting change anything? | deterministic acts give the reference numbers with their noise; comparisons coloured only above the noise |
+
+Rules that follow:
+
+- **Deterministic first**: most of the measured time is in deterministic segments (timed camera and 2B, no enemy).
+  Statistical acts (battle, flight with enemies) are measured too, with their spread, and kept out of the
+  comparison numbers unless repeated (Lab preset: 5 repeats).
+- **Same content every run**: time of day, weather and camera fixed where the game allows it; whatever cannot be
+  fixed is recorded in the results (time of day, number of enemies, effects on screen if measurable).
+- **Warm-up excluded**: the first seconds after a load are measured separately (shader compilation and streaming
+  show there) and reported as "first seconds", not mixed into the act's numbers.
+- **Diagnosis on screen**: the results screen gives, per act, a short plain-language reading built only from the
+  measurements (for example "GPU-bound, shadows 31 % of GPU time" or "CPU-bound, game thread 9.8 ms"), with the
+  numbers behind it in Details. No reading is shown when the data do not support it.
 
 ---
 
-## 8. Running a scene inside the game
+## 8. Running the show inside the game
 
-### 8.1 Menu rows
+### 8.1 Starting it
 
-Add a **Benchmark** page to the NAMS menu, next to the existing rows. See `notes/menu.md`: rows are registered after
-NAMS builds its menu, and our "write" function replaces NAMS's.
+| Entry | Behaviour |
+|---|---|
+| **Benchmark** row in the NAMS options (Screen > Anti-Aliasing page, next to the FSR rows) **[VERIFIED, B3]** | opens the start confirmation, then the show starts by itself |
+| **Ctrl+F10** | opens the benchmark screen: Run, last results, history |
 
-| Row | Type | Behaviour |
-|---|---|---|
-| Benchmark: Run | action (an On/Off row whose write starts the run, then reads back Off) | starts the `standard` preset with the current settings |
-| Benchmark: Preset | list: Quick, Standard, Full, Image quality | which scenes and segments |
-| Benchmark: A/B | list: Off, FSR 4 vs 3.1, Reactive mask, Object velocity | live comparison within the run |
-| Benchmark: Results | action | opens the results screen (last run and history) |
-| Benchmark: Capture scene | action | § 7.4 |
+One row only (decision of B3): presets, A/B and the lab options live in the benchmark screen or in lab mode, not in
+the NAMS menu. Never use F6 (used by other tools).
 
-Fallback if a menu page cannot be added: a hotkey (default **Ctrl+F10**, configurable in `nier_fsr.json`) opens the
-benchmark overlay, which has the same choices. Never use F6 (used by other tools).
+### 8.2 Reaching a place (core research, phase B4)
 
-Mirror these keys in `settings/nier_fsr.config.json` for the YP launcher, and add their tests to `tests/menu_test.cpp`.
+The show stands or falls on this. Ways, **in this order**:
 
-### 8.2 Driving the game from inside
+1. **The game's own load function.** Find the function the game calls when it loads a place (new game, chapter,
+   fast travel through access points, death and reload) and the identifiers of places. Call it from the plugin,
+   with a spawn position and direction.
+   - **Find it**: read the game's code around fast travel (access points) and loading screens; log the arguments
+     during a normal fast travel; then replay one.
+   - **Check**: the loaded position matches the act's spawn; the player's progress and slots are not written (hashes
+     before and after, § 6.3).
+2. **Fast travel replay**: drive the game's own fast travel menu from an access point (marked inputs), when the
+   place has an access point.
+3. **Fallback save** in the dedicated slot (§ 7.5), loaded with the B2 tooling.
 
-- **Menu navigation** (title → Load Game → dedicated slot → confirm) uses **input injected by the plugin into its own
-  window** (`SendInput` or messages to the game window, marked with `dwExtraInfo`). Each step is checked against the
-  game state (§ 8.3) before the next key, never on time alone.
-- **Walking**: port `goto_spot.py` to C++: closed loop on the camera position and direction from `camera.cpp`, and
-  short presses of W plus mouse rotation.
-- **[ASSUMPTION, research in B4]** Calling the game's own load function directly would remove menu navigation. Only
-  with the user's agreement (§ 0.5).
-- **Returning to the title screen** between scenes: pause menu → quit to title, checked by state.
+From the title screen, the plugin may need a loaded game first: it loads the dedicated slot (B2 tooling), then
+travels from there. The player's slots are never written (§ 6.1).
 
 ### 8.3 Game states
 
-The controller waits for states, not durations:
+As established in B2 **[VERIFIED]**: `boot`, `no_scene`, `title` (camera position of the title backdrop),
+`world`. To add in B4 and later: `loading`, `cutscene`, `video`, `paused`, `flight`, `fight` (enemies present),
+each with its detection documented in the phase note.
 
-| State | Detection (to establish in B2, simplest first) |
-|---|---|
-| `boot` | plugin loaded, no swap chain yet |
-| `title` / `menu` | no 3D depth pre-pass in the frame (method of P1/P2: pipelines seen), UI only |
-| `loading` | few passes, mostly black image, no camera |
-| `gameplay` | continuous camera, depth pre-pass present |
-| `gameplay_capped` | `gameplay` with frame times stuck at 16.67 ms for more than 3 s (60 FPS cap) |
-| `cutscene` | **[ASSUMPTION]** camera cut into shots, or a flag in memory |
-| `video` | pre-rendered video: very few draws, one full-screen texture |
-| `paused` | pause menu: full-page UI over the scene |
+### 8.4 Memory writes and game function calls (agreed in principle by the user, 2026-12-08)
 
-Record a few minutes of these states in B2 and keep them as test data (`tests/data/bench_states/`).
+The user agreed that the plugin goes "deep into the game" for the show. This covers, **for the duration of a run
+only**:
+
+- calling the game's load and fast travel functions (§ 8.2);
+- writing the camera (§ 9.5);
+- hiding the game's HUD (a game setting changed in memory, or the UI draws skipped with the P5 method);
+- keeping 2B's health full, and applying difficulty or auto chips in memory (§ 7.4);
+- calling the game's enemy spawn functions (§ 7.4);
+- fixing time of day or weather if the game allows it.
+
+Rules that still apply to every one of them:
+
+- found by content (bytes, structure), re-checked before each write, disabled at the first doubt, logged (as
+  `blur_force.cpp`);
+- every value changed is put back at the end of the run; nothing reaches a save file (hashes, § 6.3);
+- the **first** time each kind of write runs in game, it is tested in a launch the user agreed to (§ 0.3);
+- anything outside this list still needs the user's agreement (§ 0.5).
 
 ---
 
@@ -502,7 +581,7 @@ Rules:
 The schema lives in `src/bench/results.h` and `tools/bench/schema.py`, and is tested on both sides. `history.json`
 keeps a short index (date, preset, settings, headline numbers) for the results screen.
 
-### 9.5 Imposed camera (phase B4, research)
+### 9.5 Imposed camera (core of the show, phase B4)
 
 Goal: replay an identical camera path from run to run, like the fly-through of a built-in benchmark. Try two ways,
 **in this order**:
@@ -553,6 +632,23 @@ and cutscenes, and say so in the README.
 - Without an override, the controller waits for the cap to end (about 2 minutes per load). The total duration shown
   before a run must include it.
 
+### 9.7 Live sensors
+
+Shown in a discreet panel during the show (three levels: full, minimal, off; default minimal) and recorded once per
+second in the results.
+
+| Sensor | Source |
+|---|---|
+| FPS (rendered and displayed), frame time | the plugin (§ 9.1) |
+| GPU load, clock, temperature, power, fan, video memory used | AMD ADLX (part of the driver) **[ASSUMPTION: SDK licence and API to check in B4]**; video memory also from DXGI |
+| CPU load (total and per core), clock | Windows (`GetSystemTimes`, per-core counters, `CallNtPowerInformation`) |
+| System memory used by the game | Windows (`GetProcessMemoryInfo`) |
+| FSR cost, GPU time | the plugin (§ 9.1) |
+
+Not available: **CPU temperature** (it needs a kernel driver, which this plugin will not install). Shown as "n/a".
+Sensors that fail are hidden and listed in the results, never invented. Reading them must cost less than 0.1 ms per
+frame (read on a separate thread, once per 250 ms).
+
 ---
 
 ## 10. The overlay (results screen, progress, confirmations)
@@ -574,6 +670,9 @@ and cutscenes, and say so in the README.
 - **Progress HUD (during a run):** small, top-right, semi-transparent. It shows the scene name, the segment name, a
   progress bar, the live FPS, and "Esc: abort". It must not be visible in image quality captures: hide it during
   `iq_capture` and count its cost in the cost budget.
+- **Show elements (revision 2):** fades to and from black, a title card per act (place, what it stresses), an
+  optional letterbox, the sensor panel (§ 9.7), all drawn by the overlay so they are never interpolated by frame
+  generation. They replace the progress HUD during the show; the HUD stays for lab runs.
 - **Confirmation dialogs:** start ("Unsaved progress will be lost"), abort, write to the dedicated slot (first time).
 - **Results screen**, with tabs:
   - **Summary:** headline numbers per scene (average FPS, 1 % low, stutters/min, displayed FPS with frame
@@ -692,16 +791,18 @@ The lab tool adds:
 
 ---
 
-## 12. Presets
+## 12. Presets and score
 
-| Preset | Content | Target duration (excluding post-load caps) |
+| Preset | Content | Duration |
 |---|---|---|
-| Quick | `park_fireworks`: one static and one moving segment | about 3 min |
-| Standard | 4 deterministic scenes, 2 segments each | about 12 min |
-| Full | all scenes, combat included, each segment twice, per-pass GPU times in one extra segment | long: warn the player |
-| Image quality | deterministic scenes, still views and bursts (lab mode) | depends on scenes |
+| **Show** (default) | all acts (§ 7.2), one pass | about 3 min plus loads |
+| Quick | acts 2 and 3 | about 1 min plus loads |
+| Lab | all acts, each deterministic segment twice, per-pass GPU times in one extra segment | long: warned |
+| Image quality | deterministic acts, still views and bursts (lab mode) | depends on acts |
 
-The start dialog shows the estimated duration, including waits for the post-load cap.
+**Score** (proposal, to confirm in B7; the per-act diagnosis of § 7.6 matters more than the score): 100 × the geometric mean of the average rendered FPS of the measured,
+uncapped segments, rounded. It is always shown with the settings and the system it was obtained with, and with its
+run-to-run noise. Skipped and capped segments do not count, and the screen says so.
 
 ---
 
@@ -756,45 +857,54 @@ move on without meeting the criteria, or without the user's agreement for a devi
 - ✅ The Quick preset, started from the command file, completes 3 times in a row without intervention; the three
   averages are within 2 % of each other; saves and settings are identical afterwards.
 
-### B3. Menu rows and the overlay
+### B3. Menu row and the overlay (done with deviations, 2026-12-08)
 
-- Benchmark rows in the NAMS menu (§ 8.1) or the hotkey fallback, plus launcher keys and menu tests.
-- Overlay (§ 10): progress HUD, dialogs, results screen (Summary, Frame times, History, Details), keyboard, mouse
-  and gamepad, input blocking (§ 10.3), and the frame generation UI callback.
-- ✅ In game (permission):
-  - the player starts Quick from the menu, sees the progress HUD, then the results screen;
-  - with frame generation, the overlay is not warped (captures of generated frames only, `nier_fsr_fgonly.flag`);
-  - no input leaks into the game;
-  - Esc aborts cleanly;
-  - the user confirms it looks right.
+- Done and seen in game: the **Benchmark** row in the NAMS options; Ctrl+F10; the overlay drawn through the
+  FidelityFX UI surface (not warped on generated frames); progress HUD; start confirmation; results screen (Summary,
+  Frame times, History, Details) with keyboard; no input leak on the title screen; a Quick run started from the
+  overlay, from the title screen and from the player's game, completed with its results.
+- Not verified: Esc aborting a run, mouse and gamepad in the results screen.
+- Deviations: one menu row instead of five; FidelityFX UI resource instead of `presentCallback`; only the start
+  confirmation exists.
 
-### B4. Repeatable viewpoint (research)
+### B4. Prototype: one act, end to end, with no preparation (research)
 
-- Imposed camera (§ 9.5), way 1 then way 2; triggering a real-time cutscene; direct save loading (§ 8.2) only with
-  agreement.
-- ✅ The § 9.5 criterion is met for at least one way, **or** the attempt stops with the evidence documented and the
-  user agrees to fall back on the other methods.
+- Direct load of one place (§ 8.2), from the title screen and from gameplay.
+- Imposed camera on that place (§ 9.5), game HUD hidden (§ 8.4).
+- Sensors (§ 9.7), title card, fades.
+- Per-act diagnostics of § 7.6 on that act: GPU or CPU bound, FSR cost, stutters with cause hints, video memory.
+- ✅ In game (permission): from the options row, the act loads by itself, plays a camera path, shows the sensors and
+  ends on the results screen; 3 runs within 2 %; saves and settings identical afterwards; **the user says it has
+  the effect they want**. If direct load fails after two approaches: stop and ask (§ 0.5), with the fallback save
+  as the proposed option.
 
-### B5. Lab mode
+### B5. All acts without fights
 
-- `nierbench.py run / compare / report`, PresentMon alignment, interleaved repeats, bootstrap, optional HTML report.
-- ✅ A series of 2 configurations × 3 runs completes. `compare` gives "no measurable difference" for two series of
-  the same configuration (A/A test), and detects a known difference (FSR off vs FSR Quality).
+- Acts 1 to 5 (§ 7.2): flight, ruins, crowd, alone, water or forest; choreographies (jumps, glide, run).
+- Transitions, total duration about 3 minutes plus loads; skipped acts reported.
+- ✅ The show runs 3 times in a row; deterministic acts within 2 %; the user approves the sequence.
 
-### B6. Image quality
+### B6. Scripted battle and boss
 
-- Captures in the plugin, bursts, reference, FLIP / SSIM / PSNR, flicker, ghosting, sharpness; summary on the
-  results screen and details in the lab report.
-- ✅ Consistency checks:
-  - Native AA vs Ultra Performance gives a clearly higher FLIP for Ultra Performance;
-  - two captures of the same configuration at the same camera give a FLIP close to 0.
+- Act 6: enemy wave and boss, 2B's choreography, survival and time limit (§ 7.4).
+- ✅ The battle runs 5 times without 2B dying or the act blocking; its spread is shown; the user approves it.
 
-### B7. All scenes, presets and polish
+### B7. Score, results and A/B
 
-- All scenes provided by the user, `combat_arena` statistically (at least 5 repeats, spread shown), all presets, A/B
-  modes; README section with screenshots of the results screen; clear errors; reinstall after a YP launcher update
-  (it replaces `bins\`).
-- ✅ The user runs **Standard** from the game menu on their own, following the README, and reads the results in game.
+- Score (§ 12), sensors over time in the results, comparison with earlier runs, live A/B (FSR 4 vs 3.1).
+- ✅ The user starts the show from the options on their own and reads the results in game.
+
+### B8. Lab mode
+
+- `nierbench.py run / compare / report`, PresentMon alignment, interleaved repeats, bootstrap.
+- ✅ 2 configurations × 3 runs complete; an A/A test gives "no measurable difference"; FSR off vs FSR Quality is
+  detected.
+
+### B9. Image quality and polish
+
+- Captures, FLIP / SSIM / PSNR, flicker, ghosting, sharpness (former B6); README section with screenshots;
+  reinstall after a YP launcher update.
+- ✅ The consistency checks of the former B6; the user follows the README alone.
 
 ---
 
@@ -813,6 +923,11 @@ move on without meeting the criteria, or without the user's agreement for a devi
 | Game or YP update | hashes in every result; memory addresses re-checked by content, never used alone |
 | Window on the wrong display, focus lost | window placement, focus guard, `E_FOCUS_LOST` |
 | ETW denied without administrator rights | user-run command, or plugin counters only |
+| No direct load function found | fast travel replay, then fallback saves made once by the developer (§ 8.2, § 7.5) |
+| A memory write or game call destabilises the game | found by content, re-checked, disabled at the first doubt, first use tested with permission (§ 8.4) |
+| 2B dies or a fight blocks | health kept full, time limit, act skipped with a reason (§ 7.4) |
+| Scripted events capped at 60 FPS | capped segments marked and excluded from the score (§ 7.2) |
+| Sensors missing on a machine | hidden and listed, never invented (§ 9.7) |
 
 ---
 

@@ -415,6 +415,26 @@ void stop() {
     wait_for_presents();
 }
 
+bool has_swap_chain() {
+    return g_swap_context != nullptr;
+}
+
+void set_overlay(ID3D12Resource* ui) {
+    if (!g_swap_context) {
+        return;
+    }
+    ffxConfigureDescFrameGenerationSwapChainRegisterUiResourceDX12 desc{};
+    desc.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_REGISTERUIRESOURCE_DX12;
+    if (ui) {
+        desc.uiResource = ffxApiGetResourceDX12(ui, FFX_API_RESOURCE_STATE_PIXEL_COMPUTE_READ);
+        desc.flags = FFX_FRAMEGENERATION_UI_COMPOSITION_FLAG_USE_PREMUL_ALPHA;
+    }
+    const ffxReturnCode_t code = g_ffx.Configure(&g_swap_context, &desc.header);
+    if (code != FFX_API_RETURN_OK) {
+        diag::log("génération d'images : surface d'interface refusée (0x%08X)", code);
+    }
+}
+
 void release_swap_chain() {
     const std::lock_guard lock(g_mutex);
     if (g_swap_context) {

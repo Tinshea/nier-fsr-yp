@@ -43,3 +43,8 @@ foreach ($kind in 'scenes', 'presets') {
         ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $folder -Force }
     Write-Output "Installé : $folder"
 }
+# Licence de la police de l'interface du benchmark (intégrée à la DLL).
+$licence = Join-Path $PSScriptRoot 'third_party\noto-sans\OFL.txt'
+if (Test-Path -LiteralPath $licence) {
+    Copy-Item -LiteralPath $licence -Destination (Join-Path $plugins 'nier_fsr_bench\NotoSans-OFL.txt') -Force
+}

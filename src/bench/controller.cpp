@@ -114,9 +114,25 @@ constexpr NavStep kLoadPath[] = {
     {"tap enter", 0, Check::None},      // Start Game: loading follows
 };
 
-// Where the Load Game cursor is: 0, 1, 2 for the slots, -1 unknown (the player loaded a save by hand).
+// Where the Load Game cursor is: 0, 1, 2 for the slots, -1 unknown.
 int g_slot_cursor = 0;
 constexpr int kDedicatedIndex = 2;
+// The player loaded a save by hand: the cursor is on the slot they used (resolve_manual_load).
+bool g_manual_load = false;
+
+// The player's slot is the only filled one of the first two; with both filled it cannot be known (-1). The third slot
+// is the benchmark's. A wrong guess loads the wrong save: the spawn check stops the run, and loading never writes.
+int manual_cursor(const std::wstring& saves) {
+    const auto filled = [&](const wchar_t* name) {
+        return GetFileAttributesW((saves + L"\\" + name).c_str()) != INVALID_FILE_ATTRIBUTES;
+    };
+    const bool first = filled(L"SlotData_0.dat");
+    const bool second = filled(L"SlotData_1.dat");
+    return first == second ? -1 : first ? 0 : 1;
+}
+
+constexpr const char* kUnknownCursor =
+    "a save was loaded by hand and the first two slots are both used: restart the game, then run the benchmark";
 
 const char* cursor_keys() {
     switch (g_slot_cursor) {
@@ -223,6 +239,7 @@ struct Run {
     float before_pause[3] = {};
 
     Walk walk;
+    bool leaving = false;  // started in the world: back to the title before the first scene
 
     // Results (the sink runs on the writer thread).
     std::mutex mutex;
@@ -241,6 +258,16 @@ struct Run {
 
 std::unique_ptr<Run> g_run;
 bool g_recovery_checked = false;
+Outcome g_outcome;
+std::mutex g_outcome_mutex;
+bool g_has_outcome = false;
+
+void publish_outcome(const std::string& run_id, const std::string& result, const std::string& code, const std::string& message) {
+    const std::lock_guard lock(g_outcome_mutex);
+    g_outcome = {run_id, result, code, message};
+    g_has_outcome = true;
+}
+
 
 void set_phase(Phase p) {
     Run& r = *g_run;
@@ -254,6 +281,15 @@ void set_phase(Phase p) {
     if (p != Phase::Finishing && p != Phase::Idle) {
         metrics::status("running", r.command.run_id, "", "", what);
     }
+}
+
+void start_title_path() {
+    Run& r = *g_run;
+    r.nav.assign(std::begin(kTitlePath), std::end(kTitlePath));
+    r.nav_index = 0;
+    r.nav_sent = false;
+    r.pause_retried = false;
+    set_phase(Phase::NavTitle);
 }
 
 double in_phase_s() { return (GetTickCount64() - g_run->phase_start) / 1000.0; }
@@ -284,6 +320,7 @@ void stop(const std::string& code, const std::string& message) {
     r.stop_message = message;
     if (r.phase == Phase::NavLoad || r.phase == Phase::WaitLoading) {
         g_slot_cursor = -1;  // keys may have moved the Load Game cursor: unknown until the game restarts
+        g_manual_load = false;
     }
     diag::log("bench: run %s stopped: %s: %s", r.command.run_id.c_str(), code.c_str(), message.c_str());
     driver::cancel();
@@ -410,10 +447,12 @@ void finish() {
         std::string relative;
         if (!run.result.scenes.empty() && !metrics::write_run(run.result, relative)) {
             metrics::status("error", run.command.run_id, "", "E_RESULTS_WRITE", "cannot write the results file");
+            publish_outcome(run.command.run_id, "", "E_RESULTS_WRITE", "cannot write the results file");
             return false;
         }
         metrics::status(run.stop_code.empty() ? "done" : "aborted", run.command.run_id, relative, run.stop_code,
                         run.stop_message);
+        publish_outcome(run.command.run_id, relative, run.stop_code, run.stop_message);
         diag::log("bench: run %s %s%s%s", run.command.run_id.c_str(), run.stop_code.empty() ? "done" : "aborted",
                   relative.empty() ? "" : ", results in ", relative.c_str());
         return true;
@@ -575,11 +614,7 @@ void run_steps() {
     Run& r = *g_run;
     const Scene& scene = r.scenes[r.scene_index];
     if (r.step_index >= scene.steps.size()) {
-        r.nav.assign(std::begin(kTitlePath), std::end(kTitlePath));
-        r.nav_index = 0;
-        r.nav_sent = false;
-        r.pause_retried = false;
-        set_phase(Phase::NavTitle);
+        start_title_path();
         return;
     }
     const Step& step = scene.steps[r.step_index];
@@ -745,12 +780,18 @@ void tick() {
                 r.result.started = now_iso();
                 driver::set_window(metrics::window());
                 driver::start();
-                set_phase(Phase::WaitTitle);
+                if (screen.screen() == Screen::World) {
+                    r.leaving = true;
+                    start_title_path();
+                } else {
+                    set_phase(Phase::WaitTitle);
+                }
             } else if (r.worker_state == 2) {
                 // Nothing was copied (or the copy failed before the marker): nothing to restore.
                 diag::log("bench: run %s refused: %s: %s", r.command.run_id.c_str(), r.worker_code.c_str(),
                           r.worker_message.c_str());
                 metrics::status("error", r.command.run_id, "", r.worker_code, r.worker_message);
+                publish_outcome(r.command.run_id, "", r.worker_code, r.worker_message);
                 r.worker.join();
                 g_run.reset();
             }
@@ -767,8 +808,12 @@ void tick() {
         case Phase::WriteSlot:
             if (r.worker_state == 1) {
                 begin_scene_result();
+                if (g_manual_load) {
+                    g_slot_cursor = manual_cursor(r.safety.saves_dir);
+                    g_manual_load = false;
+                }
                 if (!cursor_keys()) {
-                    stop("E_SLOT_CURSOR", "a save was loaded by hand in this game session: restart the game first");
+                    stop("E_SLOT_CURSOR", kUnknownCursor);
                     return;
                 }
                 r.nav.assign(std::begin(kLoadPath), std::end(kLoadPath));
@@ -841,6 +886,12 @@ void tick() {
             return;
         case Phase::WaitBackTitle:
             if (screen.screen() == Screen::Title && screen.stable_s() >= 15.0) {
+                if (r.leaving) {
+                    r.leaving = false;
+                    set_phase(Phase::WriteSlot);
+                    start_worker(write_slot);
+                    return;
+                }
                 ++r.scene_index;
                 if (r.scene_index >= r.scenes.size()) {
                     finish();
@@ -921,8 +972,8 @@ void on_frame(double) {
     const Screen now = game_state::screen().screen();
     if (now != Screen::NoScene && now != last_seen) {
         if (!g_run && last_seen == Screen::Title && now == Screen::World) {
-            g_slot_cursor = -1;
-            diag::log("bench: a save was loaded by hand: the next run needs a game restart");
+            g_manual_load = true;
+            diag::log("bench: a save was loaded by hand");
         }
         last_seen = now;
     }
@@ -932,5 +983,54 @@ void on_frame(double) {
 }
 
 bool running() { return g_run != nullptr; }
+
+std::string start_blocker() {
+    if (g_run) {
+        return "A benchmark is already running.";
+    }
+    if (run_safety::pending(metrics::directory() + L"PENDING_RESTORE.json")) {
+        return "The files of an interrupted run are not restored yet: restart the game.";
+    }
+    if ((g_manual_load && manual_cursor(saves_dir()) < 0) || (!g_manual_load && g_slot_cursor < 0)) {
+        return "The load menu cursor is unknown: restart the game, then run the benchmark.";
+    }
+    return {};
+}
+
+Progress progress() {
+    Progress out;
+    if (!g_run) {
+        return out;
+    }
+    const Run& r = *g_run;
+    out.active = true;
+    out.title = "Benchmark";
+    if (r.scene_index < r.scenes.size() && !r.scenes[r.scene_index].title.empty()) {
+        out.title = r.scenes[r.scene_index].title;
+    }
+    out.segment = phase_name(r.phase);
+    if (r.phase == Phase::Steps && r.step_index < r.scenes[r.scene_index].steps.size()) {
+        const Step& step = r.scenes[r.scene_index].steps[r.step_index];
+        if (step.kind == Step::Kind::Segment && r.step_started) {
+            out.segment = step.name;
+            const double total = step.warmup_s + step.duration_s;
+            const double done = (GetTickCount64() - r.step_start) / 1000.0;
+            out.fraction = static_cast<float>(total > 0 && done < total ? done / total : 1.0);
+        } else {
+            out.segment = step.kind == Step::Kind::WalkTo ? "walking to the viewpoint" : "preparing the shot";
+        }
+    }
+    return out;
+}
+
+bool take_outcome(Outcome& out) {
+    const std::lock_guard lock(g_outcome_mutex);
+    if (!g_has_outcome) {
+        return false;
+    }
+    g_has_outcome = false;
+    out = g_outcome;
+    return true;
+}
 
 }  // namespace bench::controller

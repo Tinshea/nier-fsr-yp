@@ -50,7 +50,12 @@ struct Setting {
     std::uint32_t standard;   // choix par défaut (On/Off : 0 = On)
 };
 
+#if NIER_FSR_BENCH
+constexpr std::size_t kOurRows = 8;
+#else
 constexpr std::size_t kOurRows = 7;
+#endif
+constexpr std::size_t kBenchRow = 7;
 constexpr Setting kSettings[kOurRows] = {
     {"nier_fsr", "FSR", "AMD FSR anti-aliasing and upscaling from the nier_fsr plugin.",
      "Anticrénelage et agrandissement AMD FSR du plugin nier_fsr.", nullptr, 2, 0},
@@ -81,6 +86,12 @@ constexpr Setting kSettings[kOurRows] = {
      "en courant de côté. Le plugin active Blur dans le jeu en interne (rien n'est enregistré) et retire son flou "
      "de mouvement. Demande un redémarrage.",
      nullptr, 2, 0},
+#if NIER_FSR_BENCH
+    {"nier_bench", "Benchmark",
+     "Choose On to open the benchmark screen (results, and how to run it). Ctrl+F10 does the same anywhere.",
+     "Choisir On ouvre l'écran du benchmark (résultats et mode d'emploi). Ctrl+F10 fait de même partout.",
+     nullptr, 2, 1},
+#endif
 };
 // Dernière ligne de la page : l'« Échelle de rendu » de NAMS elle-même (qualité de l'agrandissement FSR).
 constexpr std::size_t kRenderScaleRow = 0x8048d0;
@@ -126,7 +137,13 @@ const void* g_vtable[kOurRows][kVtableSize];
 // Numéro du choix de chaque ligne.
 std::atomic<std::uint32_t> g_values[kOurRows] = {kSettings[0].standard, kSettings[1].standard, kSettings[2].standard,
                                                kSettings[3].standard, kSettings[4].standard, kSettings[5].standard,
-                                               kSettings[6].standard};
+                                               kSettings[6].standard
+#if NIER_FSR_BENCH
+                                               ,
+                                               kSettings[7].standard
+#endif
+};
+void (*g_benchmark_action)() = nullptr;
 
 // Réglages partagés avec le launcher YP : NAMS écrit ce fichier d'après notre descripteur
 // (settings/nier_fsr.config.json), le menu du jeu aussi.
@@ -275,6 +292,12 @@ std::uint32_t row_get(const void* /*config*/) {
 template <std::size_t row>
 void row_set(const void* /*record*/, std::uint32_t value) {
     if (value >= kSettings[row].choices) {
+        return;
+    }
+    if constexpr (row == kBenchRow) {  // une action, pas un réglage : rien n'est enregistré
+        if (value == 0 && g_benchmark_action) {
+            g_benchmark_action();
+        }
         return;
     }
     g_values[row] = value;
@@ -438,6 +461,10 @@ bool reload_texts(std::uint8_t* base) {
 
 }  // namespace
 
+void set_benchmark_action(void (*open)()) {
+    g_benchmark_action = open;
+}
+
 void set_store(const std::wstring& path) {
     const std::lock_guard lock(g_store_mutex);
     g_store = path;
@@ -487,8 +514,18 @@ bool install(std::uint8_t* base) {
     }
     using Get = std::uint32_t (*)(const void*);
     using Set = void (*)(const void*, std::uint32_t);
-    const Get gets[kOurRows] = {&row_get<0>, &row_get<1>, &row_get<2>, &row_get<3>, &row_get<4>, &row_get<5>, &row_get<6>};
-    const Set sets[kOurRows] = {&row_set<0>, &row_set<1>, &row_set<2>, &row_set<3>, &row_set<4>, &row_set<5>, &row_set<6>};
+    const Get gets[kOurRows] = {&row_get<0>, &row_get<1>, &row_get<2>, &row_get<3>, &row_get<4>, &row_get<5>, &row_get<6>
+#if NIER_FSR_BENCH
+                                ,
+                                &row_get<7>
+#endif
+    };
+    const Set sets[kOurRows] = {&row_set<0>, &row_set<1>, &row_set<2>, &row_set<3>, &row_set<4>, &row_set<5>, &row_set<6>
+#if NIER_FSR_BENCH
+                                ,
+                                &row_set<7>
+#endif
+    };
     for (std::size_t i = 0; i < kOurRows; ++i) {
         std::uint8_t* ours = g_rows[kOriginalRows + i];
         std::memcpy(ours, base + kRows, kRowSize);

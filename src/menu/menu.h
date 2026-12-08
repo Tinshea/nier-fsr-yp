@@ -11,6 +11,9 @@ namespace menu {
 // Renvoie false, sans rien modifier, si cette version de NAMS n'est pas exactement celle attendue.
 bool install(std::uint8_t* base);
 
+// Ligne « Benchmark » (module de benchmark seulement) : la choisir sur On appelle `open` ; elle se relit sur Off.
+void set_benchmark_action(void (*open)());
+
 // Valeurs des réglages, enregistrées dans <jeu>\nams\_internal\nier_fsr.json, que le launcher YP modifie aussi.
 void refresh();                           // relit le fichier s'il a changé
 void set_store(const std::wstring& path);  // autre fichier (tests) ; avant refresh() ou install()

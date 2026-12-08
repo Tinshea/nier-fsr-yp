@@ -11,6 +11,8 @@
 // user's decision in B0).
 #pragma once
 
+#include <string>
+
 #include "bench/results.h"
 
 namespace bench::controller {
@@ -20,5 +22,25 @@ void on_command(const Command& command);
 // Each Present, after the game state was updated.
 void on_frame(double ms);
 bool running();
+
+// --- for the overlay, on the Present thread -----------------------------------------------------------------------
+
+// Why a run cannot start now (empty: it can).
+std::string start_blocker();
+struct Progress {
+    bool active = false;
+    std::string title;    // the scene
+    std::string segment;  // segment name, or what is happening
+    float fraction = -1;  // of the current segment, < 0 outside segments
+};
+Progress progress();
+// How the last run ended. True once per run.
+struct Outcome {
+    std::string run_id;
+    std::string result;  // results file relative to the benchmark folder (empty: none)
+    std::string code;    // stop code (empty: done)
+    std::string message;
+};
+bool take_outcome(Outcome& out);
 
 }  // namespace bench::controller

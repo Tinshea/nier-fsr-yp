@@ -179,8 +179,19 @@ LRESULT CALLBACK keyboard_hook(int code, WPARAM wparam, LPARAM lparam) {
     if (code == HC_ACTION) {
         const auto* k = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lparam);
         // Physical keys only: ours carry the marker, other software's (and ours) carry the injected flag.
-        if (k->dwExtraInfo != kMarker && !(k->flags & LLKHF_INJECTED) && (wparam == WM_KEYDOWN || wparam == WM_SYSKEYDOWN)) {
-            note_user_input("keyboard");
+        if (k->dwExtraInfo != kMarker && !(k->flags & LLKHF_INJECTED)) {
+            if (wparam == WM_KEYDOWN || wparam == WM_SYSKEYDOWN) {
+                note_user_input("keyboard");
+            }
+            // "Esc: abort" stops the run only: the game must not also open its pause menu.
+            if (k->vkCode == VK_ESCAPE) {
+                const HWND front = GetForegroundWindow();
+                DWORD process = 0;
+                GetWindowThreadProcessId(front, &process);
+                if (process == GetCurrentProcessId()) {
+                    return 1;
+                }
+            }
         }
     }
     return CallNextHookEx(nullptr, code, wparam, lparam);

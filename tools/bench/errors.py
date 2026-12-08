@@ -20,7 +20,7 @@ E_RESULTS_WRITE = "E_RESULTS_WRITE"  # the results file could not be written
 # B2 (controller): stop codes added to SPEC_BENCH.md appendix A.
 E_SCENE_FILE = "E_SCENE_FILE"  # a preset or scene file is missing or invalid
 E_WALK_TIMEOUT = "E_WALK_TIMEOUT"  # walk_to did not reach its target in time
-E_SLOT_CURSOR = "E_SLOT_CURSOR"  # a save was loaded by hand in this game session: restart the game first
+E_SLOT_CURSOR = "E_SLOT_CURSOR"  # the Load Game cursor is unknown: restart the game first
 # Lab mode only: the environment is not ready (doctor, preflight).
 E_PATHS = "E_PATHS"
 E_DISK_SPACE = "E_DISK_SPACE"

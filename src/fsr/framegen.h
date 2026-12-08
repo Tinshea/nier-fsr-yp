@@ -56,6 +56,13 @@ unsigned take_hudless_passed();
 // Avant la présentation : convertit l'image sans interface copiée pendant cette image (voir fsr/hudless.h).
 void submit_hudless(ID3D12CommandQueue* queue);
 
+// Vrai si l'affichage passe par la swap chain de FidelityFX.
+bool has_swap_chain();
+// Surface d'interface (alpha prémultiplié, état lecture pixel et calcul) que FidelityFX compose sur les images
+// calculées comme sur les autres, sans l'interpoler. Pour l'image suivante ; nul : plus de surface. Sous le verrou
+// de present().
+void set_overlay(ID3D12Resource* ui);
+
 // Coupe la génération, attend l'affichage en cours et libère le contexte. La swap chain doit être libérée
 // par son propriétaire avant release_swap_chain().
 void stop();

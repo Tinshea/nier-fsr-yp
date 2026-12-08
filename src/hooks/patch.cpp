@@ -27,7 +27,14 @@ bool write_pointer(void** address, void* value) {
 }  // namespace
 
 bool patch_import(const char* dll, const char* function, void* detour, void** original) {
-    auto* base = reinterpret_cast<unsigned char*>(GetModuleHandleW(nullptr));
+    return patch_module_import(GetModuleHandleW(nullptr), dll, function, detour, original);
+}
+
+bool patch_module_import(void* module, const char* dll, const char* function, void* detour, void** original) {
+    auto* base = static_cast<unsigned char*>(module);
+    if (!base) {
+        return false;
+    }
     const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
     const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
     const IMAGE_DATA_DIRECTORY& directory = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
@@ -47,7 +54,10 @@ bool patch_import(const char* dll, const char* function, void* detour, void** or
         for (; names->u1.AddressOfData != 0; ++names, ++addresses) {
             auto** slot = reinterpret_cast<void**>(&addresses->u1.Function);
             bool match = target != nullptr && *slot == target;
-            if (!match && !IMAGE_SNAP_BY_ORDINAL64(names->u1.Ordinal)) {
+            if (!match && IS_INTRESOURCE(function)) {
+                match = IMAGE_SNAP_BY_ORDINAL64(names->u1.Ordinal) &&
+                        IMAGE_ORDINAL64(names->u1.Ordinal) == reinterpret_cast<ULONG_PTR>(function);
+            } else if (!match && !IMAGE_SNAP_BY_ORDINAL64(names->u1.Ordinal)) {
                 const auto* entry =
                     reinterpret_cast<const IMAGE_IMPORT_BY_NAME*>(base + names->u1.AddressOfData);
                 match = std::strcmp(entry->Name, function) == 0;

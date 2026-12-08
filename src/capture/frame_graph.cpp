@@ -666,6 +666,10 @@ void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT co
     if (region::enabled()) {
         // Taille de la première cible, ou de la profondeur seule.
         UINT width = 0, height = 0, depth_width = 0, depth_height = 0;
+        // Les vues avant le verrou : view_resource le prend aussi, et un shared_mutex repris par le même thread se
+        // bloque dès qu'un autre thread attend pour écrire (jeu figé : FidelityFX créait une vue à ce moment).
+        const void* first_target = count && targets ? view_resource(targets[0]) : nullptr;
+        const void* depth_target = depth ? view_resource(*depth) : nullptr;
         {
             const std::shared_lock lock(g_registry_mutex);
             const auto size = [&](const void* resource, UINT& w, UINT& h) {
@@ -675,11 +679,11 @@ void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT co
                     h = found->second.desc.Height;
                 }
             };
-            if (count && targets) {
-                size(view_resource(targets[0]), width, height);
+            if (first_target) {
+                size(first_target, width, height);
             }
-            if (depth) {
-                size(view_resource(*depth), depth_width, depth_height);
+            if (depth_target) {
+                size(depth_target, depth_width, depth_height);
             }
         }
         if (prepass) {
