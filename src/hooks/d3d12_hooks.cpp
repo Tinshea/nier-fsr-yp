@@ -1,5 +1,7 @@
 #include "hooks/d3d12_hooks.h"
 #if NIER_FSR_BENCH
+#include "bench/controller.h"
+#include "bench/game_state.h"
 #include "bench/metrics.h"
 #endif
 
@@ -355,6 +357,13 @@ void install_d3d12_hooks() {
     const bool device = patch_import("d3d12.dll", "D3D12CreateDevice", reinterpret_cast<void*>(&create_device_hook),
                                      reinterpret_cast<void**>(&g_create_device));
     proxy::set_resized_callback(&capture::on_swap_chain);
+#if NIER_FSR_BENCH
+    bench::metrics::set_frame_observer([](double ms) {
+        bench::game_state::on_present(ms);
+        bench::controller::on_frame(ms);
+    });
+    bench::metrics::set_run_handler(&bench::controller::on_command);
+#endif
     const bool factory = patch_import("dxgi.dll", "CreateDXGIFactory1", reinterpret_cast<void*>(&create_factory_hook),
                                       reinterpret_cast<void**>(&g_create_factory));
     diag::log("hooks : D3D12CreateDevice %s, CreateDXGIFactory1 %s", device ? "ok" : "ABSENT",

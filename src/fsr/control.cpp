@@ -75,6 +75,8 @@ std::atomic<long long> g_last_time{0};
 std::atomic<bool> g_prepared{false};
 std::atomic<unsigned> g_prepasses{0};
 std::atomic<unsigned> g_blooms{0};
+std::atomic<unsigned long long> g_prepass_total{0};  // jamais remis à zéro (benchmark)
+std::atomic<unsigned long long> g_bloom_total{0};
 std::atomic<unsigned> g_captures{0};
 std::atomic<unsigned> g_velocity_runs{0};
 // P4 : tant que ce fichier existe, la vitesse des objets n'est plus envoyée à FSR (comparaison dans un même lancement).
@@ -97,6 +99,7 @@ float elapsed_ms() {
 
 void run(ID3D12GraphicsCommandList* list) {
     ++g_blooms;
+    ++g_bloom_total;
     region::end(list);
     camera::Motion motion;
     if (!camera::recording_motion(motion)) {
@@ -159,6 +162,7 @@ void on_reset(const void* list) {
 
 void on_prepass(const void* list, const void* depth) {
     ++g_prepasses;
+    ++g_prepass_total;
     t_hud = Hud{};
     t_hud.list = list;
     t_scene = Scene{};
@@ -386,6 +390,10 @@ void on_present(ID3D12CommandQueue* queue) {
     // Sans FSR, le jitter ferait trembler l'image : il ne s'active que si FSR vient réellement de tourner.
     jitter::set_enabled(active && ran);
     framegen::set_enabled(menu::frame_generation_enabled() && active && ran);
+}
+
+Totals totals() {
+    return {g_prepass_total.load(), g_bloom_total.load(), g_dispatches.load()};
 }
 
 }  // namespace fsr_control

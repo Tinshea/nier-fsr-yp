@@ -1,0 +1,33 @@
+# Amusement Park, fireworks viewpoint (SPEC_BENCH.md § 7.2). Save: the park access point of the user's playthrough.
+id = "park_fireworks"
+title = "Amusement Park - fireworks"
+save = "park_fireworks.dat"
+# Spawn measured in B2: camera position 3 s after the world appears (it first eases behind 2B).
+expected_spawn = { position = [642.83, 14.83, 385.00], tolerance_m = 8.0 }
+settle_s = 3
+deterministic = true
+
+[[steps]]
+kind = "walk_to"                     # the viewpoint of tools/trial/goto_spot.py
+target = [646.7, 14.3, 375.6]
+final_forward = [0.87, 0.18, -0.46]
+timeout_s = 120
+
+[[steps]]
+kind = "wait"
+seconds = 3
+
+[[steps]]
+kind = "segment"
+name = "fireworks_static"
+duration_s = 30
+warmup_s = 5
+camera = "hold"
+
+[[steps]]
+kind = "segment"
+name = "camera_pan"
+duration_s = 20
+warmup_s = 2
+camera = "path:park_pan.toml"         # imposed paths come in B4
+input_fallback = "mouse 3000 0 22000"

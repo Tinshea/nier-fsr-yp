@@ -24,4 +24,12 @@ void on_targets(ID3D12GraphicsCommandList* list, const D3D12_RESOURCE_DESC& targ
                 const void* resource, bool backbuffer);
 void on_present(ID3D12CommandQueue* queue);
 
+// Totaux depuis le lancement, jamais remis à zéro (benchmark : état du jeu image par image).
+struct Totals {
+    unsigned long long prepasses = 0;   // pré-passes de profondeur vues (une par image de scène 3D)
+    unsigned long long blooms = 0;      // fins de scène reconnues (passage au bloom)
+    unsigned long long dispatches = 0;  // lancements de FSR
+};
+Totals totals();
+
 }  // namespace fsr_control

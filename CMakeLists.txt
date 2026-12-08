@@ -187,8 +187,10 @@ if(NIER_FSR_BENCH)
     target_compile_definitions(nier_fsr_imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
     target_link_libraries(nier_fsr_imgui PUBLIC d3d12 dxgi d3dcompiler)
     target_sources(nier_fsr PRIVATE src/bench/stats.cpp src/bench/json.cpp src/bench/results.cpp
-                   src/bench/gpu_timer.cpp src/bench/system_info.cpp src/bench/metrics.cpp)
-    target_link_libraries(nier_fsr PRIVATE nier_fsr_imgui bcrypt version)
+                   src/bench/gpu_timer.cpp src/bench/system_info.cpp src/bench/metrics.cpp
+                   src/bench/game_state.cpp src/bench/screen.cpp src/bench/toml.cpp src/bench/scene.cpp
+                   src/bench/driver.cpp src/bench/run_safety.cpp src/bench/controller.cpp)
+    target_link_libraries(nier_fsr PRIVATE nier_fsr_imgui bcrypt version shell32 ole32)
     target_compile_definitions(nier_fsr PRIVATE NIER_FSR_BENCH=1)
 
     # Le module de mesure sur une vraie file de la carte graphique, hors jeu (images simulées).
@@ -201,6 +203,18 @@ if(NIER_FSR_BENCH)
     target_compile_definitions(bench_metrics_test PRIVATE NIER_FSR_VERSION="${PROJECT_VERSION}")
     add_test(NAME bench_metrics COMMAND bench_metrics_test)
     set_tests_properties(bench_metrics PROPERTIES RESOURCE_LOCK log)
+
+    # B2 : écrans rejoués sur des images enregistrées en jeu, TOML, scènes, commande run, cycle de sécurité.
+    add_executable(bench_b2_test tests/bench_b2_test.cpp src/bench/screen.cpp src/bench/toml.cpp src/bench/scene.cpp
+                   src/bench/run_safety.cpp src/bench/system_info.cpp src/bench/json.cpp src/bench/results.cpp
+                   src/bench/stats.cpp src/fsr/upscaler.cpp src/fsr/framegen.cpp src/fsr/hudless.cpp src/menu/menu.cpp
+                   src/diag/log.cpp)
+    target_include_directories(bench_b2_test PRIVATE src)
+    target_include_directories(bench_b2_test SYSTEM PRIVATE "${FFX_DIR}/ffx-api/include/ffx_api")
+    target_link_libraries(bench_b2_test PRIVATE d3d12 dxgi d3dcompiler user32 shell32 bcrypt version)
+    target_compile_definitions(bench_b2_test PRIVATE NIER_FSR_VERSION="${PROJECT_VERSION}")
+    add_test(NAME bench_b2 COMMAND bench_b2_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/data/bench_states"
+             "${CMAKE_CURRENT_SOURCE_DIR}/bench")
 
     add_executable(bench_imgui_test tests/bench_imgui_test.cpp)
     target_link_libraries(bench_imgui_test PRIVATE nier_fsr_imgui)

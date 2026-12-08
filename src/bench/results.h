@@ -14,8 +14,10 @@ constexpr int kSchemaVersion = 1;
 
 // --- command file: <plugins>/nier_fsr_bench/command.json --------------------------------------------------------
 
+// {"command": "run", "run_id": "quick_1", "preset": "quick"}: a whole preset (phase B2, controller.h).
 struct Command {
-    enum class Kind { Segment, Abort } kind = Kind::Segment;
+    enum class Kind { Segment, Abort, Run } kind = Kind::Segment;
+    std::string preset;         // Run: a file name in nier_fsr_bench/presets/ (without .toml)
     std::string run_id;         // [A-Za-z0-9_.-], 1 to 64 characters; also the result file name
     std::string scene = "manual";
     std::string name = "segment";

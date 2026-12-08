@@ -77,6 +77,24 @@ bool parse_command(const std::string& text, Command& out, std::string& code, std
         }
         return true;
     }
+    if (kind->string == "run") {
+        out.kind = Command::Kind::Run;
+        for (const auto& [key, value] : root.object) {
+            if (key == "command") {
+            } else if (key == "run_id" || key == "preset") {
+                if (value.type != json::Value::Type::String) {
+                    return bad(code, message, "\"" + key + "\" must be a string");
+                }
+                (key == "run_id" ? out.run_id : out.preset) = value.string;
+            } else {
+                return bad(code, message, "unknown key \"" + key + "\" for run");
+            }
+        }
+        if (!valid_id(out.run_id) || !valid_id(out.preset)) {
+            return bad(code, message, "\"run_id\" and \"preset\" must be 1 to 64 characters among A-Z a-z 0-9 _ - .");
+        }
+        return true;
+    }
     if (kind->string != "segment") {
         return bad(code, message, "unknown command \"" + kind->string + "\"");
     }

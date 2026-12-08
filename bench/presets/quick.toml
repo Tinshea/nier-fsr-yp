@@ -1,0 +1,4 @@
+# Quick preset (SPEC_BENCH.md § 12): one scene, a static and a moving segment, about 3 minutes.
+id = "quick"
+title = "Quick"
+scenes = ["park_fireworks"]

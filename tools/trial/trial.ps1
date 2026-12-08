@@ -27,12 +27,13 @@ $set = 'C:\Program Files (x86)\Steam\steamapps\common\NieRAutomata\nams\_interna
 $setExisted = Test-Path -LiteralPath $set
 $setBefore = if ($setExisted) { [IO.File]::ReadAllText($set) } else { $null }
 $utf8 = New-Object Text.UTF8Encoding($false)
-$saves = 'C:\Users\malek\OneDrive\Documents\My Games\NieR_Automata'
+# Dossier des sauvegardes : le dossier Documents connu de Windows (il suit OneDrive), comme tools/bench/paths.py.
+$saves = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'My Games\NieR_Automata'
 $savesBak = "D:\Projet\nier-fsr-yp\backup\saves-$stamp"
 Copy-Item -LiteralPath $saves -Destination $savesBak -Recurse
 if ($setExisted) { Copy-Item -LiteralPath $set -Destination "D:\Projet\nier-fsr-yp\backup\settings-$stamp.json" }
 $still = $null  # fin de la période à l'arrêt, d'où viennent les mesures
-$py = 'C:\Users\malek\AppData\Local\Programs\Python\Python312\python.exe'
+$py = (Get-Command python -ErrorAction Stop).Source
 $g = 'D:\Projet\nier-fsr-yp\tools\gamectl.py'
 try {
     $text = [IO.File]::ReadAllText($toml)
