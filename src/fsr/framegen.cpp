@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <string>
 #include <mutex>
 #include <vector>
 
@@ -199,6 +200,21 @@ bool create_context(UINT render_width, UINT render_height, UINT width, UINT heig
     }
     diag::log("génération d'images : contexte %ux%u (scène %ux%u), travail %s", width, height, render_width,
               render_height, g_async ? "asynchrone" : "synchrone");
+    if (g_ffx.Query) {
+        FfxApiEffectMemoryUsage generation{};
+        ffxQueryDescFrameGenerationGetGPUMemoryUsage memory{};
+        memory.header.type = FFX_API_QUERY_DESC_TYPE_FRAMEGENERATION_GPU_MEMORY_USAGE;
+        memory.gpuMemoryUsageFrameGeneration = &generation;
+        const bool got = g_ffx.Query(&g_context, &memory.header) == FFX_API_RETURN_OK;
+        FfxApiEffectMemoryUsage chain{};
+        ffxQueryFrameGenerationSwapChainGetGPUMemoryUsageDX12 swap{};
+        swap.header.type = FFX_API_QUERY_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_GPU_MEMORY_USAGE_DX12;
+        swap.gpuMemoryUsageFrameGenerationSwapchain = &chain;
+        const bool got_swap = g_swap_context && g_ffx.Query(&g_swap_context, &swap.header) == FFX_API_RETURN_OK;
+        diag::log("génération d'images : mémoire vidéo %s Mo (contexte), %s Mo (swap chain)",
+                  got ? std::to_string(generation.totalUsageInBytes / 1048576).c_str() : "?",
+                  got_swap ? std::to_string(chain.totalUsageInBytes / 1048576).c_str() : "?");
+    }
     if (hudless_wanted_here) {
         const bool made = hudless::create(g_device, width, height, g_async ? 2 : 1);
         diag::log("P5 : image sans interface %ux%u R8G8B8A8 (copie R11G11B10F, conversion à la présentation) : %s",

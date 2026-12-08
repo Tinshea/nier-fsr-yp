@@ -356,6 +356,16 @@ bool create_sized(Sized& current, Sized& retired, UINT width, UINT height, UINT 
         return fail("création du contexte FSR", code);
     }
     current = sized;
+    if (g_ffx.Query) {
+        FfxApiEffectMemoryUsage usage{};
+        ffxQueryDescUpscaleGetGPUMemoryUsage memory{};
+        memory.header.type = FFX_API_QUERY_DESC_TYPE_UPSCALE_GPU_MEMORY_USAGE;
+        memory.gpuMemoryUsageUpscaler = &usage;
+        if (g_ffx.Query(&current.context, &memory.header) == FFX_API_RETURN_OK) {
+            diag::log("FSR : mémoire vidéo du contexte %.1f Mo (dont %.1f Mo partageables)",
+                      usage.totalUsageInBytes / 1048576.0, usage.aliasableUsageInBytes / 1048576.0);
+        }
+    }
     g_debug_refused = false;
     g_reactive_refused = false;
     if ((create.flags & FFX_UPSCALE_ENABLE_DEBUG_CHECKING) != 0) {
