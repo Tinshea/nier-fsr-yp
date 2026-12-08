@@ -87,6 +87,22 @@ Resistance Camp, 2560x1440, standing still, frame generation off. FPS over 10 se
 - The reactive mask adds **0.06 to 0.08 ms** to FSR 3.1 Quality (camp and fireworks viewpoint).
 - Run-to-run noise of the built-in benchmark is under 1 FPS on the average ([`notes/benchmark.md`](notes/benchmark.md)).
 
+### Final measurements (P6)
+
+Amusement park, 2560x1440, render scale 1.0, object velocity on, one run per line. FPS are frames **rendered by the game**; with frame generation each one is followed by a generated frame, so the screen shows about twice as many. Details and limits in [`notes/p6_mesures.md`](notes/p6_mesures.md).
+
+| Mode | FSR 4 + FG | FSR 3.1 + FG | FSR cost (4 / 3.1) |
+|---|---|---|---|
+| Native AA | 78 | 85 | 3.1 / 2.0 ms |
+| Quality | 92 | 105 | 2.6 / 1.2 ms |
+| Balanced | 93 | 113 | 2.7 / 1.0 ms |
+| Performance | 98 | 113 | 2.5 / 0.9 ms |
+| Ultra Performance | 99 | 124 | 2.6 / 0.7 ms |
+| Quality, no FG | 108 | 133 | 2.4 / 1.0 ms |
+
+- Frame generation costs about 14 % of rendered frames and doubles displayed frames (about 185 with FSR 4 Quality, 210 with FSR 3.1 Quality).
+- FSR 4 has a fixed cost of about 2.5 ms, so lower modes gain little; FSR 3.1 Quality + FG is the smoothest measured setting (1 % low 91 FPS, no stutter).
+
 ---
 
 ## How it works
@@ -128,7 +144,7 @@ Work is organised in phases, each ending with a build, the tests, an in-game tri
 | **P3** | Reactive mask for transparent effects | Done, with open points: the mask is generated and costs 0.06 to 0.08 ms; on fireworks the bright area is about 12 % smaller and 25 % sharper with it, no visible difference by eye; AMD's checker reports no warning with it (FSR 3.1 Quality, park); FSR 4 accepts the mask at no measurable cost but no effect could be shown with it; smoke and frame generation not tried, [`notes/p3_bilan.md`](notes/p3_bilan.md) |
 | **P4** | Motion vectors for objects, not only the camera | Done, with open points, [`notes/p4_bilan.md`](notes/p4_bilan.md): FSR receives the game's object velocity (corrected: sign kept, no threshold, no stretching) on every frame and the game's own motion blur is switched off; the image is intact and shows no motion blur; no gain was measurable in captures, but in play 2B no longer smears when running or attacking; the game's `Blur` option is forced in memory at launch (`game.bin+0x14222a0`, nothing written to disk); **on by default** |
 | **P5** | UI-free image for frame generation | Working, with open points, [`notes/p5_bilan.md`](notes/p5_bilan.md): the game's UI is copied before its first draw and converted to R8G8B8A8 (the only format FidelityFX accepts), passed to frame generation every frame; no checker warning, Alt+Tab 6/6, about +0.4 ms. Async frame generation measured (about 2 % slower, so synchronous stays); frame pacing advice written. No visible gain shown yet (the HUD is hidden in the test save); windowed/fullscreen switching (Alt+Enter x2) works, about 0.2 s hitch each time. Behind `nier_fsr_p5.flag` |
-| P6 | Final audit against AMD's checklist | Not started |
+| **P6** | Final audit against AMD's checklist | In progress: final per-mode measurements done, [`notes/p6_mesures.md`](notes/p6_mesures.md); diagnostic flag clean-up left |
 
 ### Honest status notes
 
