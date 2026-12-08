@@ -93,12 +93,17 @@ int main(int argc, char** argv) {
     ComPtr<ID3D12PipelineState> pipeline;
     CHECK(SUCCEEDED(device->CreateGraphicsPipelineState(&state, IID_PPV_ARGS(&pipeline))));
 
-    // Vertex shader du masque d'ombres : précompilé en DXIL pour les ratios prévus, refusé pour les autres.
+    // Vertex shader du masque d'ombres : précompilé dans les deux formats pour les ratios prévus, refusé pour les autres.
     std::vector<uint8_t> shadow;
-    CHECK(patch::compile_shadow_mask_vertex(2.0f, shadow));
-    CHECK(shadow.size() > 100 && std::memcmp(shadow.data(), "DXBC", 4) == 0);
-    CHECK(std::search(shadow.begin(), shadow.end(), "DXIL", "DXIL" + 4) != shadow.end());
-    CHECK(!patch::compile_shadow_mask_vertex(2.5f, shadow));
+    for (const float ratio : {1.5f, 1.7f, 2.0f, 3.0f}) {
+        for (const bool dxil : {true, false}) {
+            CHECK(patch::compile_shadow_mask_vertex(ratio, dxil, shadow));
+            CHECK(shadow.size() > 100 && std::memcmp(shadow.data(), "DXBC", 4) == 0);
+            CHECK((std::search(shadow.begin(), shadow.end(), "DXIL", "DXIL" + 4) != shadow.end()) == dxil);
+        }
+    }
+    CHECK(!patch::compile_shadow_mask_vertex(2.5f, true, shadow));
+    CHECK(!patch::compile_shadow_mask_vertex(2.5f, false, shadow));
 
     // Refus propres : pas du DXBC, ou rien à retoucher.
     CHECK(!patch::scale_input_uv("pas un shader", 13, 0.5f, {}, out));

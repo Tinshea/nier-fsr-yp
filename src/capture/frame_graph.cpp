@@ -945,11 +945,16 @@ HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_G
                                                REFIID riid, void** pipeline) {
     const HRESULT result = ORIGINAL(CreatePipelineFn, slot::kDeviceCreateGraphicsPipelineState)(self, desc, riid,
                                                                                                pipeline);
-    if (SUCCEEDED(result) && region::enabled() && desc && pipeline && *pipeline && desc->VS.pShaderBytecode &&
-        shader_patch::fingerprint(desc->VS.pShaderBytecode, desc->VS.BytecodeLength) == 0xc23e3f4c4e25a4daull) {
-        // Masque d'ombres : le vertex shader porte les deux jeux de coordonnées.
+    const uint64_t vertex_print =
+        SUCCEEDED(result) && region::enabled() && desc && pipeline && *pipeline && desc->VS.pShaderBytecode
+            ? shader_patch::fingerprint(desc->VS.pShaderBytecode, desc->VS.BytecodeLength)
+            : 0;
+    if (vertex_print == 0xc23e3f4c4e25a4daull || vertex_print == 0x7e916fd68d5fe90bull) {
+        // Masque d'ombres : le vertex shader porte les deux jeux de coordonnées. Deux formes selon le lieu.
+        const bool dxil = vertex_print == 0xc23e3f4c4e25a4daull;
+        const char* form = dxil ? "DXIL" : "SM 5";
         std::vector<uint8_t> vertex;
-        if (shader_patch::compile_shadow_mask_vertex(region::ratio(), vertex)) {
+        if (shader_patch::compile_shadow_mask_vertex(region::ratio(), dxil, vertex)) {
             D3D12_GRAPHICS_PIPELINE_STATE_DESC replaced = *desc;
             replaced.VS = {vertex.data(), vertex.size()};
             ID3D12PipelineState* variant = nullptr;
@@ -958,9 +963,9 @@ HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_G
             if (SUCCEEDED(made)) {
                 static_cast<ID3D12PipelineState*>(*pipeline)->AddRef();
                 list_state::set_region_variant(static_cast<ID3D12PipelineState*>(*pipeline), variant);
-                diag::log("P2 : masque d'ombres : version pour la zone réduite prête");
+                diag::log("P2 : masque d'ombres (%s) : version pour la zone réduite prête", form);
             } else {
-                diag::log("P2 : masque d'ombres : version pour la zone réduite refusée (0x%08x)",
+                diag::log("P2 : masque d'ombres (%s) : version pour la zone réduite refusée (0x%08x)", form,
                           static_cast<unsigned>(made));
             }
         } else {

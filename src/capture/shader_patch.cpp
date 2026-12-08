@@ -446,11 +446,11 @@ bool scale_input_uv(const void* code, size_t size, float scale, const std::set<u
     return true;
 }
 
-bool compile_shadow_mask_vertex(float ratio, std::vector<uint8_t>& out) {
-    // Versions DXIL précompilées (tools/dxbc/make_shadow_vs.py) : le pixel shader du jeu est en DXIL, et D3D12
-    // refuse de lui associer un vertex shader en modèle 5.
+bool compile_shadow_mask_vertex(float ratio, bool dxil, std::vector<uint8_t>& out) {
+    // Versions précompilées (tools/dxbc/make_shadow_vs.py) dans le format du shader du jeu : D3D12 refuse de mélanger
+    // un vertex shader en modèle 5 et un pixel shader en DXIL.
     for (const auto& entry : kShadowVs) {
-        if (std::fabs(entry.ratio - ratio) < 0.005f) {
+        if (entry.dxil == dxil && std::fabs(entry.ratio - ratio) < 0.005f) {
             out.assign(entry.code, entry.code + entry.size);
             return true;
         }

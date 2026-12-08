@@ -35,8 +35,9 @@ bool neutral_camera_velocity(const void* code, size_t size, std::vector<uint8_t>
 // ressort telle quelle.
 bool disable_motion_blur(const void* code, size_t size, std::vector<uint8_t>& out);
 
-// Vertex shader du masque d'ombres (`c23e3f4c4e25a4da`, DXIL) refait : mêmes sorties, mais le TEXCOORD0 lu pour la
-// profondeur est divisé par `ratio` ; le rayon de vue (TEXCOORD1) ne l'est pas. Faux si ce ratio n'est pas précompilé.
-bool compile_shadow_mask_vertex(float ratio, std::vector<uint8_t>& out);
+// Vertex shader du masque d'ombres refait : mêmes sorties, mais le TEXCOORD0 lu pour la profondeur est divisé par
+// `ratio` ; le rayon de vue (TEXCOORD1) ne l'est pas. Le jeu en a deux formes selon le lieu, `c23e3f4c4e25a4da` (DXIL)
+// et `7e916fd68d5fe90b` (SM 5) : `dxil` choisit le format. Faux si ce ratio n'est pas précompilé.
+bool compile_shadow_mask_vertex(float ratio, bool dxil, std::vector<uint8_t>& out);
 
 }  // namespace capture::shader_patch
