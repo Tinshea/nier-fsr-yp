@@ -124,7 +124,7 @@ FSR cannot guess where transparent effects are: particles and smoke write neithe
 2. **copies the scene** at that moment into a plugin texture;
 3. asks FidelityFX to **generate the mask** (`ffxDispatchDescUpscaleGenerateReactiveMask`, with the values from AMD's sample) from that copy and the full scene, and hands it to FSR.
 
-It is enabled by a `nier_fsr_p3.flag` file next to the plugin, present at game launch.
+It is controlled by the **FSR Reactive Mask** setting (Auto: on with FSR 3.1, off with FSR 4).
 
 ### Where FSR runs
 
@@ -143,7 +143,7 @@ Work is organised in phases, each ending with a build, the tests, an in-game tri
 | **P2** | Reduced render region, FSR upscales it | Done, with open points, [`notes/p2_bilan.md`](notes/p2_bilan.md) |
 | **P3** | Reactive mask for transparent effects | Done, with open points: the mask is generated and costs 0.06 to 0.08 ms; on fireworks the bright area is about 12 % smaller and 25 % sharper with it, no visible difference by eye; AMD's checker reports no warning with it (FSR 3.1 Quality, park); FSR 4 accepts the mask at no measurable cost but no effect could be shown with it; smoke and frame generation not tried, [`notes/p3_bilan.md`](notes/p3_bilan.md) |
 | **P4** | Motion vectors for objects, not only the camera | Done, with open points, [`notes/p4_bilan.md`](notes/p4_bilan.md): FSR receives the game's object velocity (corrected: sign kept, no threshold, no stretching) on every frame and the game's own motion blur is switched off; the image is intact and shows no motion blur; no gain was measurable in captures, but in play 2B no longer smears when running or attacking; the game's `Blur` option is forced in memory at launch (`game.bin+0x14222a0`, nothing written to disk); **on by default** |
-| **P5** | UI-free image for frame generation | Working, with open points, [`notes/p5_bilan.md`](notes/p5_bilan.md): the game's UI is copied before its first draw and converted to R8G8B8A8 (the only format FidelityFX accepts), passed to frame generation every frame; no checker warning, Alt+Tab 6/6, about +0.4 ms. Async frame generation measured (about 2 % slower, so synchronous stays); frame pacing advice written. No visible gain shown yet (the HUD is hidden in the test save); windowed/fullscreen switching (Alt+Enter x2) works, about 0.2 s hitch each time. Behind `nier_fsr_p5.flag` |
+| **P5** | UI-free image for frame generation | Working, with open points, [`notes/p5_bilan.md`](notes/p5_bilan.md): the game's UI is copied before its first draw and converted to R8G8B8A8 (the only format FidelityFX accepts), passed to frame generation every frame; no checker warning, Alt+Tab 6/6, about +0.4 ms. Async frame generation measured (about 2 % slower, so synchronous stays); frame pacing advice written. No visible gain shown yet (the HUD is hidden in the test save); windowed/fullscreen switching (Alt+Enter x2) works, about 0.2 s hitch each time. On by default (`nier_fsr_p5_off.flag` turns it off for comparisons) |
 | **P6** | Final audit against AMD's checklist | Done, [`notes/conformite_amd.md`](notes/conformite_amd.md) and [`notes/p6_mesures.md`](notes/p6_mesures.md): per-mode measurements, video memory logged (about 200 MB for FSR, 214 MB for frame generation at 1440p), obsolete test flags removed, AMD shutdown order fixed, live FSR version switch and render scale 0.75 checked in game. Combat, smoke and cutscenes not tested |
 
 ### Honest status notes
