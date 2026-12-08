@@ -1,6 +1,7 @@
-﻿param([string]$Name, [string]$Scale = '0.6667', [string]$Fsr4 = 'true', [int]$Sharp = 2, [string]$Fg = 'false', [switch]$AltTab, [switch]$Move, [switch]$Views, [switch]$Inventory, [switch]$Menu, [switch]$P5, [switch]$P5Async, [string]$P5Format = '', [switch]$P4, [switch]$Run, [switch]$Bench, [string]$Region = '', [string]$Skip = '', [string]$Mode = '', [switch]$Check, [switch]$Passtime, [switch]$P3, [int]$Slot = 0, [string]$Script = '', [switch]$Park, [switch]$Toggle, [switch]$Strafe, [switch]$BlurOff)
+﻿param([string]$Name, [string]$SwitchTo = '', [string]$Scale = '0.6667', [string]$Fsr4 = 'true', [int]$Sharp = 2, [string]$Fg = 'false', [switch]$AltTab, [switch]$Move, [switch]$Views, [switch]$Inventory, [switch]$Menu, [switch]$P5, [switch]$P5Async, [string]$P5Format = '', [switch]$P4, [switch]$Run, [switch]$Bench, [string]$Region = '', [string]$Skip = '', [string]$Mode = '', [switch]$Check, [switch]$Passtime, [switch]$P3, [int]$Slot = 0, [string]$Script = '', [switch]$Park, [switch]$Toggle, [switch]$Strafe, [switch]$BlurOff)
 # Lance le jeu, charge la partie (camp de la Résistance), capture (et relève des images), puis ferme et restaure.
 # Les sauvegardes sont copiées avant et comparées après. Mesures et journal : out\<Name>.txt et .log.
+# -SwitchTo 3.1|4 : version de FSR changée en cours de partie.
 # -Views : captures des vues de débogage d'AMD (fichiers drapeaux), une par une.
 # -Bench : benchmark en trois segments (arrêt 20 s, rotation, course) ; résumé comparé aux passages précédents.
 # -Region : retiré (la zone de rendu suit -Mode).
@@ -109,6 +110,15 @@ try {
             }
         }
         Remove-Item -LiteralPath $pause -ErrorAction SilentlyContinue
+    }
+    # -SwitchTo 3.1|4 : version de FSR changée en cours de partie dans nier_fsr.json (effet immédiat attendu).
+    if ($SwitchTo) {
+        & $py $g "focus; sleep 2000; shot $S/$($Name)_avant_bascule.png full"
+        $now = [IO.File]::ReadAllText($set)
+        [IO.File]::WriteAllText($set, ($now -replace '"upscaler": "[^"]*"', "`"upscaler`": `"$SwitchTo`""), $utf8)
+        "version de FSR passée à $SwitchTo en cours de partie"
+        Start-Sleep 15
+        & $py $g "focus; shot $S/$($Name)_apres_bascule.png full"
     }
     if ($Script) { & $py $g ("focus; " + $Script.Replace('{S}', $S).Replace('{N}', $Name)) }
     if ($Views) {
