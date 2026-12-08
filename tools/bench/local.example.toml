@@ -1,0 +1,8 @@
+# Copy to tools/bench/local.toml (ignored by git) only if detection fails: `nierbench.py doctor` says which
+# path was not found. Every key is optional; an empty value means "detect".
+[paths]
+steam = ""        # Steam folder; detected from the registry
+game = ""         # ...\steamapps\common\NieRAutomata; detected from the Steam libraries
+saves = ""        # ...\Documents\My Games\NieR_Automata; detected from the Documents known folder (OneDrive aware)
+launcher = ""     # YoRHa Protocol Launcher folder (contains assets\bins\NAMS.exe); detected from the desktop shortcut
+backup_root = ""  # where run backups go, outside the repository; default %LOCALAPPDATA%\nier-fsr-yp\bench

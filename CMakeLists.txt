@@ -164,3 +164,39 @@ add_executable(jitter_ffx_test tests/jitter_ffx_test.cpp src/fsr/jitter.cpp)
 target_include_directories(jitter_ffx_test PRIVATE src)
 target_include_directories(jitter_ffx_test SYSTEM PRIVATE "${FFX_DIR}/ffx-api/include/ffx_api")
 add_test(NAME jitter_ffx COMMAND jitter_ffx_test "${FFX_DIR}/PrebuiltSignedDLL/amd_fidelityfx_dx12.dll")
+
+# Benchmark intégré au jeu (SPEC_BENCH.md). Désactivé par défaut tant que la phase B1 n'est pas validée.
+# Dépendances : python -I tools/fetch_bench_deps.py (Dear ImGui et la police Noto Sans).
+option(NIER_FSR_BENCH "Module de benchmark dans nier_fsr.dll" OFF)
+if(NIER_FSR_BENCH)
+    set(IMGUI_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui")
+    set(NOTO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/noto-sans")
+    if(NOT EXISTS "${IMGUI_DIR}/imgui.h" OR NOT EXISTS "${NOTO_DIR}/NotoSans-Regular.ttf")
+        message(FATAL_ERROR "Dépendances du benchmark absentes : python -I tools/fetch_bench_deps.py")
+    endif()
+    add_library(nier_fsr_imgui STATIC
+        "${IMGUI_DIR}/imgui.cpp"
+        "${IMGUI_DIR}/imgui_draw.cpp"
+        "${IMGUI_DIR}/imgui_tables.cpp"
+        "${IMGUI_DIR}/imgui_widgets.cpp"
+        "${IMGUI_DIR}/backends/imgui_impl_dx12.cpp"
+        "${IMGUI_DIR}/backends/imgui_impl_win32.cpp")
+    target_include_directories(nier_fsr_imgui SYSTEM PUBLIC "${IMGUI_DIR}" "${IMGUI_DIR}/backends")
+    # Code tiers : pas de /W4 ni d'avertissements à corriger.
+    target_compile_options(nier_fsr_imgui PRIVATE /W0)
+    target_compile_definitions(nier_fsr_imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
+    target_link_libraries(nier_fsr_imgui PUBLIC d3d12 dxgi d3dcompiler)
+    target_link_libraries(nier_fsr PRIVATE nier_fsr_imgui)
+    target_compile_definitions(nier_fsr PRIVATE NIER_FSR_BENCH=1)
+
+    add_executable(bench_imgui_test tests/bench_imgui_test.cpp)
+    target_link_libraries(bench_imgui_test PRIVATE nier_fsr_imgui)
+    add_test(NAME bench_imgui COMMAND bench_imgui_test "${NOTO_DIR}/NotoSans-Regular.ttf")
+endif()
+
+# Mode labo du benchmark (tools/bench) : tests Python sur un faux dossier de sauvegardes.
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME bench_lab COMMAND "${Python3_EXECUTABLE}" -I -m unittest discover
+             -s "${CMAKE_CURRENT_SOURCE_DIR}/tools/bench/tests" -t "${CMAKE_CURRENT_SOURCE_DIR}/tools/bench/tests")
+endif()

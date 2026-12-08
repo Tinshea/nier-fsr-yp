@@ -1,0 +1,6 @@
+# PresentMon (Intel, MIT licence), pinned. The lab tool downloads this exact file into tools/bench/presentmon/
+# and refuses it if the SHA-256 differs. Hash: the "digest" of the asset in the GitHub release.
+version = "2.6.1"
+file = "PresentMon-2.6.1-x64.exe"
+url = "https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/PresentMon-2.6.1-x64.exe"
+sha256 = "809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a"
