@@ -79,6 +79,7 @@ std::atomic<unsigned long long> g_prepass_total{0};  // jamais remis à zéro (b
 std::atomic<unsigned long long> g_bloom_total{0};
 std::atomic<unsigned> g_captures{0};
 std::atomic<unsigned> g_velocity_runs{0};
+std::atomic<unsigned> g_blind{0};  // lancements sans la caméra de l'image (filet de sécurité)
 // P4 : tant que ce fichier existe, la vitesse des objets n'est plus envoyée à FSR (comparaison dans un même lancement).
 diag::Flag g_p4_pause{L"nier_fsr_p4_pause.flag"};
 
@@ -101,8 +102,19 @@ void run(ID3D12GraphicsCommandList* list) {
     ++g_blooms;
     ++g_bloom_total;
     region::end(list);
+    // La zone réduite doit toujours être agrandie, sinon l'écran n'en montre que le coin. Certaines scènes (Ruines
+    // après un saut de phase) ne lient pas la caméra pendant la pré-passe : on lance alors FSR avec la dernière
+    // caméra connue, déclarée discontinue (FSR repart de zéro, aucune image générée).
+    static camera::Motion s_known{{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, 0.1f, 10000.0f, 0.9f,
+                                  {0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, false};
     camera::Motion motion;
-    if (!camera::recording_motion(motion)) {
+    if (camera::recording_motion(motion)) {
+        s_known = motion;
+    } else if (region::enabled()) {
+        motion = s_known;
+        motion.continuous = false;
+        ++g_blind;
+    } else {
         return;
     }
     // Trajet : position et direction de la caméra, une ligne par seconde, pour relire où le joueur est passé.
@@ -335,6 +347,9 @@ void on_present(ID3D12CommandQueue* queue) {
         diag::log("FSR : sur %u images, pré-passe vue %u fois, bloom reconnu %u fois, lancé %u fois", presents,
                   g_prepasses.exchange(0), g_blooms.exchange(0), launched);
         presents = launched = 0;
+        if (const unsigned blind = g_blind.exchange(0)) {
+            diag::log("FSR : %u lancements sans la caméra de l'image (agrandissement seul, sans cumul)", blind);
+        }
         if (menu::object_velocity_enabled()) {
             diag::log("P4 : sur 1500 images, vitesse des objets du jeu envoyée à FSR %u fois", g_velocity_runs.exchange(0));
         }
