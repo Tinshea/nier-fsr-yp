@@ -65,6 +65,7 @@ std::atomic<const void*> g_main_depth{nullptr};  // profondeur de la pré-passe 
 thread_local const void* t_prepass_list = nullptr;
 // Lecture de la caméra pendant la pré-passe : tentatives, mémoire introuvable, contenu refusé.
 std::atomic<unsigned> g_camera_reads{0};
+std::atomic<unsigned> g_camera_at_dispatch{0};  // dont : lue au dispatch, jamais rebranchée pendant la pré-passe
 std::atomic<unsigned> g_camera_unreadable{0};
 std::atomic<unsigned> g_camera_rejected{0};
 // Aucune pré-passe reconnue sur toute une période : on note ce que le jeu branche avec une profondeur.
@@ -370,9 +371,29 @@ void STDMETHODCALLTYPE draw_indexed_hook(ID3D12GraphicsCommandList* self, UINT a
     ORIGINAL(DrawIndexedFn, slot::kListDrawIndexedInstanced)(self, a, b, c, d, e);
 }
 
+// Le moteur peut brancher la caméra avant les cibles de la pré-passe et ne pas la rebrancher ensuite (liste reprise,
+// scènes chargées) : au calcul lui-même, on relit le paramètre 0 réellement branché.
+void read_camera_at_dispatch(ID3D12GraphicsCommandList* self) {
+    D3D12_GPU_VIRTUAL_ADDRESS address = 0;
+    list_state::for_each_root(self, list_state::kCompute, [&](const list_state::Param& param) {
+        if (param.root == 0 && param.kind == list_state::Kind::Cbv) {
+            address = param.value;
+        }
+    });
+    unsigned char bytes[sizeof(camera::Block)];
+    camera::Block block;
+    if (address && constants::read(address, bytes, sizeof(bytes)) && camera::parse(bytes, sizeof(bytes), block)) {
+        camera::submit(block);
+        ++g_camera_at_dispatch;
+    }
+}
+
 void STDMETHODCALLTYPE dispatch_hook(ID3D12GraphicsCommandList* self, UINT x, UINT y, UINT z) {
     if (inventory::skipped(list_state::current_pipeline(self))) {
         return;
+    }
+    if (t_prepass_list == self && !list_state::ours_active()) {
+        read_camera_at_dispatch(self);
     }
     if (recording()) {
         with_list(self, [](ListLog& list) { ++list.dispatches; });
@@ -1108,9 +1129,10 @@ void report_camera(bool known) {
     found += known ? 1 : 0;
     if (++frames == 1500) {
         const unsigned reads = g_camera_reads.exchange(0);
-        diag::log("caméra : connue sur %u images sur %u (lectures %u, mémoire introuvable %u, contenu refusé %u)",
-                  found, frames, reads, g_camera_unreadable.exchange(0),
-                  g_camera_rejected.exchange(0));
+        diag::log("caméra : connue sur %u images sur %u (lectures %u, mémoire introuvable %u, contenu refusé %u, "
+                  "lues au calcul %u)",
+                  found, frames, reads, g_camera_unreadable.exchange(0), g_camera_rejected.exchange(0),
+                  g_camera_at_dispatch.exchange(0));
         frames = found = 0;
         report_search(reads == 0);
     }
