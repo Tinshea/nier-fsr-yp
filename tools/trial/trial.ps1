@@ -1,4 +1,4 @@
-﻿param([string]$Name, [string]$SwitchTo = '', [string]$Scale = '0.6667', [string]$Fsr4 = 'true', [int]$Sharp = 2, [string]$Fg = 'false', [switch]$AltTab, [switch]$Move, [switch]$Views, [switch]$Inventory, [switch]$Menu, [switch]$P5, [switch]$P5Async, [string]$P5Format = '', [switch]$P4, [switch]$Run, [switch]$Bench, [string]$Region = '', [string]$Skip = '', [string]$Mode = '', [switch]$Check, [switch]$Passtime, [switch]$P3, [int]$Slot = 0, [string]$Script = '', [switch]$Park, [switch]$Toggle, [switch]$Strafe, [switch]$BlurOff)
+﻿param([string]$Name, [string]$SwitchTo = '', [string]$Scale = '0.6667', [string]$Fsr4 = 'true', [int]$Sharp = 2, [string]$Fg = 'false', [switch]$AltTab, [switch]$Move, [switch]$Views, [switch]$Inventory, [switch]$Menu, [switch]$P5, [switch]$P5Async, [string]$P5Format = '', [switch]$P4, [switch]$Run, [switch]$Bench, [string]$Region = '', [string]$Skip = '', [string]$Mode = '', [switch]$Check, [switch]$Passtime, [switch]$P3, [int]$Slot = 0, [string]$Script = '', [switch]$Park, [switch]$Toggle, [switch]$Strafe, [switch]$BlurOff, [int]$Segment = 0, [switch]$Cost)
 # Lance le jeu, charge la partie (camp de la Résistance), capture (et relève des images), puis ferme et restaure.
 # Les sauvegardes sont copiées avant et comparées après. Mesures et journal : out\<Name>.txt et .log.
 # -SwitchTo 3.1|4 : version de FSR changée en cours de partie.
@@ -9,6 +9,10 @@
 # -Skip "a;b c;d" : recherche de cause P2 (avec -Region) : ignore tour à tour des groupes de shaders (débuts d'empreinte) et mesure la luminance des quatre quarts d'écran.
 # -Passtime : comme -Inventory, avec le temps GPU par passe (nier_fsr_passtime_N.txt, dans out\<Name>\).
 # -Inventory : inventaire des passes à l'arrêt, après rotation et en courant ; fichiers dans out\<Name>\.
+# -Segment n : benchmark B1 : un segment de n s (plus 10 s de mise en route) lancé par nier_fsr_bench\command.json, après la
+#   fin du plafond à 60 FPS détectée par le plugin ; résultat dans out\<Name>.results.json (DLL avec le module de benchmark).
+# -Cost : coût du module de benchmark au repos : 30 s à l'arrêt mesurées par diag/bench (présent dans toutes les DLL), après
+#   la fin du plafond à 60 FPS lue dans le journal ; out\<Name>.bench.csv, à comparer entre la DLL avec et sans le module.
 # -Menu : inventaire des passes en jeu, puis avec le menu pause ouvert (touche Échap, refermé ensuite), pour repérer l'interface (P5).
 if (Get-Process NAMS -ErrorAction SilentlyContinue) { "JEU OUVERT : arrêt"; exit 1 }
 $S = Join-Path $PSScriptRoot "out"; New-Item -ItemType Directory -Force $S | Out-Null
@@ -70,6 +74,32 @@ try {
     # Actions libres de gamectl (touches, attentes, captures) après le chargement : $S est le dossier des sorties.
     # -Park : marche du point d'accès jusqu'au point de vue des feux d'artifice (boucle fermée sur le journal).
     if ($Park) { & $py -I "$PSScriptRoot\goto_spot.py" $plug "$S/$($Name)_spot.png"; if ($LASTEXITCODE) { "marche interrompue"; return } }
+    if ($Segment) {
+        $bdir = "$plug\nier_fsr_bench"; New-Item -ItemType Directory -Force $bdir | Out-Null
+        Remove-Item -LiteralPath "$bdir\status.json" -ErrorAction SilentlyContinue
+        $cmd = "{`"command`": `"segment`", `"run_id`": `"$Name`", `"scene`": `"park_fireworks`", `"name`": `"fireworks_static`", `"duration_s`": $Segment, `"warmup_s`": 10, `"wait_uncapped`": true, `"uncap_timeout_s`": 240}"
+        [IO.File]::WriteAllText("$bdir\command.json", $cmd, $utf8)
+        $deadline = (Get-Date).AddSeconds($Segment + 10 + 300); $state = ''; $st = $null
+        while ((Get-Date) -lt $deadline) {
+            Start-Sleep 2
+            if (-not (Get-Process NAMS -ErrorAction SilentlyContinue)) { "JEU FERMÉ pendant le segment"; break }
+            try { $st = Get-Content -LiteralPath "$bdir\status.json" -Raw -Encoding UTF8 | ConvertFrom-Json } catch { continue }
+            if ($st.state -eq 'error' -or ($st.run_id -eq $Name -and $st.state -in 'done', 'aborted')) { $state = $st.state; break }
+        }
+        "segment : état '$state' $($st.code) $($st.message)"
+        if ($state -eq 'done') { Copy-Item -LiteralPath "$bdir\$($st.result)" -Destination "$S\$Name.results.json" -Force }
+    }
+    if ($Cost) {
+        # Fin du plafond : la dernière ligne « Present : » du journal dépasse 62 FPS (au plus 4 minutes d'attente).
+        $deadline = (Get-Date).AddSeconds(240)
+        do {
+            Start-Sleep 5
+            $fpsLine = Get-Content -LiteralPath "$plug\nier_fsr.log" -Encoding UTF8 -Tail 40 | Where-Object { $_ -match 'Present :' } | Select-Object -Last 1
+            $fps = if ($fpsLine -match '([\d.]+) FPS sur') { [double]$Matches[1] } else { 0 }
+        } while ($fps -le 62 -and (Get-Date) -lt $deadline)
+        "plafond levé : $fps FPS"
+        & $py $g "focus; sleep 3000; bench cout $plug; sleep 30000; benchend $plug"
+    }
     # -Toggle : en un seul lancement, deux fois (masque coupé puis actif), une rafale de 30 captures à la même place.
     if ($Toggle) {
         $pause = "$plug\nier_fsr_p3_pause.flag"
@@ -193,11 +223,11 @@ finally {
     }
     if ($p) { $p.CloseMainWindow() | Out-Null; $p.WaitForExit(30000) | Out-Null }
     Remove-Item -Path "$plug\nier_fsr_*.flag", "$plug\nier_fsr_p2skip.txt" -Force -ErrorAction SilentlyContinue
-    if ($Bench -and (Test-Path "$plug\nier_fsr_bench.csv")) {
+    if (($Bench -or $Cost) -and (Test-Path "$plug\nier_fsr_bench.csv")) {
         Move-Item -LiteralPath "$plug\nier_fsr_bench.csv" -Destination "$S\$Name.bench.csv" -Force
         $env:PYTHONIOENCODING = 'utf-8'
         & $py -I "$PSScriptRoot\bench_report.py" $Name "$S\$Name.bench.csv"
-    } elseif ($Bench) { "BENCHMARK : aucune mesure écrite" }
+    } elseif ($Bench -or $Cost) { "BENCHMARK : aucune mesure écrite" }
     if ($Inventory) {
         $d = "$S\$Name"; New-Item -ItemType Directory -Force $d | Out-Null
         Get-ChildItem -LiteralPath $plug -Filter 'nier_fsr_*' |

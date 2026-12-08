@@ -51,6 +51,7 @@ bool g_wanted = false;      // génération demandée pour cette image
 bool g_failed = false;
 std::atomic<bool> g_enabled{false};
 std::atomic<unsigned> g_generated{0};
+std::atomic<unsigned long long> g_generated_total{0};
 thread_local bool t_creating = false;
 // P5 : image sans interface, active par défaut (vérifiée en P5 : copiée et transmise à chaque image, vérificateur d'AMD
 // sans avertissement). Sans elle, FidelityFX interpole aussi l'interface, qui tremble ou se dédouble.
@@ -378,6 +379,7 @@ std::unique_lock<std::recursive_mutex> present() {
         }
         if (g_wanted && !g_failed) {
             ++g_generated;
+            ++g_generated_total;
         }
     }
     g_configured = false;
@@ -387,6 +389,7 @@ std::unique_lock<std::recursive_mutex> present() {
 }
 
 unsigned take_generated() { return g_generated.exchange(0); }
+unsigned long long generated_total() { return g_generated_total.load(); }
 
 bool hudless_wanted() { return hudless::output(0) != nullptr && g_enabled; }
 

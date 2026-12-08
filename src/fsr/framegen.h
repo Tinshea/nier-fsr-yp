@@ -38,6 +38,8 @@ std::unique_lock<std::recursive_mutex> present();
 
 // Images pour lesquelles la génération a été demandée depuis le dernier appel.
 unsigned take_generated();
+// Total depuis le lancement, jamais remis à zéro (benchmark).
+unsigned long long generated_total();
 
 // Appels de la fonction d'attente depuis le dernier appel (0 : FidelityFX ne l'utilise pas).
 unsigned take_waits();

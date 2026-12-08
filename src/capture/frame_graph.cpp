@@ -1,4 +1,7 @@
 #include "capture/frame_graph.h"
+#if NIER_FSR_BENCH
+#include "bench/metrics.h"
+#endif
 
 #include "camera/camera.h"
 #include "capture/constants.h"
@@ -1045,6 +1048,9 @@ void STDMETHODCALLTYPE create_dsv_hook(ID3D12Device* self, ID3D12Resource* resou
 }
 
 void STDMETHODCALLTYPE execute_hook(ID3D12CommandQueue* self, UINT count, ID3D12CommandList* const* lists) {
+#if NIER_FSR_BENCH
+    bench::metrics::on_execute(self);  // horodatage GPU de début d'image (benchmark)
+#endif
     if (g_state.load() == State::Writing) {
         const std::lock_guard lock(g_lists_mutex);
         for (UINT i = 0; lists && i < count; ++i) {

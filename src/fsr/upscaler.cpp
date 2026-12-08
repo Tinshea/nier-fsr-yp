@@ -140,6 +140,7 @@ ID3D12Resource* g_times = nullptr;
 UINT64 g_frequency = 0;
 UINT64 g_count = 0;
 Cost g_sum;  // sommes, pas encore divisées
+Totals g_totals;  // jamais remis à zéro
 double g_worst = 0;
 
 template <typename T>
@@ -447,6 +448,8 @@ void read_timing(UINT slot) {
         g_sum.copy += static_cast<double>(times[3] - times[2]) * scale;
     }
     g_worst = total > g_worst ? total : g_worst;
+    g_totals.ms += total;
+    ++g_totals.samples;
     if (++g_sum.samples >= kReport) {
         const Cost cost = average(g_sum);
         diag::log("FSR : coût %.2f ms en moyenne (préparation %.2f, FSR %.2f, recopie %.2f), %.2f ms au pire",
@@ -831,6 +834,11 @@ Cost take_cost() {
     g_sum = Cost{};
     g_worst = 0;
     return cost;
+}
+
+Totals totals() {
+    const std::lock_guard lock(g_mutex);
+    return g_totals;
 }
 
 bool quality_ratio(int mode, float& ratio) {

@@ -444,6 +444,11 @@ void set_store(const std::wstring& path) {
     g_stamp = {};
 }
 
+std::wstring store() {
+    const std::lock_guard lock(g_store_mutex);
+    return g_store;
+}
+
 void refresh() {
     const std::lock_guard lock(g_store_mutex);
     if (!g_store.empty()) {

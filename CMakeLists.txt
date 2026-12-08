@@ -165,9 +165,9 @@ target_include_directories(jitter_ffx_test PRIVATE src)
 target_include_directories(jitter_ffx_test SYSTEM PRIVATE "${FFX_DIR}/ffx-api/include/ffx_api")
 add_test(NAME jitter_ffx COMMAND jitter_ffx_test "${FFX_DIR}/PrebuiltSignedDLL/amd_fidelityfx_dx12.dll")
 
-# Benchmark intégré au jeu (SPEC_BENCH.md). Désactivé par défaut tant que la phase B1 n'est pas validée.
+# Benchmark intégré au jeu (SPEC_BENCH.md). Activé par défaut depuis la validation de B1 (coût au repos non mesurable).
 # Dépendances : python -I tools/fetch_bench_deps.py (Dear ImGui et la police Noto Sans).
-option(NIER_FSR_BENCH "Module de benchmark dans nier_fsr.dll" OFF)
+option(NIER_FSR_BENCH "Module de benchmark dans nier_fsr.dll" ON)
 if(NIER_FSR_BENCH)
     set(IMGUI_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui")
     set(NOTO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/noto-sans")
@@ -186,8 +186,21 @@ if(NIER_FSR_BENCH)
     target_compile_options(nier_fsr_imgui PRIVATE /W0)
     target_compile_definitions(nier_fsr_imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
     target_link_libraries(nier_fsr_imgui PUBLIC d3d12 dxgi d3dcompiler)
-    target_link_libraries(nier_fsr PRIVATE nier_fsr_imgui)
+    target_sources(nier_fsr PRIVATE src/bench/stats.cpp src/bench/json.cpp src/bench/results.cpp
+                   src/bench/gpu_timer.cpp src/bench/system_info.cpp src/bench/metrics.cpp)
+    target_link_libraries(nier_fsr PRIVATE nier_fsr_imgui bcrypt version)
     target_compile_definitions(nier_fsr PRIVATE NIER_FSR_BENCH=1)
+
+    # Le module de mesure sur une vraie file de la carte graphique, hors jeu (images simulées).
+    add_executable(bench_metrics_test tests/bench_metrics_test.cpp src/bench/metrics.cpp src/bench/gpu_timer.cpp
+                   src/bench/system_info.cpp src/bench/stats.cpp src/bench/json.cpp src/bench/results.cpp
+                   src/fsr/upscaler.cpp src/fsr/framegen.cpp src/fsr/hudless.cpp src/menu/menu.cpp src/diag/log.cpp)
+    target_include_directories(bench_metrics_test PRIVATE src)
+    target_include_directories(bench_metrics_test SYSTEM PRIVATE "${FFX_DIR}/ffx-api/include/ffx_api")
+    target_link_libraries(bench_metrics_test PRIVATE d3d12 dxgi d3dcompiler user32 shell32 bcrypt version winmm)
+    target_compile_definitions(bench_metrics_test PRIVATE NIER_FSR_VERSION="${PROJECT_VERSION}")
+    add_test(NAME bench_metrics COMMAND bench_metrics_test)
+    set_tests_properties(bench_metrics PROPERTIES RESOURCE_LOCK log)
 
     add_executable(bench_imgui_test tests/bench_imgui_test.cpp)
     target_link_libraries(bench_imgui_test PRIVATE nier_fsr_imgui)
@@ -195,8 +208,19 @@ if(NIER_FSR_BENCH)
 endif()
 
 # Mode labo du benchmark (tools/bench) : tests Python sur un faux dossier de sauvegardes.
+# Statistiques, JSON et fichier de commande du benchmark : code pur, compilé même sans le module. Le test écrit un
+# fichier de résultats exemple, que le schéma Python (bench_lab) vérifie ensuite.
+add_executable(bench_stats_test tests/bench_stats_test.cpp src/bench/stats.cpp src/bench/json.cpp
+               src/bench/results.cpp src/diag/bench.cpp src/diag/log.cpp)
+target_include_directories(bench_stats_test PRIVATE src)
+set(BENCH_SAMPLE "${CMAKE_CURRENT_BINARY_DIR}/bench_sample_results.json")
+add_test(NAME bench_stats COMMAND bench_stats_test "${BENCH_SAMPLE}"
+         "${CMAKE_CURRENT_SOURCE_DIR}/tests/data/bench/park_fsr31_quality_fg_frame_ms.txt")
+set_tests_properties(bench_stats PROPERTIES RESOURCE_LOCK log FIXTURES_SETUP bench_sample)
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     add_test(NAME bench_lab COMMAND "${Python3_EXECUTABLE}" -I -m unittest discover
              -s "${CMAKE_CURRENT_SOURCE_DIR}/tools/bench/tests" -t "${CMAKE_CURRENT_SOURCE_DIR}/tools/bench/tests")
+    set_tests_properties(bench_lab PROPERTIES ENVIRONMENT "NIERBENCH_SAMPLE=${BENCH_SAMPLE}"
+                         FIXTURES_REQUIRED bench_sample)
 endif()

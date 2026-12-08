@@ -64,6 +64,12 @@ struct Cost {
     double total() const { return prepare + fsr + copy; }
 };
 Cost take_cost();
+// Totaux depuis le lancement, jamais remis à zéro (benchmark : différence entre deux lectures).
+struct Totals {
+    double ms = 0;  // préparation + FSR + recopie
+    unsigned long long samples = 0;
+};
+Totals totals();
 
 // Faux : rien n'a été enregistré (bibliothèque absente, échec de création) ; la scène est intacte.
 bool dispatch(const Inputs& inputs);

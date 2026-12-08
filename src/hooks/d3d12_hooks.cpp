@@ -1,4 +1,7 @@
 #include "hooks/d3d12_hooks.h"
+#if NIER_FSR_BENCH
+#include "bench/metrics.h"
+#endif
 
 #include <windows.h>
 
@@ -204,6 +207,9 @@ void keep_window_visible(IDXGISwapChain* chain) {
 HRESULT STDMETHODCALLTYPE present_hook(IDXGISwapChain* chain, UINT interval, UINT flags) {
     std::unique_lock<std::recursive_mutex> generating;
     if ((flags & DXGI_PRESENT_TEST) == 0) {
+#if NIER_FSR_BENCH
+        bench::metrics::on_present();
+#endif
         count_frame(chain);
         capture::on_present(chain);
         keep_window_visible(chain);
@@ -217,6 +223,9 @@ HRESULT STDMETHODCALLTYPE present1_hook(IDXGISwapChain1* chain, UINT interval, U
                                         const DXGI_PRESENT_PARAMETERS* parameters) {
     std::unique_lock<std::recursive_mutex> generating;
     if ((flags & DXGI_PRESENT_TEST) == 0) {
+#if NIER_FSR_BENCH
+        bench::metrics::on_present();
+#endif
         count_frame(chain);
         capture::on_present(chain);
         keep_window_visible(chain);
@@ -239,6 +248,9 @@ void record_swap_chain(IUnknown* queue, IDXGISwapChain* chain) {
     if (is_d3d12) {
         capture::on_queue(d3d12_queue);
         capture::on_swap_chain(chain);
+#if NIER_FSR_BENCH
+        bench::metrics::on_swap_chain(d3d12_queue, chain);
+#endif
         d3d12_queue->Release();
         patch_vtable(chain, slot::kSwapChainPresent, reinterpret_cast<void*>(&present_hook));
         IDXGISwapChain1* chain1 = nullptr;

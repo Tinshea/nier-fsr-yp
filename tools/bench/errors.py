@@ -13,6 +13,10 @@ E_PRESENTMON = "E_PRESENTMON"
 E_CONFIG_KEY = "E_CONFIG_KEY"
 E_GAME_EXITED = "E_GAME_EXITED"
 E_FROZEN = "E_FROZEN"
+# Development command file (B1).
+E_ABORTED = "E_ABORTED"  # abort command
+E_BUSY = "E_BUSY"  # a segment is already running
+E_RESULTS_WRITE = "E_RESULTS_WRITE"  # the results file could not be written
 # Lab mode only: the environment is not ready (doctor, preflight).
 E_PATHS = "E_PATHS"
 E_DISK_SPACE = "E_DISK_SPACE"
