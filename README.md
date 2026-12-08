@@ -159,6 +159,14 @@ Work is organised in phases, each ending with a build, the tests, an in-game tri
 
 ---
 
+## Next: an in-game benchmark (planned)
+
+A built-in style benchmark, integrated into this plugin: **Benchmark > Run** in the NAMS menu loads prepared scenes (amusement park fireworks, Resistance Camp, City Ruins, desert, forest, flooded city, combat, a real-time cutscene), plays a scripted sequence in each without any input, and opens a **results screen inside the game**: average and displayed FPS, 1 % and 0.1 % lows, stutters, GPU time, FSR cost, video memory, frame time graphs, live A/B comparisons (FSR 4 vs 3.1, reactive mask, object velocity) and a history of past runs. A lab mode adds configuration matrices with game restarts, PresentMon, confidence intervals and image quality metrics (FLIP, flicker, ghosting).
+
+Nothing of it exists yet: the full design is in [`SPEC_BENCH.md`](SPEC_BENCH.md), phases B0 to B7.
+
+---
+
 ## Test tooling
 
 [`tools/trial/trial.ps1`](tools/trial/trial.ps1) **takes control of the game**: it launches NAMS, loads a save, sends key presses, captures the window, closes the game and restores your settings.
