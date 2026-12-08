@@ -30,6 +30,11 @@ P3 de `SPEC_AMD.md` : masque réactif pour les effets transparents. Détails et 
 7. **Par défaut** : le masque est un réglage du menu « FSR Reactive Mask » (Auto : actif avec FSR 3.1, coupé avec FSR 4, décidé le 2026-12-06 malgré les points 1 à 4 encore ouverts). Le fichier `nier_fsr_p3.flag` force toujours l'activation.
 8. Hérité de P2 : écart de 1,1 ms à Quality (P6), `render_scale` 0,75 depuis le retrait de l'ancien chemin, passes après le bloom, netteté en mouvement.
 
+## Clôture (P6, 2026-12-08)
+
+- Points 1, 3 et 4 : vérificateur d'AMD avec le masque et la génération d'images fait (aucun avertissement) ; FSR 4 accepte le masque. Restent combat et fumée (points 1 et 2) : il faut une sauvegarde en combat.
+- Point 7 : `nier_fsr_p3.flag` retiré, le masque ne dépend plus que du réglage du menu.
+
 ## Incidents d'outillage
 
 Rafales de captures vides (accolades dans un `-f` PowerShell) et chemin cassé (`\n` lu comme un retour à la ligne) : deux lancements vides, corrigés, sans effet sur le jeu ni sur les sauvegardes.

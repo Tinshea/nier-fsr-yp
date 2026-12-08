@@ -56,3 +56,10 @@ Réglages : `render_scale = 1.0` dans `lodmod.toml`, mode Quality, FSR 4, géné
 - Essai `p6c` (forçage 30 s après le chargement) : vitesse des objets envoyée 0 fois, le jeu avait déjà décidé.
 - Essai `p6d` (Blur coupé dans le fichier, forçage 0,7 s après la swap chain) : vitesse des objets envoyée à FSR à chaque image (1500 sur 1500 à l'arrêt), image correcte. Le fichier de l'utilisateur est resté intact.
 - Pas encore vérifié : ce qu'affiche le menu Options du jeu (Blur peut y apparaître activé), et une version du jeu différente (l'adresse dans game.bin changerait ; il reste alors la recherche générale, trop tardive).
+
+## Clôture (P6, 2026-12-08)
+
+- Points 2, 5 et 7 : Blur forcé en mémoire, réglage du menu actif par défaut, aide à jour ; `nier_fsr_p4.flag` retiré.
+- Point 3 : FSR 4 et génération d'images avec la vitesse des objets mesurés (série P6) ; vue de débogage d'AMD cohérente avec le vérificateur sans avertissement (`p6v_fsr31_check`). Combat non essayé.
+- Point 1 : gain confirmé par l'utilisateur en jeu (2B ne laisse plus de traînée), pas de mesure chiffrée.
+- Point 4 (calibration) et 6 (60 FPS de l'essai cassé) : laissés au futur projet de benchmark.

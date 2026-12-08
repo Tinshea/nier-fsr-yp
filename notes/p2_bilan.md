@@ -35,6 +35,13 @@ Chiffres clés (camp, 2560x1440, à l'arrêt, FPS calculées) : FSR 4 : 113 / 13
 
 Entre la recherche par élimination et la correction du script (commit « Essais : -Skip n'écrase plus… »), `trial.ps1 -Skip` ne restaurait pas `nier_fsr.json`. Réglage rétabli depuis la sauvegarde `{"frame_generation": true}` ; l'état de test est dans `backup/settings-etat-apres-essais-skip.json`. Les lancements sans `-Skip` n'étaient pas concernés.
 
+## Clôture (P6, 2026-12-08)
+
+- Point 2 : `render_scale` 0,75 avec mode coupé charge normalement (130 FPS, `p6v_scale075`) ; le blocage venait de l'outillage (fenêtre sur le second écran).
+- Point 4 : changement de version de FSR en cours de partie vérifié ; changement de mode : au lancement suivant (écart justifié, voir `conformite_amd.md`). FSR 4 refuse toujours le vérificateur.
+- Point 5 : `menu_test` 60 fois de suite sans échec.
+- Point 1 (écart de 1,1 ms) et passes après le bloom : laissés au futur projet de benchmark.
+
 ## Suite
 
 P3 (masque réactif) ne commence qu'avec l'accord de l'utilisateur. P6 reprendra le point 1.
