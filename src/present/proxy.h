@@ -17,6 +17,8 @@ bool wrap(IDXGISwapChain1** chain, ID3D12CommandQueue* queue);
 void set_borderless(bool borderless);
 
 // Appelé après chaque ResizeBuffers du jeu sur la swap chain suivie.
+// Appelés quand le jeu libère la swap chain enveloppée : `before` avant de libérer la vraie, `after` ensuite.
+void set_release_callbacks(void (*before)(), void (*after)());
 void set_resized_callback(void (*callback)(IDXGISwapChain*));
 
 // Libère les références. La carte graphique doit avoir fini.

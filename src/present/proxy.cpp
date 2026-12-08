@@ -17,6 +17,8 @@ constexpr auto kRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 constexpr auto kPresent = D3D12_RESOURCE_STATE_PRESENT;
 
 std::recursive_mutex g_mutex;
+void (*g_before_release)() = nullptr;  // arrêt de la génération, avant de libérer la swap chain
+void (*g_after_release)() = nullptr;   // contexte de la swap chain de FidelityFX, après
 const void* g_owner = nullptr;   // l'enveloppe qui utilise l'état ci-dessous
 ID3D12CommandQueue* g_queue = nullptr;
 ID3D12Device* g_device = nullptr;
@@ -229,14 +231,31 @@ public:
     ULONG STDMETHODCALLTYPE Release() override {
         const ULONG left = --references_;
         if (left == 0) {
+            bool owner = false;
             {
                 const std::lock_guard lock(g_mutex);
                 if (g_owner == this) {
+                    owner = true;
                     wait_idle();
                     release_all();
+                    g_owner = nullptr;
+                }
+            }
+            // Ordre d'AMD (combined.md, Shutdown) : couper la génération et détruire son contexte, libérer la swap
+            // chain, puis détruire le contexte de la swap chain de FidelityFX. Hors du verrou de l'enveloppe.
+            if (owner) {
+                diag::log("arrêt : la swap chain du jeu est libérée, génération d'images coupée");
+                if (g_before_release) {
+                    g_before_release();
                 }
             }
             real_->Release();
+            if (owner) {
+                if (g_after_release) {
+                    g_after_release();
+                }
+                diag::log("arrêt : contextes de FidelityFX détruits");
+            }
             delete this;
         }
         return left;
@@ -487,6 +506,11 @@ bool wrap(IDXGISwapChain1** chain, ID3D12CommandQueue* queue) {
 }
 
 void set_borderless(bool borderless) { g_borderless = borderless; }
+
+void set_release_callbacks(void (*before)(), void (*after)()) {
+    g_before_release = before;
+    g_after_release = after;
+}
 
 void set_resized_callback(void (*callback)(IDXGISwapChain*)) { g_resized = callback; }
 

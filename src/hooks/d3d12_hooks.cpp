@@ -306,6 +306,7 @@ HRESULT STDMETHODCALLTYPE create_swap_chain_for_hwnd_hook(IDXGIFactory2* factory
     const HRESULT result = generating ? S_OK : create(factory, device, window, desc, fullscreen, output, chain);
     if (generating && SUCCEEDED(result) && chain != nullptr && *chain != nullptr) {
         proxy::set_borderless(true);
+        proxy::set_release_callbacks(&framegen::stop, &framegen::release_swap_chain);
         proxy::wrap(chain, queue);
     }
     if (queue) {
