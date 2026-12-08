@@ -379,6 +379,23 @@ choreography = "ruins_run.toml"
 Step kinds: `segment`, `wait`, `title_card`, `fade`, `spawn` (battle act), `toggle` (live switch for A/B), and the
 B2 kinds kept for the fallback (`walk_to`, `input`).
 
+**User request (2026-12-08): bosses, 2D phases and particle-heavy moments**, to load the machine hard. Candidates
+from the game's phase table (names only, not visited yet; the game's debug flag must keep the player alive in each):
+
+| What | Phases |
+|---|---|
+| Giant boss of the prologue | `100 05_10_A_RobotM_ProBoss_phase1` to `phase4` |
+| Opera boss of the amusement park | `100 76_AB_Amusement_Park_Boss`, `100 77_...`, `100 78_...` |
+| Colossus: shooting and missiles | `200 94_60_B_Kaiju_Shooting`, `200 94_70_B_Kaiju_Missile` |
+| Flight Unit shooting (top and side views) | `300 40_CD_Bunker_Shooting_2B`, `300 310_00_CD_Shooting_9S` |
+| Eve | `200 200_10_AB_Ruined_City_EveBattle` |
+
+Visited in trial `b4_s11` (`notes/bench/b4.md`): all of the above except the park phases `77`/`78`, the missile phase
+and `300 310_00`.
+
+Hacking mini-games are left out of the performance acts: their flat rendering is expected to be very light
+**[ASSUMPTION]**. In 2D phases the game's own camera is kept (the view is part of the gameplay).
+
 ### 7.4 Choreography and scripted fights
 
 **User requirement (2026-12-08): fights are choreographed.** 2B's moves are designed and timed (combos, jumps,
