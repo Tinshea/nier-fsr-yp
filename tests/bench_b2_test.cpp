@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "bench/camera_path.h"
 #include "bench/json.h"
 #include "bench/results.h"
 #include "bench/run_safety.h"
@@ -329,6 +330,44 @@ int test_run_safety() {
 
 }  // namespace
 
+// Camera paths: refused when malformed, pass through their keys, smooth between them, files of the repository valid.
+int test_camera_paths(const std::string& bench_folder) {
+    bench::CameraPath path;
+    std::string error;
+    const std::string two = "[[key]]\nt = 0\npos = [0, 1, 5]\nlook = [0, 0, 0]\n"
+                            "[[key]]\nt = 2\npos = [5, 1, 0]\nlook = [0, 0, 0]\n";
+    CHECK(bench::parse_camera_path(two, path, error));
+    CHECK(!path.follow && path.keys.size() == 2 && path.duration() == 2);
+    float pos[3], look[3];
+    path.at(-1, pos, look);
+    CHECK(pos[0] == 0 && pos[2] == 5);
+    path.at(9, pos, look);
+    CHECK(pos[0] == 5 && pos[2] == 0);
+    path.at(1, pos, look);  // two keys: a straight line, middle at half time
+    CHECK(std::fabs(pos[0] - 2.5f) < 1e-4f && std::fabs(pos[2] - 2.5f) < 1e-4f && look[0] == 0);
+    CHECK(!bench::parse_camera_path("[[key]]\nt = 0\npos = [0, 1, 5]\nlook = [0, 0, 0]\n", path, error));  // one key
+    CHECK(!bench::parse_camera_path(two + "[[key]]\nt = 2\npos = [1, 1, 1]\nlook = [0, 0, 0]\n", path, error));  // time
+    CHECK(!bench::parse_camera_path(two + "[[key]]\nt = 3\npos = [0, 9, 0]\nlook = [0, 0, 0]\n", path, error));  // vertical
+    CHECK(!bench::parse_camera_path("anchor = \"2b\"\n" + two, path, error));
+    for (const char* name : {"orbit", "crane"}) {
+        CHECK(bench::parse_camera_path(read_text(bench_folder + "/paths/" + name + ".toml"), path, error));
+        CHECK(path.follow);
+        float before[3] = {};
+        path.at(0, before, look);
+        for (double time = 1.0 / 60; time <= path.duration(); time += 1.0 / 60) {
+            path.at(time, pos, look);
+            const float dx = pos[0] - before[0], dy = pos[1] - before[1], dz = pos[2] - before[2];
+            CHECK(dx * dx + dy * dy + dz * dz < 1.0f);  // never a jump of a metre between two frames
+            before[0] = pos[0], before[1] = pos[1], before[2] = pos[2];
+        }
+        for (const bench::CameraKey& k : path.keys) {
+            path.at(k.t, pos, look);
+            CHECK(std::fabs(pos[0] - k.pos[0]) < 1e-3f && std::fabs(pos[1] - k.pos[1]) < 1e-3f);
+        }
+    }
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc < 3) {
         std::printf("usage: bench_b2_test <tests/data/bench_states> <bench>\n");
@@ -337,6 +376,7 @@ int main(int argc, char** argv) {
     if (int failed = test_screens_session1(argv[1])) return failed;
     if (int failed = test_screens_session2(argv[1])) return failed;
     if (int failed = test_toml()) return failed;
+    if (int failed = test_camera_paths(argv[2])) return failed;
     if (int failed = test_actions()) return failed;
     if (int failed = test_scene_files(argv[2])) return failed;
     if (int failed = test_run_command()) return failed;

@@ -36,7 +36,7 @@ New-Item -ItemType Directory -Force $ffxFolder | Out-Null
 Copy-Item -LiteralPath $ffx -Destination $ffxFolder -Force
 Write-Output "Installé : $(Join-Path $ffxFolder 'amd_fidelityfx_dx12.dll') (signature AMD vérifiée)"
 # Benchmark : fichiers des scènes et des presets (les sauvegardes des scènes restent celles du joueur, jamais ici).
-foreach ($kind in 'scenes', 'presets') {
+foreach ($kind in 'scenes', 'presets', 'paths') {
     $folder = Join-Path $plugins "nier_fsr_bench\$kind"
     New-Item -ItemType Directory -Force $folder | Out-Null
     Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot "bench\$kind") -Filter '*.toml' |

@@ -193,7 +193,9 @@ if(NIER_FSR_BENCH)
                    src/bench/game_state.cpp src/bench/screen.cpp src/bench/toml.cpp src/bench/scene.cpp
                    src/bench/driver.cpp src/bench/run_safety.cpp src/bench/controller.cpp
                    src/bench/report.cpp src/bench/ui.cpp src/bench/gfx.cpp src/bench/input_block.cpp
-                   src/bench/overlay.cpp src/bench/game_jump.cpp)
+                   src/bench/overlay.cpp src/bench/game_jump.cpp
+                   src/bench/game_camera.cpp src/bench/camera_path.cpp
+                   src/bench/camera_trace.cpp)
     # Police de l'interface, intégrée à la DLL comme ressource.
     enable_language(RC)
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/bench_font.rc" "BENCH_FONT RCDATA \"${NOTO_DIR}/NotoSans-Regular.ttf\"
@@ -217,6 +219,7 @@ if(NIER_FSR_BENCH)
 
     # B2 : écrans rejoués sur des images enregistrées en jeu, TOML, scènes, commande run, cycle de sécurité.
     add_executable(bench_b2_test tests/bench_b2_test.cpp src/bench/screen.cpp src/bench/toml.cpp src/bench/scene.cpp
+                   src/bench/camera_path.cpp
                    src/bench/run_safety.cpp src/bench/system_info.cpp src/bench/json.cpp src/bench/results.cpp
                    src/bench/stats.cpp src/fsr/upscaler.cpp src/fsr/framegen.cpp src/fsr/hudless.cpp src/menu/menu.cpp
                    src/diag/log.cpp)

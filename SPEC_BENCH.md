@@ -587,6 +587,9 @@ keeps a short index (date, preset, settings, headline numbers) for the results s
 
 ### 9.5 Imposed camera (core of the show, phase B4)
 
+**Established in B4** (`notes/bench/b4.md`): the first way works. The game's camera setter is replaced in memory (one
+16-byte write in the game's code, agreed with the user on 2026-12-08, § 8.4) and fed our values while a path plays.
+
 Goal: replay an identical camera path from run to run, like the fly-through of a built-in benchmark. Try two ways,
 **in this order**:
 

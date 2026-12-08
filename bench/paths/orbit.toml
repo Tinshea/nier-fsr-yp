@@ -1,0 +1,23 @@
+# One turn around 2B, 6 m away, slightly above. Offsets from the point the game camera looks at.
+anchor = "follow"
+
+[[key]]
+t = 0.0
+pos = [0.0, 1.5, 6.0]
+look = [0.0, 0.0, 0.0]
+[[key]]
+t = 3.0
+pos = [6.0, 1.5, 0.0]
+look = [0.0, 0.0, 0.0]
+[[key]]
+t = 6.0
+pos = [0.0, 1.5, -6.0]
+look = [0.0, 0.0, 0.0]
+[[key]]
+t = 9.0
+pos = [-6.0, 1.5, 0.0]
+look = [0.0, 0.0, 0.0]
+[[key]]
+t = 12.0
+pos = [0.0, 1.5, 6.0]
+look = [0.0, 0.0, 0.0]

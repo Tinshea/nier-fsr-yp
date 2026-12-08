@@ -3,8 +3,14 @@
 #include <windows.h>
 
 #include <cstring>
+#include <fstream>
+#include <sstream>
 
+#include "bench/camera_path.h"
+#include "bench/camera_trace.h"
+#include "bench/game_camera.h"
 #include "bench/game_state.h"
+#include "bench/scene.h"
 #include "diag/log.h"
 
 namespace bench::game_jump {
@@ -105,6 +111,43 @@ void run(const Request& request) {
     diag::log("bench: jump called");
 }
 
+// "camera off", "camera probe", or "camera <name>": the path <plugins>/nier_fsr_bench/paths/<name>.toml.
+void camera_command(std::string name) {
+    while (!name.empty() && std::strchr(" \r\n", name.back())) {
+        name.pop_back();
+    }
+    if (name == "off") {
+        game_camera::stop();
+        return;
+    }
+    if (name == "probe") {
+        game_camera::probe();
+        return;
+    }
+    if (name == "trace") {
+        if (const uint8_t* camera = game_camera::object()) {
+            camera_trace::start(camera);
+        }
+        return;
+    }
+    if (!bench::valid_id(name)) {
+        diag::log("bench: camera path name refused");
+        return;
+    }
+    const std::wstring path = diag::directory() + L"nier_fsr_bench\\paths\\" +std::wstring(name.begin(), name.end()) +
+                              L".toml";
+    std::ifstream file(path.c_str(), std::ios::binary);
+    std::stringstream text;
+    text << file.rdbuf();
+    CameraPath camera;
+    std::string error;
+    if (!file || !parse_camera_path(text.str(), camera, error)) {
+        diag::log("bench: camera path \"%s\" not used: %s", name.c_str(), file ? error.c_str() : "file not found");
+        return;
+    }
+    game_camera::play(camera);
+}
+
 }  // namespace
 
 bool parse(const std::string& text, Request& out) {
@@ -121,6 +164,9 @@ bool parse(const std::string& text, Request& out) {
 void on_present() {
     if (g_thread == 0) {
         g_thread = GetCurrentThreadId();
+    }
+    if (GetCurrentThreadId() == g_thread) {
+        camera_trace::on_present();
     }
     if (++g_presents % kCheckEvery != 0 || GetCurrentThreadId() != g_thread) {
         return;
@@ -141,6 +187,10 @@ void on_present() {
         if (auto* game = reinterpret_cast<uint8_t*>(GetModuleHandleW(L"game.bin"))) {
             no_damage(game, text[9] != '0');
         }
+        return;
+    }
+    if (std::strncmp(text, "camera ", 7) == 0) {
+        camera_command(text + 7);
         return;
     }
     Request request;

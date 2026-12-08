@@ -6,7 +6,8 @@
 //
 // Research trigger: <plugins>/nier_fsr_bench/jump.txt holding "<phase in hex> <subphase name>", for example
 // "200 00_AB_Ruined_City". The file is deleted when read. It may instead hold "nodamage 1" or "nodamage 0" (the
-// game's debug flag, the only thing this module writes into the game); a jump turns it on first.
+// game's debug flag, the only thing this module writes into the game); a jump turns it on first. Or "camera <name>",
+// "camera off", "camera probe" (game_camera.h).
 #pragma once
 
 #include <cstdint>
