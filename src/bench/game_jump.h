@@ -2,10 +2,11 @@
 //
 // Found in game.bin (not encrypted) from PhaseJumpAction: jump(manager, phase, subphase) at +0x7613e0, the phase
 // table the game loads at +0x13ece24 / +0x13ece38. The call is made at the start of the game's Present, on the
-// thread that also runs the game's update and reads input. Nothing is written into the game by this module.
+// thread that also runs the game's update and reads input. The only write is one bit of the game's debug flags (no damage).
 //
 // Research trigger: <plugins>/nier_fsr_bench/jump.txt holding "<phase in hex> <subphase name>", for example
-// "200 00_AB_Ruined_City". The file is deleted when read.
+// "200 00_AB_Ruined_City". The file is deleted when read. It may instead hold "nodamage 1" or "nodamage 0" (the
+// game's debug flag, the only thing this module writes into the game); a jump turns it on first.
 #pragma once
 
 #include <cstdint>

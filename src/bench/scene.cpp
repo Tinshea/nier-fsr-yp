@@ -21,7 +21,9 @@ struct Key {
 constexpr Key kKeys[] = {
     {"w", 0x11}, {"a", 0x1E}, {"s", 0x1F}, {"d", 0x20}, {"e", 0x12}, {"q", 0x10}, {"f", 0x21}, {"enter", 0x1C},
     {"esc", 0x01}, {"space", 0x39}, {"tab", 0x0F}, {"backspace", 0x0E}, {"up", 0x148}, {"down", 0x150},
-    {"left", 0x14B}, {"right", 0x14D}, {"alt", 0x38}, {"home", 0x147},
+    {"left", 0x14B}, {"right", 0x14D}, {"alt", 0x38}, {"home", 0x147}, {"shift", 0x2A}, {"ctrl", 0x1D},
+    {"r", 0x13}, {"c", 0x2E}, {"v", 0x2F}, {"g", 0x22},
+    {"lmb", 0x201}, {"rmb", 0x202}, {"mmb", 0x203},  // mouse buttons: 0x200 + button (driver.cpp)
 };
 
 bool as_number(const Value* v, double& out) {

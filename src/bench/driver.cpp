@@ -55,6 +55,19 @@ bool game_in_front() {
 
 void send_key(unsigned scan, bool up) {
     INPUT in{};
+    if (scan & 0x200) {  // a mouse button
+        constexpr DWORD kDown[] = {MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_MIDDLEDOWN};
+        constexpr DWORD kUp[] = {MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_MIDDLEUP};
+        const unsigned button = (scan & 0xFF) - 1;
+        if (button > 2) {
+            return;
+        }
+        in.type = INPUT_MOUSE;
+        in.mi.dwFlags = up ? kUp[button] : kDown[button];
+        in.mi.dwExtraInfo = kMarker;
+        SendInput(1, &in, sizeof(in));
+        return;
+    }
     in.type = INPUT_KEYBOARD;
     in.ki.wScan = static_cast<WORD>(scan & 0xFF);
     in.ki.dwFlags = KEYEVENTF_SCANCODE | (up ? KEYEVENTF_KEYUP : 0) | ((scan & 0x100) ? KEYEVENTF_EXTENDEDKEY : 0);

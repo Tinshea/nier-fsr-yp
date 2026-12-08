@@ -21,6 +21,13 @@ constexpr size_t kSubphaseSize = 56;         // char[0x28] name, u32 hash, u32, 
 constexpr size_t kNameSize = 0x28;
 constexpr unsigned kCheckEvery = 30;         // Presents between two looks at jump.txt
 
+// The game's own debug flag DBG_PLAYER_NO_DAMAGE (its flag menu toggles this bit): category 0 of its flag arrays,
+// bit 0x30, so the second dword, mask 0x80000000 >> 16. The damage code tests it (for example at +0x471558).
+constexpr uintptr_t kFlagArrayPointer = 0xf72728;
+constexpr uintptr_t kFlagArray = 0x1029b80;
+constexpr uintptr_t kNoDamageTest = 0x471558;  // test dword [flags + 4], 0x8000
+constexpr LONG kNoDamageMask = 0x8000;
+
 constexpr uint8_t kJumpBytes[] = {0x48, 0x83, 0xec, 0x48, 0x33, 0xc0, 0x48, 0xc7, 0x44, 0x24, 0x28, 0x78,
                                   0x00, 0x00, 0x00, 0x4c, 0x8d, 0x4c, 0x24, 0x20, 0x48, 0x89, 0x44, 0x24};
 constexpr uint8_t kBodyBytes[] = {0x40, 0x53, 0x55, 0x56, 0x57, 0x41, 0x56, 0x41, 0x57, 0x48, 0x81, 0xec,
@@ -56,6 +63,21 @@ bool known(const uint8_t* game, const Request& request) {
     return false;
 }
 
+bool no_damage(uint8_t* game, bool on) {
+    const uint8_t* test = game + kNoDamageTest;
+    const bool expected = test[0] == 0xf7 && test[1] == 0x05 && test[6] == 0x00 && test[7] == 0x80 && test[8] == 0 &&
+                          test[9] == 0 &&
+                          *reinterpret_cast<uint8_t**>(game + kFlagArrayPointer) == game + kFlagArray;
+    if (!expected) {
+        diag::log("bench: no-damage refused: the game's code is not the one expected");
+        return false;
+    }
+    auto* word = reinterpret_cast<volatile LONG*>(game + kFlagArray + 4);
+    const LONG before = on ? InterlockedOr(word, kNoDamageMask) : InterlockedAnd(word, ~kNoDamageMask);
+    diag::log("bench: no damage %s (flag word was 0x%08lx)", on ? "on" : "off", before);
+    return true;
+}
+
 void run(const Request& request) {
     auto* game = reinterpret_cast<uint8_t*>(GetModuleHandleW(L"game.bin"));
     if (!game) {
@@ -76,6 +98,7 @@ void run(const Request& request) {
         diag::log("bench: jump refused: phase 0x%x has no subphase \"%s\"", request.phase, request.subphase.c_str());
         return;
     }
+    no_damage(game, true);  // a place may start in the middle of a fight
     diag::log("bench: jump to phase 0x%x \"%s\" (thread %lu)", request.phase, request.subphase.c_str(),
               GetCurrentThreadId());
     reinterpret_cast<Jump>(game + kJump)(game + kManager, request.phase, request.subphase.c_str());
@@ -113,6 +136,12 @@ void on_present() {
     CloseHandle(file);
     if (!DeleteFileW(path.c_str())) {
         return;  // never act twice on the same file
+    }
+    if (std::strncmp(text, "nodamage ", 9) == 0) {
+        if (auto* game = reinterpret_cast<uint8_t*>(GetModuleHandleW(L"game.bin"))) {
+            no_damage(game, text[9] != '0');
+        }
+        return;
     }
     Request request;
     if (!parse(text, request)) {

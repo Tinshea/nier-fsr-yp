@@ -381,6 +381,10 @@ B2 kinds kept for the fallback (`walk_to`, `input`).
 
 ### 7.4 Choreography and scripted fights
 
+**User requirement (2026-12-08): fights are choreographed.** 2B's moves are designed and timed (combos, jumps,
+dodges, Pod fire, finishing blow), to look like a fight scene; they are never left to chance or to the game's
+auto-attack chips. 2B does not die (the game's own debug flag `DBG_PLAYER_NO_DAMAGE`, see `notes/bench/b4.md`).
+
 - A **choreography** is a list of timed actions for 2B: `run(direction, s)`, `jump`, `double_jump`, `glide(s)`,
   `dodge`, `light_attack`, `heavy_attack`, `combo(name)`, `pod_fire(s)`, `pod_program`, `lock_on`. They are sent as
   marked inputs (§ 6.4) at fixed times from the start of the segment.
