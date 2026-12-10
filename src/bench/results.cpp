@@ -254,6 +254,13 @@ std::string to_json(const RunResult& run) {
             w.end_object();
             w.begin_object("pacing");
             w.number("mean_abs_diff_ms", st.pacing_mean_abs_diff_ms).number("share_over_1_5x", st.pacing_share_over_1_5x, 4);
+            if (st.screen_count) {
+                w.begin_object("screen");
+                w.integer("frames", st.screen_count).number("mean_ms", st.screen_mean_ms, 3);
+                w.number("p99_ms", st.screen_p99_ms, 3).number("mean_abs_diff_ms", st.screen_mean_abs_diff_ms, 3);
+                w.number("share_over_1_5x", st.screen_share_over_1_5x, 4);
+                w.end_object();
+            }
             w.end_object();
             if (st.gpu.count) {
                 distribution(w, "gpu_ms", st.gpu);

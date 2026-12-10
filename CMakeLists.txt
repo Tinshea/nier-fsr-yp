@@ -196,7 +196,7 @@ if(NIER_FSR_BENCH)
                    src/bench/overlay.cpp src/bench/menu_press.cpp src/bench/game_jump.cpp
                    src/bench/game_camera.cpp src/bench/camera_path.cpp
                    src/bench/choreography.cpp src/bench/fight.cpp src/bench/tape.cpp src/bench/actors.cpp src/bench/player_bot.cpp
-                   src/bench/camera_trace.cpp src/bench/stall_sampler.cpp)
+                   src/bench/camera_trace.cpp src/bench/stall_sampler.cpp src/bench/screen_pacing.cpp)
     # Police de l'interface, intégrée à la DLL comme ressource.
     enable_language(RC)
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/bench_font.rc" "BENCH_FONT RCDATA \"${NOTO_DIR}/NotoSans-Regular.ttf\"
@@ -210,7 +210,8 @@ if(NIER_FSR_BENCH)
     # Le module de mesure sur une vraie file de la carte graphique, hors jeu (images simulées).
     add_executable(bench_metrics_test tests/bench_metrics_test.cpp src/bench/metrics.cpp src/bench/gpu_timer.cpp
                    src/bench/system_info.cpp src/bench/stats.cpp src/bench/json.cpp src/bench/results.cpp
-                   src/fsr/upscaler.cpp src/fsr/framegen.cpp src/fsr/hudless.cpp src/menu/menu.cpp src/diag/log.cpp)
+                   src/fsr/upscaler.cpp src/fsr/framegen.cpp src/fsr/hudless.cpp src/menu/menu.cpp src/diag/log.cpp
+                   src/bench/screen_pacing.cpp src/hooks/patch.cpp)
     target_include_directories(bench_metrics_test PRIVATE src)
     target_include_directories(bench_metrics_test SYSTEM PRIVATE "${FFX_DIR}/ffx-api/include/ffx_api")
     target_link_libraries(bench_metrics_test PRIVATE d3d12 dxgi d3dcompiler user32 shell32 bcrypt version winmm)

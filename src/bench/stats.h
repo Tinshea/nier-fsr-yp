@@ -23,6 +23,9 @@ struct SegmentData {
     std::vector<double> vram_local_mb;  // one sample per second
     std::vector<double> vram_nonlocal_mb;
     std::vector<double> process_private_mb;
+    // Intervals between the frames sent to the screen by AMD's swap chain (measured part only; empty without frame
+    // generation).
+    std::vector<double> screen_ms;
 };
 
 struct Distribution {
@@ -49,6 +52,9 @@ struct SegmentStats {
     double stutters_per_min = 0;
     double pacing_mean_abs_diff_ms = 0;  // mean |t[i] - t[i-1]|
     double pacing_share_over_1_5x = 0;   // share of frames over 1.5 x the mean frame time
+    // The same for the frames sent to the screen (screen_count 0: not measured).
+    unsigned screen_count = 0;
+    double screen_mean_ms = 0, screen_p99_ms = 0, screen_mean_abs_diff_ms = 0, screen_share_over_1_5x = 0;
     unsigned long long frames_generated = 0;
     double fps_displayed = 0;  // (rendered + generated) / seconds, only with frame generation
     Distribution gpu;          // count 0: no GPU time

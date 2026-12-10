@@ -5,6 +5,7 @@
 #include "bench/game_jump.h"
 #include "bench/metrics.h"
 #include "bench/overlay.h"
+#include "bench/screen_pacing.h"
 #include "bench/stall_sampler.h"
 #endif
 
@@ -412,7 +413,11 @@ HRESULT STDMETHODCALLTYPE create_swap_chain_for_hwnd_hook(IDXGIFactory2* factory
     const auto create = original_of<CreateSwapChainForHwndFn>(factory, slot::kFactoryCreateSwapChainForHwnd);
     // La swap chain interne de la génération d'images passe aussi par ici : on la laisse telle quelle.
     if (framegen::creating()) {
-        return create(factory, device, window, desc, fullscreen, output, chain);
+        const HRESULT made = create(factory, device, window, desc, fullscreen, output, chain);
+#if NIER_FSR_BENCH
+        if (SUCCEEDED(made) && chain && *chain) bench::screen_pacing::on_real_chain(*chain);
+#endif
+        return made;
     }
     ID3D12CommandQueue* queue = nullptr;
     if (device) {

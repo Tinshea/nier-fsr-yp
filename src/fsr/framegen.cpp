@@ -92,13 +92,14 @@ diag::Flag g_only{L"nier_fsr_fgonly.flag"};
 diag::Flag g_debug_view{L"nier_fsr_fg_debug.flag"};
 diag::Flag g_tear_lines{L"nier_fsr_fg_tearlines.flag"};
 diag::Flag g_reset_indicators{L"nier_fsr_fg_resets.flag"};
-// Rythme d'affichage (essai, notes/bench/b4.md) : avec nier_fsr_fgsleep.flag, les fils d'AMD dorment au lieu
-// d'attendre en boucle (allowHybridSpin, allowWaitForSingleObjectOnFence). Sans lui, réglages d'AMD par défaut.
-diag::Flag g_sleep{L"nier_fsr_fgsleep.flag"};
+// Rythme d'affichage (notes/bench/b4.md, b4_s44 et b4_s45) : les fils d'AMD dorment au lieu d'attendre en boucle
+// (allowHybridSpin, allowWaitForSingleObjectOnFence) ; environ un cœur libéré, même régularité à l'écran.
+// nier_fsr_fgspin.flag rend les réglages d'AMD par défaut, pour comparer.
+diag::Flag g_spin{L"nier_fsr_fgspin.flag"};
 int g_pacing = -1;  // réglage envoyé : -1 aucun, 0 défaut d'AMD, 1 sommeil
 
 void apply_pacing() {
-    const int wanted = g_sleep.read() ? 1 : 0;
+    const int wanted = g_spin.read() ? 0 : 1;
     if (!g_swap_context || wanted == g_pacing) return;
     FfxApiSwapchainFramePacingTuning tuning{};
     tuning.safetyMarginInMs = 0.1f;  // valeurs par défaut d'AMD
@@ -113,7 +114,7 @@ void apply_pacing() {
     const ffxReturnCode_t code = g_ffx.Configure(&g_swap_context, &desc.header);
     g_pacing = wanted;
     if (code == FFX_API_RETURN_OK) {
-        diag::log("génération d'images : rythme %s", wanted ? "avec sommeil (essai)" : "par défaut d'AMD (attente active)");
+        diag::log("génération d'images : rythme %s", wanted ? "avec sommeil" : "par défaut d'AMD (attente active)");
     } else {
         diag::log("génération d'images : réglage du rythme refusé (0x%08X)", code);
     }

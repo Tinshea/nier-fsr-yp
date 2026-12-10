@@ -176,6 +176,23 @@ SegmentStats compute(const SegmentData& data) {
     classify_stutters(data, first, s);
     s.pacing_mean_abs_diff_ms = diff_sum / static_cast<double>(measured.size() - 1);
     s.pacing_share_over_1_5x = static_cast<double>(over) / static_cast<double>(measured.size());
+    if (data.screen_ms.size() >= 10) {
+        const std::vector<double>& screen = data.screen_ms;
+        double sum = 0, diffs = 0;
+        for (size_t i = 0; i < screen.size(); ++i) {
+            sum += screen[i];
+            if (i > 0) diffs += std::fabs(screen[i] - screen[i - 1]);
+        }
+        s.screen_count = static_cast<unsigned>(screen.size());
+        s.screen_mean_ms = sum / static_cast<double>(screen.size());
+        unsigned long_ones = 0;
+        for (double ms : screen) long_ones += ms > 1.5 * s.screen_mean_ms ? 1 : 0;
+        std::vector<double> sorted(screen);
+        std::sort(sorted.begin(), sorted.end());
+        s.screen_p99_ms = sorted[std::min(sorted.size() - 1, static_cast<size_t>(0.99 * static_cast<double>(sorted.size())))];
+        s.screen_mean_abs_diff_ms = diffs / static_cast<double>(screen.size() - 1);
+        s.screen_share_over_1_5x = static_cast<double>(long_ones) / static_cast<double>(screen.size());
+    }
     if (s.frame.max > kLongFrameMs) {
         s.flags.push_back("long_frame");
     }

@@ -1,4 +1,5 @@
 #include "bench/metrics.h"
+#include "bench/screen_pacing.h"
 
 #include <windows.h>
 
@@ -305,6 +306,7 @@ void finish_segment(std::unique_ptr<Segment> seg, std::string abort_code, std::s
     }
     if (seg->measuring) {
         data.generated = framegen::generated_total() - seg->generated_at_measure;
+        data.screen_ms = screen_pacing::take();
     }
     data.vram_local_mb = seg->sampler->local_mb;
     data.vram_nonlocal_mb = seg->sampler->nonlocal_mb;
@@ -598,6 +600,7 @@ void on_present() {
         seg.fsr_at_measure = fsr::totals();
         seg.generated_at_measure = framegen::generated_total();
         seg.sampler->start_measuring();
+        screen_pacing::start();
     }
     if (seg.elapsed_ms >= (seg.command.warmup_s + seg.command.duration_s) * 1000.0 ||
         seg.frame_ms.size() >= kMaxFrames) {
