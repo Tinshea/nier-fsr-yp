@@ -1,4 +1,5 @@
-// Stall research (notes/bench/b4.md, "What the stutters are"), only when nier_fsr_bench/stalls.flag exists at the
+// Stall research (notes/bench/b4.md, "What the stutters are"), only when nier_fsr_bench/stalls.flag (every frame of
+// 40 ms or more) or freezes.flag (only frames of 200 ms or more, cheap enough to leave on) exists at the
 // game's first Present (it slows the game down): while a benchmark segment records and no Present has
 // come for 30 ms, a thread of the plugin looks at what the game's threads are doing, every 5 ms or so. For each busy
 // thread (and the Present thread) it suspends the thread for a few microseconds, copies its registers and the top of

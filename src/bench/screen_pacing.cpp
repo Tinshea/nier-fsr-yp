@@ -28,15 +28,39 @@ void note() {
 using PresentFn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
 using Present1Fn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain1*, UINT, UINT, const DXGI_PRESENT_PARAMETERS*);
 
+// A real Present that blocks this long is written to the log, with the time of day (freeze research, b4_s48).
+constexpr double kBlockedLogMs = 100;
+
+LONGLONG now_qpc() {
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    return now.QuadPart;
+}
+
+void blocked(LONGLONG before, HRESULT result) {
+    const double ms = static_cast<double>(now_qpc() - before) / g_qpc_per_ms;
+    if (ms >= kBlockedLogMs) {
+        diag::log("bench: Present of the real swap chain blocked %.0f ms (result 0x%08lx)", ms,
+                  static_cast<unsigned long>(result));
+    }
+}
+
 HRESULT STDMETHODCALLTYPE present_hook(IDXGISwapChain* chain, UINT interval, UINT flags) {
     if ((flags & DXGI_PRESENT_TEST) == 0) note();
-    return hooks::original_of<PresentFn>(chain, hooks::slot::kSwapChainPresent)(chain, interval, flags);
+    const LONGLONG before = now_qpc();
+    const HRESULT result = hooks::original_of<PresentFn>(chain, hooks::slot::kSwapChainPresent)(chain, interval, flags);
+    blocked(before, result);
+    return result;
 }
 
 HRESULT STDMETHODCALLTYPE present1_hook(IDXGISwapChain1* chain, UINT interval, UINT flags,
                                         const DXGI_PRESENT_PARAMETERS* parameters) {
     if ((flags & DXGI_PRESENT_TEST) == 0) note();
-    return hooks::original_of<Present1Fn>(chain, hooks::slot::kSwapChainPresent1)(chain, interval, flags, parameters);
+    const LONGLONG before = now_qpc();
+    const HRESULT result =
+        hooks::original_of<Present1Fn>(chain, hooks::slot::kSwapChainPresent1)(chain, interval, flags, parameters);
+    blocked(before, result);
+    return result;
 }
 
 }  // namespace

@@ -242,10 +242,16 @@ int main(int argc, char** argv) {
     // Le journal est écrit à côté de la DLL.
     std::string path = argv[1];
     path = path.substr(0, path.find_last_of("/\\") + 1) + "nier_fsr.log";
-    std::ifstream file(path, std::ios::binary);
-    std::stringstream content;
-    content << file.rdbuf();
-    const std::string log = content.str();
+    // Écrit par un thread à part : on lui laisse un instant.
+    std::string log;
+    for (int attempt = 0; attempt < 40; ++attempt) {
+        std::ifstream file(path, std::ios::binary);
+        std::stringstream content;
+        content << file.rdbuf();
+        log = content.str();
+        if (log.find("Present : première image") != std::string::npos) break;
+        Sleep(50);
+    }
     std::puts(log.c_str());
     for (const char* expected : {"hooks : D3D12CreateDevice ok, CreateDXGIFactory1 ok", "D3D12CreateDevice : device",
                                  "texture committed", "320x200 format 26", "\"scene_test\"", "texture placed",

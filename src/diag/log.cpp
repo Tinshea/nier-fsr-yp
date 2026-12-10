@@ -4,7 +4,9 @@
 #include <tlhelp32.h>
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdarg>
+#include <deque>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -16,6 +18,40 @@ namespace {
 
 std::mutex g_mutex;
 FILE* g_file = nullptr;
+
+// Les lignes sont écrites par un thread à part : une écriture sur le disque peut bloquer des centaines de
+// millisecondes (b4_s49 : 278 ms dans fflush, sur le thread de Present, donc une image gelée). log() ne fait que
+// formater et mettre la ligne en file.
+std::mutex g_queue_mutex;
+std::condition_variable g_queue_ready;
+std::deque<std::string> g_queue;
+unsigned long long g_dropped = 0;
+constexpr size_t kMaxQueued = 20000;
+
+void writer() {
+    for (;;) {
+        std::deque<std::string> lines;
+        unsigned long long dropped = 0;
+        {
+            std::unique_lock lock(g_queue_mutex);
+            g_queue_ready.wait(lock, [] { return !g_queue.empty(); });
+            lines.swap(g_queue);
+            dropped = g_dropped;
+            g_dropped = 0;
+        }
+        const std::lock_guard lock(g_mutex);
+        if (g_file == nullptr) {
+            continue;
+        }
+        if (dropped) {
+            std::fprintf(g_file, "(%llu lignes du journal perdues : file pleine)\r\n", dropped);
+        }
+        for (const std::string& line : lines) {
+            std::fwrite(line.data(), 1, line.size(), g_file);
+        }
+        std::fflush(g_file);
+    }
+}
 
 // Chemin de notre DLL, pas du processus (qui est NAMS.exe).
 std::wstring module_directory() {
@@ -59,24 +95,42 @@ void open_log() {
         MoveFileExW((folder + L"nier_fsr.log").c_str(), (folder + L"nier_fsr.previous.log").c_str(),
                     MOVEFILE_REPLACE_EXISTING);
         g_file = _wfsopen((folder + L"nier_fsr.log").c_str(), L"wb", _SH_DENYWR);
+        if (g_file != nullptr) {
+            std::thread(writer).detach();
+        }
     }
 }
 
 void log(const char* format, ...) {
-    const std::lock_guard lock(g_mutex);
-    if (g_file == nullptr) {
-        return;
-    }
     SYSTEMTIME now;
     GetLocalTime(&now);
-    std::fprintf(g_file, "%04u-%02u-%02u %02u:%02u:%02u.%03u ", now.wYear, now.wMonth, now.wDay, now.wHour,
-                 now.wMinute, now.wSecond, now.wMilliseconds);
+    char head[32];
+    std::snprintf(head, sizeof(head), "%04u-%02u-%02u %02u:%02u:%02u.%03u ", now.wYear, now.wMonth, now.wDay,
+                  now.wHour, now.wMinute, now.wSecond, now.wMilliseconds);
+    std::string line = head;
     va_list args;
     va_start(args, format);
-    std::vfprintf(g_file, format, args);
+    va_list copy;
+    va_copy(copy, args);
+    const int length = std::vsnprintf(nullptr, 0, format, copy);
+    va_end(copy);
+    if (length > 0) {
+        const size_t at = line.size();
+        line.resize(at + static_cast<size_t>(length) + 1);
+        std::vsnprintf(line.data() + at, static_cast<size_t>(length) + 1, format, args);
+        line.resize(at + static_cast<size_t>(length));
+    }
     va_end(args);
-    std::fputs("\r\n", g_file);
-    std::fflush(g_file);
+    line += "\r\n";
+    {
+        const std::lock_guard lock(g_queue_mutex);
+        if (g_queue.size() >= kMaxQueued) {
+            ++g_dropped;
+            return;
+        }
+        g_queue.push_back(std::move(line));
+    }
+    g_queue_ready.notify_one();
 }
 
 namespace watch {

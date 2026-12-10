@@ -18,12 +18,17 @@
 #include "bench/metrics.h"
 #include "capture/pipeline_clock.h"
 #include "capture/resource_clock.h"
+#include "diag/log.h"
 
 namespace bench::stall_sampler {
 namespace {
 
-constexpr double kStallStartMs = 30;  // no Present for this long: start sampling
-constexpr double kStallLogMs = 40;    // frames at least this long are written
+// Thresholds; freezes.flag (instead of stalls.flag) raises them so that only real freezes are sampled and the
+// game is not slowed down the rest of the time.
+double kStallStartMs = 30;  // no Present for this long: start sampling
+double kStallLogMs = 40;    // frames at least this long are written
+// Any frame of the game this long, while a segment measures, is written to the log with the time of day.
+constexpr double kFreezeLogMs = 200;
 constexpr double kSampleEveryMs = 5;
 constexpr unsigned kBusyThreads = 3;      // sampled besides the Present thread
 constexpr unsigned kStackCandidates = 24;  // module addresses kept per sample
@@ -428,7 +433,19 @@ void after_present() {
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
     g_present_thread = GetCurrentThreadId();
-    g_last_present = now.QuadPart;
+    const LONGLONG previous = g_last_present.exchange(now.QuadPart);
+    if (previous && g_qpc_per_ms > 0 && metrics::segment_running()) {
+        const double ms = static_cast<double>(now.QuadPart - previous) / g_qpc_per_ms;
+        if (ms >= kFreezeLogMs) {
+            PROCESS_MEMORY_COUNTERS_EX memory{};
+            memory.cb = sizeof(memory);
+            GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory),
+                                 sizeof(memory));
+            diag::log("bench: frame of %.0f ms (game private memory %.0f MB, page faults %lu)", ms,
+                      static_cast<double>(memory.PrivateUsage) / (1024.0 * 1024.0),
+                      static_cast<unsigned long>(memory.PageFaultCount));
+        }
+    }
     if (g_profiling.load()) {
         const controller::Progress progress = controller::progress();
         std::string phase;
@@ -450,7 +467,12 @@ void after_present() {
             std::thread(run_profile).detach();
         }
         // Research tool only: it costs frames (b4_s34: over the sea went from 0 to 52 stutters a minute with it).
-        if (GetFileAttributesW((metrics::directory() + L"stalls.flag").c_str()) == INVALID_FILE_ATTRIBUTES) {
+        const bool freezes =
+            GetFileAttributesW((metrics::directory() + L"freezes.flag").c_str()) != INVALID_FILE_ATTRIBUTES;
+        if (freezes) {
+            kStallStartMs = 150;
+            kStallLogMs = 200;
+        } else if (GetFileAttributesW((metrics::directory() + L"stalls.flag").c_str()) == INVALID_FILE_ATTRIBUTES) {
             return;
         }
         std::thread(run).detach();

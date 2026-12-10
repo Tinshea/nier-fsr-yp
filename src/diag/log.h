@@ -7,7 +7,8 @@ namespace diag {
 // Ouvre nier_fsr.log à côté de la DLL (écrasé à chaque lancement).
 void open_log();
 
-// Ajoute une ligne horodatée (format printf, texte UTF-8).
+// Ajoute une ligne horodatée (format printf, texte UTF-8). Ne touche pas au disque : un thread à part écrit la
+// ligne aussitôt après.
 void log(const char* format, ...);
 
 // Dossier de la DLL, avec '\\' final.
