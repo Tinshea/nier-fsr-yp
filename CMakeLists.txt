@@ -31,6 +31,7 @@ add_library(nier_fsr SHARED
     src/menu/menu.cpp
     src/fsr/jitter.cpp
     src/fsr/region.cpp
+    src/fsr/compute_region.cpp
     src/fsr/list_state.cpp
     src/fsr/list_hooks.cpp
     src/fsr/upscaler.cpp
@@ -122,7 +123,8 @@ add_test(NAME mip COMMAND mip_test)
 set_tests_properties(mip PROPERTIES RESOURCE_LOCK log)
 
 add_executable(inventory_test tests/inventory_test.cpp src/capture/inventory.cpp src/capture/constants.cpp
-               src/fsr/list_state.cpp src/hooks/patch.cpp src/diag/log.cpp)
+               src/fsr/list_state.cpp src/fsr/compute_region.cpp src/fsr/region.cpp src/hooks/patch.cpp
+               src/diag/log.cpp)
 target_include_directories(inventory_test PRIVATE src)
 target_link_libraries(inventory_test PRIVATE d3d12 dxgi d3dcompiler)
 add_test(NAME inventory COMMAND inventory_test)

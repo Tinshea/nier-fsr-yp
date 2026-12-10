@@ -11,6 +11,7 @@
 #include "capture/passtime.h"
 #include "capture/shader_patch.h"
 #include "capture/shaders.h"
+#include "fsr/compute_region.h"
 #include "fsr/control.h"
 #include "fsr/framegen.h"
 #include "fsr/jitter.h"
@@ -410,6 +411,19 @@ void read_camera_at_dispatch(ID3D12GraphicsCommandList* self) {
     }
 }
 
+using ComputePipelineFn = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, const D3D12_COMPUTE_PIPELINE_STATE_DESC*,
+                                                      REFIID, void**);
+
+HRESULT STDMETHODCALLTYPE compute_pipeline_hook(ID3D12Device* self, const D3D12_COMPUTE_PIPELINE_STATE_DESC* desc,
+                                                REFIID riid, void** pipeline) {
+    const HRESULT result =
+        hooks::original_of<ComputePipelineFn>(self, slot::kDeviceCreateComputePipelineState)(self, desc, riid, pipeline);
+    if (SUCCEEDED(result) && desc && pipeline && *pipeline) {
+        compute_region::on_pipeline(*pipeline, desc->CS);
+    }
+    return result;
+}
+
 void STDMETHODCALLTYPE dispatch_hook(ID3D12GraphicsCommandList* self, UINT x, UINT y, UINT z) {
     if (inventory::skipped(list_state::current_pipeline(self))) {
         return;
@@ -420,6 +434,9 @@ void STDMETHODCALLTYPE dispatch_hook(ID3D12GraphicsCommandList* self, UINT x, UI
     if (recording()) {
         with_list(self, [](ListLog& list) { ++list.dispatches; });
         note_inventory(self, true);
+    }
+    if (!list_state::ours_active()) {
+        compute_region::adjust(self, list_state::current_pipeline(self), x, y);
     }
     ORIGINAL(DispatchFn, slot::kListDispatch)(self, x, y, z);
 }
@@ -1273,6 +1290,8 @@ void on_device(ID3D12Device* device) {
     }
     read_region_flag();
     inventory::install(device, &tracked_name);
+    // Sans effet si l'inventaire a déjà pris la case : son accroche prévient compute_region elle aussi.
+    hooks::patch_vtable(device, slot::kDeviceCreateComputePipelineState, reinterpret_cast<void*>(&compute_pipeline_hook));
     if (inventory::active()) {
         mip_bias::set_root_observer(&inventory::on_root_signature);
     }

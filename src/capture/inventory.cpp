@@ -15,6 +15,7 @@
 
 #include "capture/constants.h"
 #include "diag/log.h"
+#include "fsr/compute_region.h"
 #include "fsr/list_state.h"
 #include "hooks/patch.h"
 #include "hooks/slots.h"
@@ -231,6 +232,9 @@ HRESULT STDMETHODCALLTYPE compute_hook(ID3D12Device* self, const D3D12_COMPUTE_P
         Pipeline entry;
         entry.cs = keep(desc->CS);
         g_pipelines[*pipeline] = entry;
+    }
+    if (SUCCEEDED(result) && desc && pipeline && *pipeline) {
+        compute_region::on_pipeline(*pipeline, desc->CS);
     }
     return result;
 }
