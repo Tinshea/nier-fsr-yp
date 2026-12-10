@@ -39,6 +39,7 @@
 
 #include "diag/log.h"
 #include "diag/file_watch.h"
+#include "diag/hook_cost.h"
 #include "hooks/patch.h"
 #include "hooks/slots.h"
 
@@ -344,6 +345,7 @@ using IndirectFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, ID3D12Co
 
 HRESULT STDMETHODCALLTYPE reset_hook(ID3D12GraphicsCommandList* self, ID3D12CommandAllocator* allocator,
                                      ID3D12PipelineState* state) {
+    diag::hook_cost::Scope cost;
     if (recording()) {
         with_list(self, [](ListLog& list) { list = ListLog{}; });
         if (g_passtime_on.load()) {
@@ -355,6 +357,7 @@ HRESULT STDMETHODCALLTYPE reset_hook(ID3D12GraphicsCommandList* self, ID3D12Comm
     list_state::on_list_reset(self);
     list_state::on_reset(self, state);
     fsr_control::on_reset(self);
+    cost.stop();
     return ORIGINAL(ResetFn, slot::kListReset)(self, allocator, state);
 }
 
@@ -368,6 +371,7 @@ void note_shader(ID3D12GraphicsCommandList* self) {
 }
 
 void STDMETHODCALLTYPE draw_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b, UINT c, UINT d) {
+    diag::hook_cost::Scope cost;
     if (inventory::skipped(list_state::current_pipeline(self))) {
         return;
     }
@@ -378,10 +382,12 @@ void STDMETHODCALLTYPE draw_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b
         note_shader(self);
         note_inventory(self, false);
     }
+    cost.stop();
     ORIGINAL(DrawFn, slot::kListDrawInstanced)(self, a, b, c, d);
 }
 
 void STDMETHODCALLTYPE draw_indexed_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b, UINT c, INT d, UINT e) {
+    diag::hook_cost::Scope cost;
     if (inventory::skipped(list_state::current_pipeline(self))) {
         return;
     }
@@ -392,6 +398,7 @@ void STDMETHODCALLTYPE draw_indexed_hook(ID3D12GraphicsCommandList* self, UINT a
         note_shader(self);
         note_inventory(self, false);
     }
+    cost.stop();
     ORIGINAL(DrawIndexedFn, slot::kListDrawIndexedInstanced)(self, a, b, c, d, e);
 }
 
@@ -426,6 +433,7 @@ HRESULT STDMETHODCALLTYPE compute_pipeline_hook(ID3D12Device* self, const D3D12_
 }
 
 void STDMETHODCALLTYPE dispatch_hook(ID3D12GraphicsCommandList* self, UINT x, UINT y, UINT z) {
+    diag::hook_cost::Scope cost;
     if (inventory::skipped(list_state::current_pipeline(self))) {
         return;
     }
@@ -439,16 +447,19 @@ void STDMETHODCALLTYPE dispatch_hook(ID3D12GraphicsCommandList* self, UINT x, UI
     if (!list_state::ours_active()) {
         compute_region::adjust(self, list_state::current_pipeline(self), x, y);
     }
+    cost.stop();
     ORIGINAL(DispatchFn, slot::kListDispatch)(self, x, y, z);
 }
 
 void STDMETHODCALLTYPE indirect_hook(ID3D12GraphicsCommandList* self, ID3D12CommandSignature* signature, UINT count,
                                      ID3D12Resource* arguments, UINT64 offset, ID3D12Resource* counter,
                                      UINT64 counter_offset) {
+    diag::hook_cost::Scope cost;
     if (recording()) {
         with_list(self, [](ListLog& list) { ++list.indirect; });
         note_inventory(self, false);
     }
+    cost.stop();
     ORIGINAL(IndirectFn, slot::kListExecuteIndirect)(self, signature, count, arguments, offset, counter,
                                                      counter_offset);
 }
@@ -456,6 +467,7 @@ void STDMETHODCALLTYPE indirect_hook(ID3D12GraphicsCommandList* self, ID3D12Comm
 void STDMETHODCALLTYPE copy_texture_hook(ID3D12GraphicsCommandList* self, const D3D12_TEXTURE_COPY_LOCATION* target,
                                          UINT x, UINT y, UINT z, const D3D12_TEXTURE_COPY_LOCATION* source,
                                          const D3D12_BOX* box) {
+    diag::hook_cost::Scope cost;
     if (recording() && target && source) {
         // Les envois de textures du jeu (tampon -> texture non suivie) ne sont pas utiles ici.
         const std::string from = resource_name(source->pResource);
@@ -464,6 +476,7 @@ void STDMETHODCALLTYPE copy_texture_hook(ID3D12GraphicsCommandList* self, const 
             add_line(self, "    copie région " + from + " => " + to);
         }
     }
+    cost.stop();
     ORIGINAL(CopyTextureFn, slot::kListCopyTextureRegion)(self, target, x, y, z, source, box);
     if (source && is_scene_color(source->pResource)) {
         D3D12_VIEWPORT adjusted[D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
@@ -479,21 +492,26 @@ void STDMETHODCALLTYPE copy_texture_hook(ID3D12GraphicsCommandList* self, const 
 
 void STDMETHODCALLTYPE copy_resource_hook(ID3D12GraphicsCommandList* self, ID3D12Resource* target,
                                           ID3D12Resource* source) {
+    diag::hook_cost::Scope cost;
     if (recording()) {
         add_line(self, "    copie " + resource_name(source) + " => " + resource_name(target));
     }
+    cost.stop();
     ORIGINAL(CopyResourceFn, slot::kListCopyResource)(self, target, source);
 }
 
 void STDMETHODCALLTYPE resolve_hook(ID3D12GraphicsCommandList* self, ID3D12Resource* target, UINT target_index,
                                     ID3D12Resource* source, UINT source_index, DXGI_FORMAT format) {
+    diag::hook_cost::Scope cost;
     if (recording()) {
         add_line(self, "    resolve " + resource_name(source) + " => " + resource_name(target));
     }
+    cost.stop();
     ORIGINAL(ResolveFn, slot::kListResolveSubresource)(self, target, target_index, source, source_index, format);
 }
 
 void STDMETHODCALLTYPE viewports_hook(ID3D12GraphicsCommandList* self, UINT count, const D3D12_VIEWPORT* viewports) {
+    diag::hook_cost::Scope cost;
     if (recording() && count && viewports) {
         const D3D12_VIEWPORT& v = viewports[0];
         add_line(self, text("      viewport %.2f,%.2f %.2fx%.2f", v.TopLeftX, v.TopLeftY, v.Width, v.Height));
@@ -512,10 +530,12 @@ void STDMETHODCALLTYPE viewports_hook(ID3D12GraphicsCommandList* self, UINT coun
             add_line(self, text("      envoyé %.4f,%.4f", adjusted[0].TopLeftX, adjusted[0].TopLeftY));
         }
     }
+    cost.stop();
     ORIGINAL(ViewportsFn, slot::kListRSSetViewports)(self, count, viewports);
 }
 
 void STDMETHODCALLTYPE scissor_hook(ID3D12GraphicsCommandList* self, UINT count, const D3D12_RECT* rects) {
+    diag::hook_cost::Scope cost;
     if (recording() && count && rects) {
         const D3D12_RECT& r = rects[0];
         add_line(self, text("      scissor %ld,%ld %ld,%ld", r.left, r.top, r.right, r.bottom));
@@ -526,15 +546,18 @@ void STDMETHODCALLTYPE scissor_hook(ID3D12GraphicsCommandList* self, UINT count,
         region::scale_scissors(self, count, rects, reduced);
         rects = reduced;
     }
+    cost.stop();
     ORIGINAL(ScissorFn, slot::kListRSSetScissorRects)(self, count, rects);
 }
 
 void STDMETHODCALLTYPE copy_buffer_hook(ID3D12GraphicsCommandList* self, ID3D12Resource* target, UINT64 target_offset,
                                         ID3D12Resource* source, UINT64 source_offset, UINT64 size) {
+    diag::hook_cost::Scope cost;
     if (inventory::active() && target && source) {
         inventory::on_copy(target->GetGPUVirtualAddress() + target_offset,
                            source->GetGPUVirtualAddress() + source_offset, size);
     }
+    cost.stop();
     ORIGINAL(CopyBufferFn, slot::kListCopyBufferRegion)(self, target, target_offset, source, source_offset, size);
 }
 
@@ -596,6 +619,7 @@ void copy_for_view(ID3D12GraphicsCommandList* self, UINT count, const D3D12_RESO
 
 void STDMETHODCALLTYPE barrier_hook(ID3D12GraphicsCommandList* self, UINT count,
                                     const D3D12_RESOURCE_BARRIER* barriers) {
+    diag::hook_cost::Scope cost;
     if (recording() && barriers) {
         for (UINT i = 0; i < count; ++i) {
             if (barriers[i].Type != D3D12_RESOURCE_BARRIER_TYPE_TRANSITION) {
@@ -609,6 +633,7 @@ void STDMETHODCALLTYPE barrier_hook(ID3D12GraphicsCommandList* self, UINT count,
             }
         }
     }
+    cost.stop();
     ORIGINAL(BarrierFn, slot::kListResourceBarrier)(self, count, barriers);
     fsr_control::on_barriers(self, count, barriers);
     if (recording() && barriers) {
@@ -641,6 +666,7 @@ void note_binding(UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE* targets, D3D12_
 void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT count,
                                         const D3D12_CPU_DESCRIPTOR_HANDLE* targets, BOOL contiguous,
                                         const D3D12_CPU_DESCRIPTOR_HANDLE* depth) {
+    diag::hook_cost::Scope cost;
     bool prepass = false;
     bool scene = false;
     if (depth && g_search.load(std::memory_order_relaxed)) {
@@ -738,6 +764,7 @@ void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT co
             dump::copy_texture(self, calls, dump::Role::Upscaled, upscaled, upscaled_state, g_frame_number.load());
         }
     }
+    cost.stop();
     ORIGINAL(SetTargetsFn, slot::kListOMSetRenderTargets)(self, count, targets, contiguous, depth);
     if (region::enabled()) {
         // Taille de la première cible, ou de la profondeur seule.
@@ -808,14 +835,17 @@ void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT co
 void STDMETHODCALLTYPE clear_depth_hook(ID3D12GraphicsCommandList* self, D3D12_CPU_DESCRIPTOR_HANDLE view,
                                         D3D12_CLEAR_FLAGS flags, FLOAT depth, UINT8 stencil, UINT count,
                                         const D3D12_RECT* rects) {
+    diag::hook_cost::Scope cost;
     if (recording()) {
         add_line(self, text("    efface profondeur %s à %.3f", view_name(view).c_str(), depth));
     }
+    cost.stop();
     ORIGINAL(ClearDepthFn, slot::kListClearDepthStencilView)(self, view, flags, depth, stencil, count, rects);
 }
 
 void STDMETHODCALLTYPE clear_target_hook(ID3D12GraphicsCommandList* self, D3D12_CPU_DESCRIPTOR_HANDLE view,
                                          const FLOAT* color, UINT count, const D3D12_RECT* rects) {
+    diag::hook_cost::Scope cost;
     if (color) {
         classify_clear(view_resource(view), color);
     }
@@ -823,10 +853,12 @@ void STDMETHODCALLTYPE clear_target_hook(ID3D12GraphicsCommandList* self, D3D12_
         add_line(self, text("    efface %s à (%.2f %.2f %.2f %.2f)", view_name(view).c_str(), color[0], color[1],
                             color[2], color[3]));
     }
+    cost.stop();
     ORIGINAL(ClearTargetFn, slot::kListClearRenderTargetView)(self, view, color, count, rects);
 }
 
 void STDMETHODCALLTYPE begin_event_hook(ID3D12GraphicsCommandList* self, UINT metadata, const void* data, UINT size) {
+    diag::hook_cost::Scope cost;
     // Marqueurs PIX : 0 = UTF-16, 1 = ANSI. Les autres encodages sont ignorés.
     if (recording() && data && size && metadata <= 1) {
         if (metadata == 1) {
@@ -839,6 +871,7 @@ void STDMETHODCALLTYPE begin_event_hook(ID3D12GraphicsCommandList* self, UINT me
             add_line(self, std::string("    marqueur ") + utf8);
         }
     }
+    cost.stop();
     ORIGINAL(BeginEventFn, slot::kListBeginEvent)(self, metadata, data, size);
 }
 
@@ -851,15 +884,18 @@ void record_constants(ID3D12GraphicsCommandList* self, const char* kind, UINT ro
 
 void STDMETHODCALLTYPE graphics_cbv_hook(ID3D12GraphicsCommandList* self, UINT root,
                                          D3D12_GPU_VIRTUAL_ADDRESS address) {
+    diag::hook_cost::Scope cost;
     if (recording()) {
         record_constants(self, "graphics", root, address);
     }
     list_state::on_cbv(self, list_state::kGraphics, root, address);
+    cost.stop();
     ORIGINAL(RootCbvFn, slot::kListSetGraphicsRootCbv)(self, root, address);
 }
 
 void STDMETHODCALLTYPE compute_cbv_hook(ID3D12GraphicsCommandList* self, UINT root,
                                         D3D12_GPU_VIRTUAL_ADDRESS address) {
+    diag::hook_cost::Scope cost;
     // La caméra de la scène : paramètre 0 du calcul pendant la pré-passe de profondeur.
     if (root == 0 && t_prepass_list == self) {
         unsigned char bytes[sizeof(camera::Block)];
@@ -877,12 +913,13 @@ void STDMETHODCALLTYPE compute_cbv_hook(ID3D12GraphicsCommandList* self, UINT ro
         record_constants(self, "compute", root, address);
     }
     list_state::on_cbv(self, list_state::kCompute, root, address);
+    cost.stop();
     ORIGINAL(RootCbvFn, slot::kListSetComputeRootCbv)(self, root, address);
 }
 
 void patch_list(void* list) {
     const auto patch = [list](unsigned index, auto* detour) {
-        hooks::patch_vtable(list, index, reinterpret_cast<void*>(detour));
+        hooks::patch_vtable(list, index, reinterpret_cast<void*>(detour), hooks::kListGroup);
     };
     patch(slot::kListReset, &reset_hook);
     patch(slot::kListDrawInstanced, &draw_hook);
@@ -1348,9 +1385,38 @@ void mark_plugin_work(ID3D12GraphicsCommandList* list, const char* label) {
     }
 }
 
+// Sans FSR (ni génération d'images, qui en dépend), les interceptions des command lists du jeu ne servent à rien :
+// elles sont rendues au jeu, dont les appels ne passent plus par nous (notes/bench/b4.md, « The plugin's own CPU
+// cost »). Elles restent pour la recherche (inventaire, capture, vue de diagnostic) et avec nier_fsr_keephooks.flag,
+// pour comparer. Une capture lancée pendant qu'elles sont rendues commence par une image incomplète.
+diag::Flag g_keep_hooks{L"nier_fsr_keephooks.flag"};
+
+void update_list_hooks() {
+    static bool on = true;
+    static unsigned frames = 0;
+    const bool wanted = (menu::fsr_enabled() && !fsr::failed()) || recording() || inventory::active() ||
+                        view::mode() != view::Mode::Off || g_keep_hooks.read() ||
+                        diag::file_watch::exists(diag::directory() + L"nier_fsr_capture.flag");
+    if (wanted != on) {
+        const hooks::GroupSwitch done = hooks::set_group_active(hooks::kListGroup, wanted);
+        on = wanted;
+        diag::log("interceptions des command lists : %s (%u cases réécrites, %u laissées à un autre outil)",
+                  wanted ? "reprises" : "rendues au jeu", done.switched, done.kept);
+    }
+    if (++frames == 1500) {
+        frames = 0;
+        const diag::hook_cost::Totals cost = diag::hook_cost::take();
+        diag::log("coût du plugin sur 1500 images : %.0f appels interceptés par image, environ %.3f ms de processeur "
+                  "par image (interceptions %s)",
+                  static_cast<double>(cost.calls) / 1500.0, cost.sampled_ms / 1500.0,
+                  on ? "actives" : "rendues au jeu");
+    }
+}
+
 void on_present(IDXGISwapChain* chain) {
     check_view_key();
     fsr_control::on_present(g_queue);
+    update_list_hooks();
     camera::end_frame();
     float reprojection[16];
     const bool known = camera::frame_reprojection(reprojection);

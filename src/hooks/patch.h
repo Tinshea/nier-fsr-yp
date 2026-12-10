@@ -11,7 +11,21 @@ bool patch_import(const char* dll, const char* function, void* detour, void** or
 bool patch_module_import(void* module, const char* dll, const char* function, void* detour, void** original);
 
 // Remplace la case `slot` de la vtable de `object`. Sans effet si cette vtable est déjà patchée.
-bool patch_vtable(void* object, unsigned slot, void* detour);
+// `group` (non nul) : la case peut être rendue au jeu et reprise avec set_group_active.
+bool patch_vtable(void* object, unsigned slot, void* detour, int group = 0);
+
+// Groupe des interceptions des command lists du jeu (capture/frame_graph, fsr/list_hooks).
+constexpr int kListGroup = 1;
+
+struct GroupSwitch {
+    unsigned switched = 0;  // cases réécrites
+    unsigned kept = 0;      // cases laissées : un autre outil s'est intercalé après nous
+};
+
+// Remet dans chaque case du groupe notre fonction (true) ou l'originale (false). Les appels en cours finissent
+// normalement ; original_of reste valable dans les deux cas.
+GroupSwitch set_group_active(int group, bool active);
+bool group_active(int group);
 
 // Ancienne fonction de la case `slot` pour la vtable de `object`.
 void* vtable_original(void* object, unsigned slot);

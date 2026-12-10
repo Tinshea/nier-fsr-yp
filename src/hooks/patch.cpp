@@ -13,6 +13,12 @@ namespace {
 
 std::shared_mutex g_mutex;
 std::map<std::pair<void**, unsigned>, void*> g_originals;
+struct Grouped {
+    void* detour;
+    int group;
+};
+std::map<std::pair<void**, unsigned>, Grouped> g_grouped;
+std::map<int, bool> g_group_off;  // groupes rendus au jeu
 
 bool write_pointer(void** address, void* value) {
     DWORD protection = 0;
@@ -72,7 +78,7 @@ bool patch_module_import(void* module, const char* dll, const char* function, vo
     return false;
 }
 
-bool patch_vtable(void* object, unsigned slot, void* detour) {
+bool patch_vtable(void* object, unsigned slot, void* detour, int group) {
     void** table = *static_cast<void***>(object);
     const std::unique_lock lock(g_mutex);
     if (g_originals.contains({table, slot})) {
@@ -80,11 +86,43 @@ bool patch_vtable(void* object, unsigned slot, void* detour) {
     }
     // L'original est enregistré avant la bascule : un autre thread peut appeler aussitôt.
     g_originals[{table, slot}] = table[slot];
+    if (group != 0) {
+        g_grouped[{table, slot}] = {detour, group};
+        if (g_group_off[group]) {
+            return true;  // groupe rendu au jeu : la case sera prise quand il reviendra
+        }
+    }
     if (!write_pointer(&table[slot], detour)) {
         g_originals.erase({table, slot});
         return false;
     }
     return true;
+}
+
+GroupSwitch set_group_active(int group, bool active) {
+    GroupSwitch out;
+    const std::unique_lock lock(g_mutex);
+    g_group_off[group] = !active;
+    for (const auto& [key, grouped] : g_grouped) {
+        if (grouped.group != group) continue;
+        void** cell = &key.first[key.second];
+        void* original = g_originals[key];
+        void* from = active ? original : grouped.detour;
+        void* to = active ? grouped.detour : original;
+        if (*cell == to) continue;
+        if (*cell != from) {
+            ++out.kept;  // quelqu'un d'autre a pris la case après nous : on ne défait pas son travail
+            continue;
+        }
+        if (write_pointer(cell, to)) ++out.switched;
+    }
+    return out;
+}
+
+bool group_active(int group) {
+    const std::shared_lock lock(g_mutex);
+    const auto found = g_group_off.find(group);
+    return found == g_group_off.end() || !found->second;
 }
 
 void* vtable_original(void* object, unsigned slot) {

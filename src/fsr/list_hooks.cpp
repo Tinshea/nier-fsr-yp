@@ -5,6 +5,7 @@
 #include <unordered_map>
 
 #include "diag/log.h"
+#include "diag/hook_cost.h"
 #include "fsr/region.h"
 #include "hooks/patch.h"
 #include "hooks/slots.h"
@@ -29,7 +30,9 @@ Function original(List* list, unsigned index) {
 }
 
 void STDMETHODCALLTYPE heaps_hook(List* self, UINT count, ID3D12DescriptorHeap* const* heaps) {
+    diag::hook_cost::Scope cost;
     on_heaps(self, count, heaps);
+    cost.stop();
     original<HeapsFn>(self, slot::kListSetDescriptorHeaps)(self, count, heaps);
 }
 
@@ -43,44 +46,58 @@ std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*> g_window;
 thread_local std::unordered_map<List*, ID3D12PipelineState*> t_ours;
 
 void STDMETHODCALLTYPE pipeline_hook(List* self, ID3D12PipelineState* pipeline) {
+    diag::hook_cost::Scope cost;
     on_pipeline(self, pipeline);
     t_ours.erase(self);
+    cost.stop();
     original<PipelineFn>(self, slot::kListSetPipelineState)(self, pipeline);
 }
 
 template <Bind bind, unsigned index>
 void STDMETHODCALLTYPE signature_hook(List* self, ID3D12RootSignature* signature) {
+    diag::hook_cost::Scope cost;
     on_signature(self, bind, signature);
+    cost.stop();
     original<SignatureFn>(self, index)(self, signature);
 }
 
 template <Bind bind, unsigned index>
 void STDMETHODCALLTYPE table_hook(List* self, UINT root, D3D12_GPU_DESCRIPTOR_HANDLE handle) {
+    diag::hook_cost::Scope cost;
     on_table(self, bind, root, handle);
+    cost.stop();
     original<TableFn>(self, index)(self, root, handle);
 }
 
 template <Bind bind, unsigned index>
 void STDMETHODCALLTYPE constant_hook(List* self, UINT root, UINT value, UINT offset) {
+    diag::hook_cost::Scope cost;
     on_constants(self, bind, root, 1, &value, offset);
+    cost.stop();
     original<ConstantFn>(self, index)(self, root, value, offset);
 }
 
 template <Bind bind, unsigned index>
 void STDMETHODCALLTYPE constants_hook(List* self, UINT root, UINT count, const void* data, UINT offset) {
+    diag::hook_cost::Scope cost;
     on_constants(self, bind, root, count, data, offset);
+    cost.stop();
     original<ConstantsFn>(self, index)(self, root, count, data, offset);
 }
 
 template <Bind bind, unsigned index>
 void STDMETHODCALLTYPE srv_hook(List* self, UINT root, D3D12_GPU_VIRTUAL_ADDRESS address) {
+    diag::hook_cost::Scope cost;
     on_srv(self, bind, root, address);
+    cost.stop();
     original<AddressFn>(self, index)(self, root, address);
 }
 
 template <Bind bind, unsigned index>
 void STDMETHODCALLTYPE uav_hook(List* self, UINT root, D3D12_GPU_VIRTUAL_ADDRESS address) {
+    diag::hook_cost::Scope cost;
     on_uav(self, bind, root, address);
+    cost.stop();
     original<AddressFn>(self, index)(self, root, address);
 }
 
@@ -88,7 +105,7 @@ void STDMETHODCALLTYPE uav_hook(List* self, UINT root, D3D12_GPU_VIRTUAL_ADDRESS
 
 void patch_list(void* list) {
     const auto patch = [list](unsigned index, auto* detour) {
-        hooks::patch_vtable(list, index, reinterpret_cast<void*>(detour));
+        hooks::patch_vtable(list, index, reinterpret_cast<void*>(detour), hooks::kListGroup);
     };
     patch(slot::kListSetDescriptorHeaps, &heaps_hook);
     patch(slot::kListSetPipelineState, &pipeline_hook);

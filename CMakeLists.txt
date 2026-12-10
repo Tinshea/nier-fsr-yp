@@ -13,7 +13,7 @@ add_compile_options(/W4 /utf-8 /permissive-)
 
 add_library(nier_fsr SHARED
     src/entry/plugin.cpp
-    src/diag/log.cpp src/diag/file_watch.cpp
+    src/diag/log.cpp src/diag/file_watch.cpp src/diag/hook_cost.cpp
     src/diag/bench.cpp
     src/fsr/blur_force.cpp
     src/hooks/patch.cpp
