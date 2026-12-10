@@ -17,6 +17,7 @@
 #include "fsr/jitter.h"
 #include "fsr/list_hooks.h"
 #include "fsr/blur_force.h"
+#include "fsr/shadow_cache.h"
 #include "fsr/region.h"
 #include "fsr/transparents.h"
 #include "fsr/upscaler.h"
@@ -362,6 +363,7 @@ HRESULT STDMETHODCALLTYPE reset_hook(ID3D12GraphicsCommandList* self, ID3D12Comm
     list_state::on_list_reset(self);
     list_state::on_reset(self, state);
     fsr_control::on_reset(self);
+    shadow_cache::on_list_reset(self);
     cost.stop();
     return ORIGINAL(ResetFn, slot::kListReset)(self, allocator, state);
 }
@@ -377,7 +379,7 @@ void note_shader(ID3D12GraphicsCommandList* self) {
 
 void STDMETHODCALLTYPE draw_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b, UINT c, UINT d) {
     diag::hook_cost::Scope cost;
-    if (inventory::skipped(list_state::current_pipeline(self))) {
+    if (inventory::skipped(list_state::current_pipeline(self)) || shadow_cache::skip_draw(self)) {
         return;
     }
     list_state::choose_pipeline(self);
@@ -393,7 +395,7 @@ void STDMETHODCALLTYPE draw_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b
 
 void STDMETHODCALLTYPE draw_indexed_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b, UINT c, INT d, UINT e) {
     diag::hook_cost::Scope cost;
-    if (inventory::skipped(list_state::current_pipeline(self))) {
+    if (inventory::skipped(list_state::current_pipeline(self)) || shadow_cache::skip_draw(self)) {
         return;
     }
     list_state::choose_pipeline(self);
@@ -517,6 +519,9 @@ void STDMETHODCALLTYPE resolve_hook(ID3D12GraphicsCommandList* self, ID3D12Resou
 
 void STDMETHODCALLTYPE viewports_hook(ID3D12GraphicsCommandList* self, UINT count, const D3D12_VIEWPORT* viewports) {
     diag::hook_cost::Scope cost;
+    if (count && viewports) {
+        shadow_cache::on_viewport(self, viewports[0]);
+    }
     if (recording() && count && viewports) {
         const D3D12_VIEWPORT& v = viewports[0];
         add_line(self, text("      viewport %.2f,%.2f %.2fx%.2f", v.TopLeftX, v.TopLeftY, v.Width, v.Height));
@@ -676,6 +681,12 @@ void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT co
     bool scene = false;
     if (depth && g_search.load(std::memory_order_relaxed)) {
         note_binding(count, targets, *depth);
+    }
+    if (shadow_cache::enabled()) {
+        shadow_cache::on_targets(
+            self,
+            count == 1 && targets ? static_cast<ID3D12Resource*>(const_cast<void*>(view_resource(targets[0]))) : nullptr,
+            depth ? static_cast<ID3D12Resource*>(const_cast<void*>(view_resource(*depth))) : nullptr);
     }
     if (count == 1 && targets && depth) {
         const void* color = view_resource(targets[0]);
@@ -844,6 +855,12 @@ void STDMETHODCALLTYPE clear_depth_hook(ID3D12GraphicsCommandList* self, D3D12_C
     if (recording()) {
         add_line(self, text("    efface profondeur %s à %.3f", view_name(view).c_str(), depth));
     }
+    D3D12_RECT kept[3];
+    if (const unsigned spared = shadow_cache::clear_rects(
+            static_cast<ID3D12Resource*>(const_cast<void*>(view_resource(view))), count, kept)) {
+        count = spared;
+        rects = kept;
+    }
     cost.stop();
     ORIGINAL(ClearDepthFn, slot::kListClearDepthStencilView)(self, view, flags, depth, stencil, count, rects);
 }
@@ -857,6 +874,12 @@ void STDMETHODCALLTYPE clear_target_hook(ID3D12GraphicsCommandList* self, D3D12_
     if (recording() && color) {
         add_line(self, text("    efface %s à (%.2f %.2f %.2f %.2f)", view_name(view).c_str(), color[0], color[1],
                             color[2], color[3]));
+    }
+    D3D12_RECT kept[3];
+    if (const unsigned spared = shadow_cache::clear_rects(
+            static_cast<ID3D12Resource*>(const_cast<void*>(view_resource(view))), count, kept)) {
+        count = spared;
+        rects = kept;
     }
     cost.stop();
     ORIGINAL(ClearTargetFn, slot::kListClearRenderTargetView)(self, view, color, count, rects);
@@ -1313,8 +1336,14 @@ void update_variants() {
     static unsigned frames = 0;
     if (frames++ % 30 != 0) return;
     const VariantKey key = wanted_key();
+    // Off et Native AA ont la même zone (1,0) mais pas le même décalage de mipmap : suivi à part.
+    const bool upscaling = menu::mode() >= 1 && menu::fsr_enabled() && !region::blocked();
     std::unique_lock lock(g_variants_mutex);
-    if (key == g_live) return;
+    if (key == g_live) {
+        lock.unlock();
+        mip_bias::set_live(upscaling ? mip_bias::for_ratio(key.ratio()) : 0.0f);
+        return;
+    }
     const VariantMap& have = g_built[key];
     std::vector<std::pair<ID3D12PipelineState*, std::shared_ptr<PipelineCopy>>> missing;
     for (const auto& source : g_sources) {
@@ -1583,7 +1612,7 @@ void update_list_hooks() {
     static bool on = true;
     static unsigned frames = 0;
     const bool wanted = (menu::fsr_enabled() && !fsr::failed()) || recording() || inventory::active() ||
-                        view::mode() != view::Mode::Off || g_keep_hooks.read() ||
+                        view::mode() != view::Mode::Off || g_keep_hooks.read() || shadow_cache::enabled() ||
                         diag::file_watch::exists(diag::directory() + L"nier_fsr_capture.flag");
     if (wanted != on) {
         const hooks::GroupSwitch done = hooks::set_group_active(hooks::kListGroup, wanted);
@@ -1598,12 +1627,18 @@ void update_list_hooks() {
                   "par image (interceptions %s)",
                   static_cast<double>(cost.calls) / 1500.0, cost.sampled_ms / 1500.0,
                   on ? "actives" : "rendues au jeu");
+        const shadow_cache::Counts shadows = shadow_cache::take();
+        if (shadows.skipped_frames) {
+            diag::log("ombres : cascade lointaine sautée dans %u images sur 1500 (%u dessins en moins)",
+                      shadows.skipped_frames, shadows.skipped_draws);
+        }
     }
 }
 
 void on_present(IDXGISwapChain* chain) {
     check_view_key();
     fsr_control::on_present(g_queue);
+    shadow_cache::on_present();
     update_list_hooks();
     update_variants();
     camera::end_frame();

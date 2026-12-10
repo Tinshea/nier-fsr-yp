@@ -32,6 +32,7 @@ add_library(nier_fsr SHARED
     src/fsr/jitter.cpp
     src/fsr/region.cpp
     src/fsr/compute_region.cpp
+    src/fsr/shadow_cache.cpp
     src/fsr/list_state.cpp
     src/fsr/list_hooks.cpp
     src/fsr/upscaler.cpp
