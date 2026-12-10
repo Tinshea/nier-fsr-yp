@@ -53,8 +53,9 @@ Then open the game and set, in the NAMS menu or the YP launcher:
 - **FSR version**: 3.1 or 4
 - **FSR mode**: Native AA, Quality, Balanced, Performance or Ultra Performance
 - **NAMS render scale**: leave it at **1** (a FSR mode is ignored otherwise, and the log says so)
-- **FSR reactive mask** (Auto / On / Off, needs a restart): less ghosting on sparks and smoke. Auto means On with FSR 3.1 and Off with FSR 4
-- **FSR object velocity** (On / Off, needs a restart, **On by default**): gives FSR and frame generation the game's own motion of 2B and enemies, which removes the smearing on 2B when running or attacking (confirmed in game). The plugin switches the game's **Blur** option on in memory only (your settings file is not touched) and removes the game's motion blur, so you never see it
+- Every plugin option applies while you play, without a restart: frame generation right away, the FSR mode and object velocity within about a second (the plugin rebuilds a few shader versions in the background). Only the NAMS render scale and the game's own settings still need a restart. If you never use frame generation, the file `nier_fsr_nativechain.flag` in the plugins folder keeps the game's own swap chain; frame generation then needs a restart again
+- **FSR reactive mask** (Auto / On / Off): less ghosting on sparks and smoke. Auto means On with FSR 3.1 and Off with FSR 4
+- **FSR object velocity** (On / Off, **On by default**): gives FSR and frame generation the game's own motion of 2B and enemies, which removes the smearing on 2B when running or attacking (confirmed in game). The plugin switches the game's **Blur** option on in memory only (your settings file is not touched) and removes the game's motion blur, so you never see it
 
 > **If the game freezes,** NAMS reports "Heartbeat Flatline". That is how it reacts to an access violation inside a plugin, so a bug in this DLL can freeze the game. Back up your saves before testing.
 

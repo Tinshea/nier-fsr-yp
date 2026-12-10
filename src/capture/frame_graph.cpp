@@ -16,6 +16,7 @@
 #include "fsr/framegen.h"
 #include "fsr/jitter.h"
 #include "fsr/list_hooks.h"
+#include "fsr/blur_force.h"
 #include "fsr/region.h"
 #include "fsr/transparents.h"
 #include "fsr/upscaler.h"
@@ -30,6 +31,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
+#include <memory>
+#include <thread>
+#include <cmath>
 #include <mutex>
 #include <set>
 #include <shared_mutex>
@@ -996,17 +1001,7 @@ using CreatePipelineFn = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, const D3D12_
                                                      void**);
 
 // Zone de rendu réduite selon le mode choisi dans le menu ou le launcher (nier_fsr.json).
-void read_region_flag() {
-    menu::refresh();
-    const int mode = menu::mode();
-    if (mode >= 1 && menu::fsr_enabled()) {
-        const float ratio = region::ratio_for_mode(mode - 1);
-        region::configure(ratio);
-        mip_bias::set(mip_bias::for_ratio(ratio));
-        diag::log("FSR mode %d : zone de rendu réduite, ratio %.2f, décalage de mipmap %.2f", mode, ratio,
-                  mip_bias::for_ratio(ratio));
-    }
-}
+void read_region_flag();  // plus bas, avec les versions des pipelines
 
 // P2 : pixel shaders de classe U (voir notes/passes.md). Les lectures de l'écran au TEXCOORD0 sont ramenées à la
 // zone de rendu ; `keep` : numéros des instructions qui gardent le TEXCOORD0 d'origine (calcul de position).
@@ -1036,35 +1031,132 @@ const RegionShader kRegionShaders[] = {
     {0xe3b458cb91dbbcb6ull, {0, 2, 10}, "composition du brouillard"},
 };
 
-HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_GRAPHICS_PIPELINE_STATE_DESC* desc,
-                                               REFIID riid, void** pipeline) {
-    LARGE_INTEGER before, after;
-    QueryPerformanceCounter(&before);
-    const HRESULT result = ORIGINAL(CreatePipelineFn, slot::kDeviceCreateGraphicsPipelineState)(self, desc, riid,
-                                                                                               pipeline);
-    QueryPerformanceCounter(&after);
-    pipeline_clock::created.fetch_add(1, std::memory_order_relaxed);
-    pipeline_clock::ticks.fetch_add(static_cast<uint64_t>(after.QuadPart - before.QuadPart), std::memory_order_relaxed);
-    const uint64_t vertex_print =
-        SUCCEEDED(result) && region::enabled() && desc && pipeline && *pipeline && desc->VS.pShaderBytecode
-            ? shader_patch::fingerprint(desc->VS.pShaderBytecode, desc->VS.BytecodeLength)
-            : 0;
+// ---- Versions des pipelines du jeu (P2 zone réduite, P4 vitesse des objets), refaites en cours de partie ----
+// Les versions dépendent du mode (le ratio est écrit dans les shaders retouchés) et de la vitesse des objets. Pour
+// changer l'un ou l'autre sans redémarrer, le plugin garde une copie de la description de chaque pipeline concerné
+// (quelques dizaines) ; au changement, un thread à part crée les versions pour les nouveaux réglages, puis on bascule
+// au Present suivant. Les versions déjà faites sont gardées : revenir à un réglage déjà vu est immédiat.
+
+struct VariantKey {
+    int ratio_milli = 1000;  // 1000 : pas de zone réduite
+    bool velocity = false;
+    bool operator<(const VariantKey& o) const {
+        return ratio_milli != o.ratio_milli ? ratio_milli < o.ratio_milli : velocity < o.velocity;
+    }
+    bool operator==(const VariantKey& o) const { return ratio_milli == o.ratio_milli && velocity == o.velocity; }
+    float ratio() const { return static_cast<float>(ratio_milli) / 1000.0f; }
+};
+
+struct Made {
+    ID3D12PipelineState* region = nullptr;
+    ID3D12PipelineState* window = nullptr;
+    ID3D12PipelineState* always = nullptr;
+};
+
+// Copie complète d'une description de pipeline graphique (les pointeurs du jeu ne restent pas valables).
+struct PipelineCopy {
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
+    std::vector<uint8_t> vs, ps, ds, hs, gs;
+    std::vector<D3D12_INPUT_ELEMENT_DESC> elements;
+    std::vector<std::string> semantics;
+    std::vector<D3D12_SO_DECLARATION_ENTRY> outputs;
+    std::vector<std::string> output_names;
+    std::vector<UINT> strides;
+
+    explicit PipelineCopy(const D3D12_GRAPHICS_PIPELINE_STATE_DESC& d) : desc(d) {
+        const auto code = [](const D3D12_SHADER_BYTECODE& in, std::vector<uint8_t>& keep) {
+            const auto* bytes = static_cast<const uint8_t*>(in.pShaderBytecode);
+            keep.assign(bytes, bytes + (bytes ? in.BytecodeLength : 0));
+            return D3D12_SHADER_BYTECODE{keep.empty() ? nullptr : keep.data(), keep.size()};
+        };
+        desc.VS = code(d.VS, vs);
+        desc.PS = code(d.PS, ps);
+        desc.DS = code(d.DS, ds);
+        desc.HS = code(d.HS, hs);
+        desc.GS = code(d.GS, gs);
+        semantics.reserve(d.InputLayout.NumElements);
+        for (UINT i = 0; i < d.InputLayout.NumElements; ++i) {
+            semantics.emplace_back(d.InputLayout.pInputElementDescs[i].SemanticName);
+        }
+        for (UINT i = 0; i < d.InputLayout.NumElements; ++i) {
+            elements.push_back(d.InputLayout.pInputElementDescs[i]);
+            elements.back().SemanticName = semantics[i].c_str();
+        }
+        desc.InputLayout = {elements.empty() ? nullptr : elements.data(), static_cast<UINT>(elements.size())};
+        output_names.reserve(d.StreamOutput.NumEntries);
+        for (UINT i = 0; i < d.StreamOutput.NumEntries; ++i) {
+            const char* name = d.StreamOutput.pSODeclaration[i].SemanticName;
+            output_names.emplace_back(name ? name : "");
+        }
+        for (UINT i = 0; i < d.StreamOutput.NumEntries; ++i) {
+            outputs.push_back(d.StreamOutput.pSODeclaration[i]);
+            if (outputs.back().SemanticName) outputs.back().SemanticName = output_names[i].c_str();
+        }
+        strides.assign(d.StreamOutput.pBufferStrides, d.StreamOutput.pBufferStrides + d.StreamOutput.NumStrides);
+        desc.StreamOutput.pSODeclaration = outputs.empty() ? nullptr : outputs.data();
+        desc.StreamOutput.pBufferStrides = strides.empty() ? nullptr : strides.data();
+        desc.CachedPSO = {};
+        if (desc.pRootSignature) desc.pRootSignature->AddRef();  // gardée tant que la copie existe (jamais libérée)
+    }
+};
+
+// P4 : les trois shaders du jeu qui font la vitesse et le flou de mouvement (voir notes/passes.md).
+struct VelocityShader {
+    uint64_t fingerprint;
+    bool vertex;
+    bool (*patch)(const void*, size_t, std::vector<uint8_t>&);
+    const char* name;
+};
+const VelocityShader kVelocityShaders[] = {
+    {0xa4f4147be50789eeull, true, &shader_patch::signed_object_velocity, "vitesse des objets (signe, sans seuil ni étirement)"},
+    {0x4f81d3c6a6ea2faeull, false, &shader_patch::neutral_camera_velocity, "vitesse de la caméra (neutre)"},
+    {0x4b724da853e48ecfull, false, &shader_patch::disable_motion_blur, "flou de mouvement (coupé)"},
+};
+
+uint64_t print_of(const D3D12_SHADER_BYTECODE& code) {
+    return code.pShaderBytecode ? shader_patch::fingerprint(code.pShaderBytecode, code.BytecodeLength) : 0;
+}
+
+// Le pipeline peut recevoir une version selon le mode ou la vitesse des objets.
+bool variant_source(const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc) {
+    const uint64_t vertex = print_of(desc.VS);
+    const uint64_t pixel = print_of(desc.PS);
+    if (vertex == 0xc23e3f4c4e25a4daull || vertex == 0x7e916fd68d5fe90bull || pixel == 0x9de3139f2f3c4f15ull ||
+        pixel == 0xa90eb2374a204276ull) {
+        return true;
+    }
+    for (const RegionShader& shader : kRegionShaders) {
+        if (shader.fingerprint == pixel) return true;
+    }
+    for (const VelocityShader& shader : kVelocityShaders) {
+        if (shader.fingerprint == (shader.vertex ? vertex : pixel)) return true;
+    }
+    return false;
+}
+
+// Crée les versions d'un pipeline pour `key`. `self` : le device (nom exigé par ORIGINAL).
+Made make_variants(ID3D12Device* self, const D3D12_GRAPHICS_PIPELINE_STATE_DESC* desc, VariantKey key) {
+    Made out;
+    const bool reduced = key.ratio_milli > 1000;
+    const float inverse = 1.0f / key.ratio();
+    const auto create = [&](const D3D12_GRAPHICS_PIPELINE_STATE_DESC& replaced, ID3D12PipelineState*& made) {
+        return ORIGINAL(CreatePipelineFn, slot::kDeviceCreateGraphicsPipelineState)(self, &replaced,
+                                                                                    IID_PPV_ARGS(&made));
+    };
+    const uint64_t vertex_print = reduced ? print_of(desc->VS) : 0;
     if (vertex_print == 0xc23e3f4c4e25a4daull || vertex_print == 0x7e916fd68d5fe90bull) {
         // Masque d'ombres : le vertex shader porte les deux jeux de coordonnées. Deux formes selon le lieu.
         const bool dxil = vertex_print == 0xc23e3f4c4e25a4daull;
         const char* form = dxil ? "DXIL" : "SM 5";
         std::vector<uint8_t> vertex;
-        if (shader_patch::compile_shadow_mask_vertex(region::ratio(), dxil, vertex)) {
+        if (shader_patch::compile_shadow_mask_vertex(key.ratio(), dxil, vertex)) {
             D3D12_GRAPHICS_PIPELINE_STATE_DESC replaced = *desc;
             replaced.VS = {vertex.data(), vertex.size()};
-            ID3D12PipelineState* variant = nullptr;
-            const HRESULT made = ORIGINAL(CreatePipelineFn, slot::kDeviceCreateGraphicsPipelineState)(
-                self, &replaced, IID_PPV_ARGS(&variant));
+            const HRESULT made = create(replaced, out.region);
             if (SUCCEEDED(made)) {
-                static_cast<ID3D12PipelineState*>(*pipeline)->AddRef();
-                list_state::set_region_variant(static_cast<ID3D12PipelineState*>(*pipeline), variant);
                 diag::log("P2 : masque d'ombres (%s) : version pour la zone réduite prête", form);
             } else {
+                out.region = nullptr;
                 diag::log("P2 : masque d'ombres (%s) : version pour la zone réduite refusée (0x%08x)", form,
                           static_cast<unsigned>(made));
             }
@@ -1072,38 +1164,29 @@ HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_G
             diag::log("P2 : masque d'ombres : pas de vertex shader précompilé pour ce ratio");
         }
     }
-    if (SUCCEEDED(result) && region::enabled() && desc && pipeline && *pipeline && desc->PS.pShaderBytecode) {
-        const uint64_t print = shader_patch::fingerprint(desc->PS.pShaderBytecode, desc->PS.BytecodeLength);
+    if (reduced && desc->PS.pShaderBytecode) {
+        const uint64_t print = print_of(desc->PS);
         // Brume éclairée (particules de la Cité engloutie) : lit le brouillard avec une position d'écran calculée par
         // son vertex shader (TEXCOORD2 x g_TargetUvParam), donc hors de la zone réduite : grand rectangle net.
         if (print == 0x9de3139f2f3c4f15ull) {
             std::vector<uint8_t> patched;
-            ID3D12PipelineState* variant = nullptr;
             D3D12_GRAPHICS_PIPELINE_STATE_DESC replaced = *desc;
-            if (shader_patch::scale_mul_result(desc->PS.pShaderBytecode, desc->PS.BytecodeLength, 20,
-                                               1.0f / region::ratio(), patched) &&
-                (replaced.PS = {patched.data(), patched.size()}, true) &&
-                SUCCEEDED(ORIGINAL(CreatePipelineFn, slot::kDeviceCreateGraphicsPipelineState)(
-                    self, &replaced, IID_PPV_ARGS(&variant)))) {
-                list_state::set_region_variant(static_cast<ID3D12PipelineState*>(*pipeline), variant);
+            if (shader_patch::scale_mul_result(desc->PS.pShaderBytecode, desc->PS.BytecodeLength, 20, inverse, patched) &&
+                (replaced.PS = {patched.data(), patched.size()}, true) && SUCCEEDED(create(replaced, out.region))) {
                 diag::log("P2 : brume éclairée : version pour la zone réduite prête");
             } else {
+                out.region = nullptr;
                 diag::log("P2 : brume éclairée : retouche impossible");
             }
         }
         if (print == 0xa90eb2374a204276ull) {  // brouillard local, dessiné dans une texture 512x512
             std::vector<uint8_t> patched;
-            ID3D12PipelineState* variant = nullptr;
             D3D12_GRAPHICS_PIPELINE_STATE_DESC replaced = *desc;
-            if (shader_patch::scale_size_query(desc->PS.pShaderBytecode, desc->PS.BytecodeLength,
-                                               1.0f / region::ratio(), patched) &&
-                (replaced.PS = {patched.data(), patched.size()}, true) &&
-                SUCCEEDED(ORIGINAL(CreatePipelineFn, slot::kDeviceCreateGraphicsPipelineState)(
-                    self, &replaced, IID_PPV_ARGS(&variant)))) {
-                static_cast<ID3D12PipelineState*>(*pipeline)->AddRef();
-                list_state::set_window_variant(static_cast<ID3D12PipelineState*>(*pipeline), variant);
+            if (shader_patch::scale_size_query(desc->PS.pShaderBytecode, desc->PS.BytecodeLength, inverse, patched) &&
+                (replaced.PS = {patched.data(), patched.size()}, true) && SUCCEEDED(create(replaced, out.window))) {
                 diag::log("P2 : brouillard local : version pour la zone réduite prête");
             } else {
+                out.window = nullptr;
                 diag::log("P2 : brouillard local : retouche impossible");
             }
         }
@@ -1113,19 +1196,16 @@ HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_G
             }
             std::vector<uint8_t> patched;
             unsigned changed = 0;
-            if (shader_patch::scale_input_uv(desc->PS.pShaderBytecode, desc->PS.BytecodeLength, 1.0f / region::ratio(),
-                                             shader.keep, patched, &changed, shader.fit_screen)) {
+            if (shader_patch::scale_input_uv(desc->PS.pShaderBytecode, desc->PS.BytecodeLength, inverse, shader.keep,
+                                             patched, &changed, shader.fit_screen)) {
                 D3D12_GRAPHICS_PIPELINE_STATE_DESC replaced = *desc;
                 replaced.PS = {patched.data(), patched.size()};
-                ID3D12PipelineState* variant = nullptr;
-                const HRESULT made = ORIGINAL(CreatePipelineFn, slot::kDeviceCreateGraphicsPipelineState)(
-                    self, &replaced, IID_PPV_ARGS(&variant));
+                const HRESULT made = create(replaced, out.region);
                 if (SUCCEEDED(made)) {
-                    static_cast<ID3D12PipelineState*>(*pipeline)->AddRef();  // l'adresse ne doit pas être réutilisée
-                    list_state::set_region_variant(static_cast<ID3D12PipelineState*>(*pipeline), variant);
                     diag::log("P2 : %s (%016llx) : version pour la zone réduite prête (%u lectures)", shader.name,
                               static_cast<unsigned long long>(print), changed);
                 } else {
+                    out.region = nullptr;
                     diag::log("P2 : %s : version pour la zone réduite refusée (0x%08x)", shader.name,
                               static_cast<unsigned>(made));
                 }
@@ -1134,24 +1214,10 @@ HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_G
             }
         }
     }
-    if (SUCCEEDED(result) && desc && pipeline && *pipeline && menu::object_velocity_enabled()) {
-        // P4 : les trois shaders du jeu qui font la vitesse et le flou de mouvement (voir notes/passes.md).
-        struct VelocityShader {
-            uint64_t fingerprint;
-            bool vertex;
-            bool (*patch)(const void*, size_t, std::vector<uint8_t>&);
-            const char* name;
-        };
-        static const VelocityShader kVelocityShaders[] = {
-            {0xa4f4147be50789eeull, true, &shader_patch::signed_object_velocity, "vitesse des objets (signe, sans seuil ni étirement)"},
-            {0x4f81d3c6a6ea2faeull, false, &shader_patch::neutral_camera_velocity, "vitesse de la caméra (neutre)"},
-            {0x4b724da853e48ecfull, false, &shader_patch::disable_motion_blur, "flou de mouvement (coupé)"},
-        };
-        const D3D12_SHADER_BYTECODE& code_of_vertex = desc->VS;
-        const D3D12_SHADER_BYTECODE& code_of_pixel = desc->PS;
+    if (key.velocity) {
         for (const VelocityShader& shader : kVelocityShaders) {
-            const D3D12_SHADER_BYTECODE& code = shader.vertex ? code_of_vertex : code_of_pixel;
-            if (!code.pShaderBytecode || shader_patch::fingerprint(code.pShaderBytecode, code.BytecodeLength) != shader.fingerprint) {
+            const D3D12_SHADER_BYTECODE& code = shader.vertex ? desc->VS : desc->PS;
+            if (print_of(code) != shader.fingerprint) {
                 continue;
             }
             std::vector<uint8_t> patched;
@@ -1161,30 +1227,152 @@ HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_G
             }
             D3D12_GRAPHICS_PIPELINE_STATE_DESC replaced = *desc;
             (shader.vertex ? replaced.VS : replaced.PS) = {patched.data(), patched.size()};
-            ID3D12PipelineState* variant = nullptr;
-            const HRESULT made = ORIGINAL(CreatePipelineFn, slot::kDeviceCreateGraphicsPipelineState)(
-                self, &replaced, IID_PPV_ARGS(&variant));
-            if (SUCCEEDED(made)) {
-                static_cast<ID3D12PipelineState*>(*pipeline)->AddRef();
-                list_state::set_always_variant(static_cast<ID3D12PipelineState*>(*pipeline), variant);
-                diag::log("P4 : %s : version prête", shader.name);
-                // Zone réduite (P2) : le flou lit l'écran par ses coordonnées d'entrée, comme les autres passes.
-                std::vector<uint8_t> scaled;
-                if (!shader.vertex && region::enabled() &&
-                    shader_patch::scale_input_uv(patched.data(), patched.size(), 1.0f / region::ratio(), {}, scaled)) {
-                    D3D12_GRAPHICS_PIPELINE_STATE_DESC in_region = *desc;
-                    in_region.PS = {scaled.data(), scaled.size()};
-                    ID3D12PipelineState* region_variant = nullptr;
-                    if (SUCCEEDED(ORIGINAL(CreatePipelineFn, slot::kDeviceCreateGraphicsPipelineState)(
-                            self, &in_region, IID_PPV_ARGS(&region_variant)))) {
-                        list_state::set_region_variant(static_cast<ID3D12PipelineState*>(*pipeline), region_variant);
-                        diag::log("P4 : %s : version pour la zone réduite prête", shader.name);
-                    }
-                }
-            } else {
+            const HRESULT made = create(replaced, out.always);
+            if (!SUCCEEDED(made)) {
+                out.always = nullptr;
                 diag::log("P4 : %s : version refusée (0x%08x)", shader.name, static_cast<unsigned>(made));
+                continue;
+            }
+            diag::log("P4 : %s : version prête", shader.name);
+            // Zone réduite (P2) : le flou lit l'écran par ses coordonnées d'entrée, comme les autres passes.
+            std::vector<uint8_t> scaled;
+            if (!shader.vertex && reduced &&
+                shader_patch::scale_input_uv(patched.data(), patched.size(), inverse, {}, scaled)) {
+                D3D12_GRAPHICS_PIPELINE_STATE_DESC in_region = *desc;
+                in_region.PS = {scaled.data(), scaled.size()};
+                if (SUCCEEDED(create(in_region, out.region))) {
+                    diag::log("P4 : %s : version pour la zone réduite prête", shader.name);
+                } else {
+                    out.region = nullptr;
+                }
             }
         }
+    }
+    return out;
+}
+
+using VariantMap = std::unordered_map<ID3D12PipelineState*, Made>;
+
+std::mutex g_variants_mutex;
+ID3D12Device* g_variants_device = nullptr;
+std::vector<std::pair<ID3D12PipelineState*, std::shared_ptr<PipelineCopy>>> g_sources;
+std::map<VariantKey, VariantMap> g_built;  // jamais libérées : un pipeline peut encore servir sur la carte
+VariantKey g_live;                         // réglages des versions liées en ce moment
+std::atomic<bool> g_building{false};
+
+void install_variants(const VariantMap& map) {
+    std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*> region, window, always;
+    for (const auto& [game, made] : map) {
+        if (made.region) region[game] = made.region;
+        if (made.window) window[game] = made.window;
+        if (made.always) always[game] = made.always;
+    }
+    list_state::replace_variants(std::move(region), std::move(window), std::move(always));
+}
+
+// Nouveau pipeline du jeu concerné : copie gardée, versions pour les réglages en cours tout de suite.
+void on_variant_source(ID3D12Device* self, ID3D12PipelineState* pipeline, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc) {
+    pipeline->AddRef();  // l'adresse ne doit pas être réutilisée par un autre pipeline
+    auto copy = std::make_shared<PipelineCopy>(desc);
+    std::unique_lock lock(g_variants_mutex);
+    g_variants_device = self;
+    g_sources.emplace_back(pipeline, copy);
+    const VariantKey key = g_live;
+    lock.unlock();
+    const Made made = make_variants(self, &copy->desc, key);
+    lock.lock();
+    g_built[key][pipeline] = made;
+    if (g_live == key) {
+        install_variants(g_built[key]);
+    }
+}
+
+// Réglages voulus d'après le menu (mode, FSR, vitesse des objets).
+VariantKey wanted_key() {
+    VariantKey key;
+    const int mode = menu::mode();
+    if (mode >= 1 && menu::fsr_enabled() && !region::blocked()) {
+        key.ratio_milli = static_cast<int>(std::lround(region::ratio_for_mode(mode - 1) * 1000.0f));
+    }
+    key.velocity = menu::object_velocity_enabled();
+    return key;
+}
+
+void apply_key(VariantKey key) {
+    const float ratio = key.ratio();
+    region::configure(ratio);
+    const float bias = menu::mode() >= 1 && menu::fsr_enabled() && !region::blocked()
+                           ? mip_bias::for_ratio(ratio) : 0.0f;
+    mip_bias::set_live(bias);
+    blur_force::set_wanted(key.velocity);
+    fsr_control::request_reset();
+}
+
+// Au Present : si le mode, FSR ou la vitesse des objets ont changé, versions faites ailleurs puis bascule.
+void update_variants() {
+    static unsigned frames = 0;
+    if (frames++ % 30 != 0) return;
+    const VariantKey key = wanted_key();
+    std::unique_lock lock(g_variants_mutex);
+    if (key == g_live) return;
+    const VariantMap& have = g_built[key];
+    std::vector<std::pair<ID3D12PipelineState*, std::shared_ptr<PipelineCopy>>> missing;
+    for (const auto& source : g_sources) {
+        if (!have.contains(source.first)) missing.push_back(source);
+    }
+    if (missing.empty()) {
+        const VariantKey before = g_live;
+        g_live = key;
+        install_variants(g_built[key]);
+        lock.unlock();
+        apply_key(key);
+        diag::log("réglages appliqués sans redémarrage : zone de rendu %.2f -> %.2f, vitesse des objets %s -> %s",
+                  before.ratio(), key.ratio(), before.velocity ? "oui" : "non", key.velocity ? "oui" : "non");
+        return;
+    }
+    if (g_building.exchange(true)) return;
+    ID3D12Device* device = g_variants_device;
+    lock.unlock();
+    diag::log("réglages changés : %zu version(s) de pipeline à préparer (zone %.2f, vitesse des objets %s)",
+              missing.size(), key.ratio(), key.velocity ? "oui" : "non");
+    std::thread([device, key, missing] {
+        VariantMap made;
+        for (const auto& [pipeline, copy] : missing) {
+            made[pipeline] = make_variants(device, &copy->desc, key);
+        }
+        {
+            const std::lock_guard guard(g_variants_mutex);
+            for (const auto& entry : made) g_built[key][entry.first] = entry.second;
+        }
+        g_building = false;
+    }).detach();
+}
+
+void read_region_flag() {
+    menu::refresh();
+    const VariantKey key = wanted_key();
+    {
+        const std::lock_guard lock(g_variants_mutex);
+        g_live = key;
+    }
+    region::configure(key.ratio());
+    const float bias = menu::mode() >= 1 && menu::fsr_enabled() ? mip_bias::for_ratio(key.ratio()) : 0.0f;
+    mip_bias::set(bias);
+    diag::log("FSR mode %d : zone de rendu %.2f, décalage de mipmap %.2f, vitesse des objets %s", menu::mode(),
+              key.ratio(), bias, key.velocity ? "oui" : "non");
+}
+
+HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_GRAPHICS_PIPELINE_STATE_DESC* desc,
+                                               REFIID riid, void** pipeline) {
+    LARGE_INTEGER before, after;
+    QueryPerformanceCounter(&before);
+    const HRESULT result = ORIGINAL(CreatePipelineFn, slot::kDeviceCreateGraphicsPipelineState)(self, desc, riid,
+                                                                                               pipeline);
+    QueryPerformanceCounter(&after);
+    pipeline_clock::created.fetch_add(1, std::memory_order_relaxed);
+    pipeline_clock::ticks.fetch_add(static_cast<uint64_t>(after.QuadPart - before.QuadPart), std::memory_order_relaxed);
+    if (SUCCEEDED(result) && desc && pipeline && *pipeline && variant_source(*desc)) {
+        on_variant_source(self, static_cast<ID3D12PipelineState*>(*pipeline), *desc);
     }
     // Toujours reconnu (peu coûteux) : le masque peut être activé ou coupé sans recréer les pipelines.
     if (SUCCEEDED(result) && desc && pipeline && *pipeline && desc->PS.pShaderBytecode) {
@@ -1417,6 +1605,7 @@ void on_present(IDXGISwapChain* chain) {
     check_view_key();
     fsr_control::on_present(g_queue);
     update_list_hooks();
+    update_variants();
     camera::end_frame();
     float reprojection[16];
     const bool known = camera::frame_reprojection(reprojection);

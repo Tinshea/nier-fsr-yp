@@ -2,9 +2,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <mutex>
+#include <unordered_map>
 #include <cmath>
 #include <vector>
 
+#include "diag/log.h"
 #include "hooks/patch.h"
 #include "hooks/slots.h"
 
@@ -18,6 +21,20 @@ std::atomic<unsigned> g_samplers{0};
 std::atomic<unsigned> g_static{0};
 void (*g_observer)(const void*, const void*, size_t) = nullptr;
 
+// Samplers de textures répétées créés par le jeu, tels qu'il les a demandés, par emplacement : réécrits au
+// changement de décalage. Le jeu n'en crée qu'une dizaine.
+std::mutex g_samplers_mutex;
+ID3D12Device* g_device = nullptr;
+std::unordered_map<SIZE_T, D3D12_SAMPLER_DESC> g_known;
+
+// Même règle que adjust, sans regarder le décalage en cours.
+bool candidate(const D3D12_SAMPLER_DESC& d) {
+    const bool filtered = d.Filter == D3D12_FILTER_ANISOTROPIC || d.Filter == D3D12_FILTER_MIN_MAG_MIP_LINEAR ||
+                          d.Filter == D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT;
+    return filtered && d.AddressU == D3D12_TEXTURE_ADDRESS_MODE_WRAP && d.AddressV == D3D12_TEXTURE_ADDRESS_MODE_WRAP &&
+           d.MaxLOD > 0;
+}
+
 using CreateSamplerFn = void(STDMETHODCALLTYPE*)(ID3D12Device*, const D3D12_SAMPLER_DESC*, D3D12_CPU_DESCRIPTOR_HANDLE);
 using CreateRootFn = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, UINT, const void*, SIZE_T, REFIID, void**);
 
@@ -25,6 +42,15 @@ void STDMETHODCALLTYPE create_sampler_hook(ID3D12Device* self, const D3D12_SAMPL
                                            D3D12_CPU_DESCRIPTOR_HANDLE handle) {
     const auto original = hooks::original_of<CreateSamplerFn>(self, slot::kDeviceCreateSampler);
     if (desc) {
+        {
+            const std::lock_guard lock(g_samplers_mutex);
+            g_device = self;
+            if (candidate(*desc)) {
+                g_known[handle.ptr] = *desc;
+            } else {
+                g_known.erase(handle.ptr);
+            }
+        }
         D3D12_SAMPLER_DESC changed = *desc;
         if (adjust(changed.Filter, changed.AddressU, changed.AddressV, changed.MaxLOD, changed.MipLODBias)) {
             ++g_samplers;
@@ -101,6 +127,35 @@ float for_widths(unsigned render_width, unsigned display_width) {
 float for_ratio(float ratio) { return ratio >= 1.0f ? -std::log2(ratio) - 1.0f : 0.0f; }
 
 void set(float bias) { g_bias = bias; }
+
+namespace {
+bool write_sampler(CreateSamplerFn original, ID3D12Device* device, const D3D12_SAMPLER_DESC& desc, SIZE_T ptr) {
+    __try {
+        original(device, &desc, D3D12_CPU_DESCRIPTOR_HANDLE{ptr});
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+}  // namespace
+
+void set_live(float bias) {
+    if (g_bias.exchange(bias) == bias) {
+        return;
+    }
+    const std::lock_guard lock(g_samplers_mutex);
+    if (!g_device) {
+        return;
+    }
+    const auto original = hooks::original_of<CreateSamplerFn>(g_device, slot::kDeviceCreateSampler);
+    unsigned rewritten = 0;
+    for (const auto& [ptr, game] : g_known) {
+        D3D12_SAMPLER_DESC changed = game;
+        adjust(changed.Filter, changed.AddressU, changed.AddressV, changed.MaxLOD, changed.MipLODBias);
+        rewritten += write_sampler(original, g_device, changed, ptr) ? 1 : 0;
+    }
+    diag::log("textures : décalage de mipmap %.2f, %u sampler(s) réécrit(s)", bias, rewritten);
+}
 
 void set_root_observer(void (*observer)(const void*, const void*, size_t)) { g_observer = observer; }
 

@@ -16,6 +16,10 @@ bool enabled();
 // ceux de FidelityFX (FFX_UPSCALE_QUALITY_MODE_*, vérifié par upscaler_test). 0 si le mode n'existe pas.
 float ratio_for_mode(int mode);
 
+// L'échelle de rendu de NAMS n'est pas 1 : aucun mode ne peut réduire la zone (d3d12_hooks, à la swap chain).
+void block();
+bool blocked();
+
 // Taille de la zone de rendu pour un affichage W x H.
 void render_size(UINT width, UINT height, UINT& render_width, UINT& render_height);
 

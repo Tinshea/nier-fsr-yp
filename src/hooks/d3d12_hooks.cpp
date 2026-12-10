@@ -439,6 +439,9 @@ HRESULT STDMETHODCALLTYPE create_swap_chain_for_hwnd_hook(IDXGIFactory2* factory
         diag::log("création de swap chain : demandé %ux%u, fenêtre %ldx%ld, échelle de rendu de NAMS %s", desc->Width,
                   desc->Height, client.right, client.bottom, smaller ? "inférieure à 1" : "à 1");
     }
+    if (smaller) {
+        region::block();  // aussi pour un mode choisi plus tard dans le menu
+    }
     if (smaller && region::enabled()) {
         diag::log("FSR mode ignoré : l'échelle de rendu de NAMS n'est pas 1 (mettre 1 pour utiliser un mode)");
         region::configure(1.0f);
@@ -447,10 +450,14 @@ HRESULT STDMETHODCALLTYPE create_swap_chain_for_hwnd_hook(IDXGIFactory2* factory
     // P4 : la vitesse des objets n'existe qu'avec l'option Blur du jeu ; elle est forcée en mémoire si la vitesse des
     // objets est demandée (le flou de mouvement est retiré par le plugin). Les réglages du jeu sont chargés à ce stade.
     blur_force::start(menu::object_velocity_enabled());
-    // Génération d'images : la swap chain de FidelityFX, toujours derrière l'enveloppe.
+    // Génération d'images : la swap chain de FidelityFX, toujours derrière l'enveloppe. Créée même génération
+    // coupée, pour pouvoir l'activer depuis le menu sans redémarrer (coupée, elle ne fait que recopier l'image).
+    // nier_fsr_nativechain.flag garde la swap chain du jeu : la génération demande alors un redémarrage.
+    const bool native_chain = GetFileAttributesW((diag::directory() + L"nier_fsr_nativechain.flag").c_str()) !=
+                              INVALID_FILE_ATTRIBUTES;
     bool generating = false;
     if (queue && desc && chain && !output && (!fullscreen || fullscreen->Windowed) &&
-        desc->Format == DXGI_FORMAT_R8G8B8A8_UNORM && menu::frame_generation_enabled()) {
+        desc->Format == DXGI_FORMAT_R8G8B8A8_UNORM && (!native_chain || menu::frame_generation_enabled())) {
         framegen::set_library(diag::directory() + L"nier_fsr_ffx\\amd_fidelityfx_dx12.dll");
         generating = framegen::create_swap_chain(factory, queue, window, *desc, fullscreen, chain);
     }

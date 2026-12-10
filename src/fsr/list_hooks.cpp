@@ -156,6 +156,16 @@ void set_always_variant(ID3D12PipelineState* original, ID3D12PipelineState* vari
     g_any_variant = true;
 }
 
+void replace_variants(std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*> region,
+                      std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*> window,
+                      std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*> always) {
+    const std::unique_lock lock(g_variants_mutex);
+    g_variant = std::move(region);
+    g_window = std::move(window);
+    g_always = std::move(always);
+    g_any_variant = !g_variant.empty() || !g_window.empty() || !g_always.empty();
+}
+
 void on_list_reset(ID3D12GraphicsCommandList* list) { t_ours.erase(list); }
 
 void choose_pipeline(ID3D12GraphicsCommandList* list) {

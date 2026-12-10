@@ -105,8 +105,10 @@ another game's benchmark (§ 0.7).
 | Output | the show, then the results screen, plus JSON | the same JSON, aggregated; statistics across runs; optional image quality analysis |
 | External tools | none required | PresentMon, Python analysis |
 
-Why the in-game mode only tests the current settings: changing the FSR mode, frame generation or `render_scale`
-needs a game restart **[VERIFIED]**. Changing the FSR version takes effect immediately **[VERIFIED, P6]**.
+Why the in-game mode only tests the current settings: changing `render_scale` needs a game restart
+**[VERIFIED]**. Since 2026-12-10, the FSR mode, frame generation, the reactive mask and object velocity switch
+while the game runs **[NOT VERIFIED IN GAME]**, so A/B comparisons of these settings inside one run become possible.
+Changing the FSR version takes effect immediately **[VERIFIED, P6]**.
 
 ### 1.2 What makes it a show (requirements)
 

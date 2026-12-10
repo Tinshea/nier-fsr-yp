@@ -15,6 +15,10 @@ float for_ratio(float ratio);
 // Décalage appliqué aux samplers et signatures racine créés ensuite. 0 : aucun.
 void set(float bias);
 
+// Change le décalage en cours de partie : les samplers déjà créés par le jeu sont réécrits (mêmes emplacements),
+// ceux créés ensuite le reçoivent aussi. Les samplers fixes des signatures racine gardent le décalage de départ.
+void set_live(float bias);
+
 // Appelé pour chaque signature racine créée : la case est accrochée ici, un second accrochage serait ignoré.
 void set_root_observer(void (*observer)(const void* signature, const void* data, size_t size));
 

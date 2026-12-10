@@ -44,9 +44,9 @@
       "label": "Frame generation",
       "type": "bool",
       "default": false,
-      "restart_required": true,
+      "restart_required": false,
       "group": "graphics",
-      "description": "FSR frame generation (experimental). Turning it on needs a game restart. Keep AFMF off."
+      "description": "FSR frame generation (experimental). Applies right away, no restart. Keep AFMF off."
     },
     {
       "key": "mode",
@@ -61,7 +61,7 @@
         { "value": "performance", "label": "Performance" },
         { "value": "ultra", "label": "Ultra Performance" }
       ],
-      "restart_required": true,
+      "restart_required": false,
       "group": "graphics",
       "description": "Render resolution mode. Off keeps the NAMS render scale; the others render a smaller area, with NAMS render scale at 1."
     },
@@ -75,7 +75,7 @@
         { "value": "on", "label": "On" },
         { "value": "off", "label": "Off" }
       ],
-      "restart_required": true,
+      "restart_required": false,
       "group": "graphics",
       "description": "Less ghosting on transparent effects (sparks, smoke). Auto: On with FSR 3.1, Off with FSR 4."
     },
@@ -84,7 +84,7 @@
       "label": "FSR object velocity",
       "type": "bool",
       "default": true,
-      "restart_required": true,
+      "restart_required": false,
       "group": "graphics",
       "description": "Gives FSR and frame generation the real motion of 2B and enemies: less smearing, mostly when running sideways. The plugin turns on the game's Blur internally (nothing saved) and removes its motion blur."
     },

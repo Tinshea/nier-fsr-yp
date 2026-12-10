@@ -24,6 +24,9 @@ void on_targets(ID3D12GraphicsCommandList* list, const D3D12_RESOURCE_DESC& targ
                 const void* resource, bool backbuffer);
 void on_present(ID3D12CommandQueue* queue);
 
+// Réglages changés (zone de rendu, vitesse des objets) : FSR repart sans les images accumulées.
+void request_reset();
+
 // Totaux depuis le lancement, jamais remis à zéro (benchmark : état du jeu image par image).
 struct Totals {
     unsigned long long prepasses = 0;   // pré-passes de profondeur vues (une par image de scène 3D)

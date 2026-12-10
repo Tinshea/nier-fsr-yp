@@ -29,4 +29,8 @@ bool force_at(uint8_t* at, const uint8_t (&block)[kBlockSize]);
 // à 1 dans chacune (thread de fond). Une seule fois par lancement.
 void start(bool wanted);
 
+// Change le forçage en cours de partie (vitesse des objets activée ou coupée dans le menu). Coupé : chaque copie
+// mise à 1 par le plugin revient à 0 si Blur était coupé dans SystemData.dat.
+void set_wanted(bool wanted);
+
 }  // namespace blur_force

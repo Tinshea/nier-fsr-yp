@@ -72,6 +72,10 @@ float ratio_for_mode(int mode) {
     return mode >= 0 && mode < 5 ? kRatios[mode] : 0.0f;
 }
 
+std::atomic<bool> g_blocked{false};
+void block() { g_blocked = true; }
+bool blocked() { return g_blocked.load(); }
+
 void configure(float ratio) { g_ratio = ratio >= 1.0f ? ratio : 1.0f; }
 float ratio() { return g_ratio.load(); }
 bool enabled() { return g_ratio.load() > 1.0f; }

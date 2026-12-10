@@ -328,6 +328,8 @@ void on_targets(ID3D12GraphicsCommandList* list, const D3D12_RESOURCE_DESC& targ
     t_scene = Scene{};
 }
 
+void request_reset() { g_reset = true; }
+
 void on_present(ID3D12CommandQueue* queue) {
     framegen::submit_hudless(queue);
     if (!g_prepared.exchange(true)) {

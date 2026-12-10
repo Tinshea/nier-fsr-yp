@@ -4,6 +4,8 @@
 
 #include <d3d12.h>
 
+#include <unordered_map>
+
 #include "fsr/list_state.h"
 
 namespace list_state {
@@ -18,6 +20,10 @@ void set_region_variant(ID3D12PipelineState* original, ID3D12PipelineState* vari
 void set_window_variant(ID3D12PipelineState* original, ID3D12PipelineState* variant);
 // P4 : version liée à la place de l'original dans tous les cas.
 void set_always_variant(ID3D12PipelineState* original, ID3D12PipelineState* variant);
+// Remplace d'un coup toutes les versions (réglages changés en cours de partie, capture/frame_graph).
+void replace_variants(std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*> region,
+                      std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*> window,
+                      std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*> always);
 void choose_pipeline(ID3D12GraphicsCommandList* list);
 void on_list_reset(ID3D12GraphicsCommandList* list);
 

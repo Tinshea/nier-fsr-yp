@@ -66,27 +66,26 @@ constexpr Setting kSettings[kOurRows] = {
     {"nier_sharpness", "FSR Sharpness", "Detail sharpening applied by FSR.",
      "Renforcement des détails appliqué par FSR.", R"(["0%", "25%", "50%", "75%", "100%"])", 5, 2},
     {"nier_fg", "Frame Generation",
-     "FSR frame generation (experimental). Needs a restart. Keep AFMF off.",
-     "Génération d'images FSR (expérimental). Demande un redémarrage. Laisser AFMF coupé.", nullptr, 2, 1},
+     "FSR frame generation (experimental). Applies right away. Keep AFMF off.",
+     "Génération d'images FSR (expérimental). Appliqué tout de suite. Laisser AFMF coupé.", nullptr, 2, 1},
     {"nier_mode", "FSR Mode",
-     "Render resolution mode (needs a restart). Off keeps the NAMS render scale; the others render a smaller area "
+     "Render resolution mode, applied within a second. Off keeps the NAMS render scale; the others render a smaller area "
      "and need the NAMS render scale at 1.",
-     "Mode de résolution de rendu (demande un redémarrage). Off garde l'échelle de rendu de NAMS ; les autres "
+     "Mode de résolution de rendu, appliqué en une seconde. Off garde l'échelle de rendu de NAMS ; les autres "
      "dessinent une zone plus petite et demandent l'échelle de rendu de NAMS à 1.",
      R"(["Off", "Native AA", "Quality", "Balanced", "Performance", "Ultra Performance"])", 6, 0},
     {"nier_mask", "FSR Reactive Mask",
-     "Reactive mask for transparent effects (sparks, smoke): less ghosting. Auto: On with FSR 3.1, Off with FSR 4. "
-     "Needs a restart.",
+     "Reactive mask for transparent effects (sparks, smoke): less ghosting. Auto: On with FSR 3.1, Off with FSR 4.",
      "Masque réactif pour les effets transparents (étincelles, fumée) : moins de traînées. Auto : actif avec "
-     "FSR 3.1, coupé avec FSR 4. Demande un redémarrage.",
+     "FSR 3.1, coupé avec FSR 4.",
      R"(["Auto", "On", "Off"])", 3, 0},
     {"nier_velocity", "FSR Object Velocity",
      "Gives FSR and frame generation the real motion of 2B and enemies: less smearing, mostly when running "
-     "sideways. The plugin turns on the game's Blur internally (nothing saved) and removes its motion blur. "
-     "Needs a restart.",
+     "sideways. The plugin turns on the game's Blur internally (nothing saved) and removes its motion blur. Applied "
+     "within a second.",
      "Donne à FSR et à la génération d'images le vrai mouvement de 2B et des ennemis : moins de traînées, surtout "
      "en courant de côté. Le plugin active Blur dans le jeu en interne (rien n'est enregistré) et retire son flou "
-     "de mouvement. Demande un redémarrage.",
+     "de mouvement. Appliqué en une seconde.",
      nullptr, 2, 0},
     {"nier_pool", "Memory Pool",
      "Keeps graphics memory reserved ahead for the game's textures and buffers: far fewer hitches when new areas "

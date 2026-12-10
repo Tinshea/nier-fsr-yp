@@ -17,6 +17,7 @@ namespace blur_force {
 namespace {
 
 std::atomic<bool> g_started{false};
+std::atomic<bool> g_wanted{false};
 
 bool same_block(const uint8_t* at, const uint8_t (&block)[kBlockSize]) {
     return std::memcmp(at, block, kBlurInBlock) == 0 &&
@@ -43,6 +44,19 @@ std::size_t scan_region(const uint8_t* base, std::size_t size, const uint8_t (&b
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
     return count;
+}
+
+// Remet Blur à 0 là où il vaut 1 (forçage coupé, Blur coupé dans les réglages du jeu).
+bool release_safely(uint8_t* at, const uint8_t (&block)[kBlockSize]) {
+    __try {
+        if (!same_block(at, block)) {
+            return false;
+        }
+        auto* blur = reinterpret_cast<volatile LONG*>(at + kBlurInBlock);
+        return InterlockedCompareExchange(blur, 0, 1) == 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
 }
 
 bool force_safely(uint8_t* at, const uint8_t (&block)[kBlockSize]) {
@@ -112,7 +126,7 @@ std::size_t scan_all(const uint8_t (&block)[kBlockSize], uint8_t* (&hits)[kMaxHi
     return count;
 }
 
-void run(bool wanted) {
+void run() {
     uint8_t block[kBlockSize];
     uint32_t blur = 0;
     if (!read_settings(block, blur)) {
@@ -120,7 +134,7 @@ void run(bool wanted) {
         return;
     }
     uint8_t* hits[kMaxHits] = {};
-    diag::log("Blur : recherche des réglages du jeu en mémoire (forçage %s)", wanted ? "demandé" : "non demandé");
+    diag::log("Blur : recherche des réglages du jeu en mémoire (forçage %s)", g_wanted ? "demandé" : "non demandé");
     const ULONGLONG begin = GetTickCount64();
     std::size_t count = scan_all(block, hits);
     diag::log("Blur : option du jeu %s dans SystemData.dat ; %zu copie(s) des réglages en mémoire (recherche %llu ms)",
@@ -131,36 +145,38 @@ void run(bool wanted) {
         std::memcpy(&value, hits[i] + kBlurInBlock, 4);
         diag::log("Blur : copie %zu à %s, valeur %u", i + 1, where(hits[i], text), value);
     }
-    if (!wanted) {
-        return;
-    }
-    // Copie des réglages dans game.bin relevée en jeu (game.bin+0x14222a0) : surveillée dès le lancement, toutes les
-    // 20 ms, pour être forcée avant que le jeu en tire ses choix de rendu ; le bloc est revérifié avant chaque écriture.
+    uint8_t* const known = [] {
+        auto* game = reinterpret_cast<uint8_t*>(GetModuleHandleW(L"game.bin"));
+        return game ? game + 0x14222a0 : nullptr;
+    }();
+    // Les 3 premières minutes, le jeu recharge ses réglages : vérification toutes les 20 ms, puis toutes les 500 ms.
+    // Le jeu peut créer d'autres copies plus tard (menu Options) : nouvelle recherche toutes les 30 s.
     unsigned forced = 0;
-    if (auto* game = reinterpret_cast<uint8_t*>(GetModuleHandleW(L"game.bin"))) {
-        uint8_t* known = game + 0x14222a0;
-        const ULONGLONG until = GetTickCount64() + 180000;
-        while (GetTickCount64() < until) {
-            if (force_safely(known, block)) {
+    bool was_wanted = false;
+    ULONGLONG last_scan = GetTickCount64();
+    for (;;) {
+        const bool wanted = g_wanted.load();
+        if (wanted) {
+            if (known && force_safely(known, block) && forced++ < 8) {
                 diag::log("Blur : forcé à 1 dans game.bin+0x14222a0 (%llu ms après la swap chain)",
                           static_cast<unsigned long long>(GetTickCount64() - begin));
             }
             for (std::size_t i = 0; i < count; ++i) {
-                force_safely(hits[i], block);
+                if (force_safely(hits[i], block) && forced++ < 8) {
+                    char text[160];
+                    diag::log("Blur : forcé à 1 en mémoire (%s)", where(hits[i], text));
+                }
             }
-            Sleep(20);
-        }
-    }
-    // Le jeu peut créer d'autres copies plus tard (menu Options) : nouvelle recherche toutes les 30 s.
-    ULONGLONG last_scan = GetTickCount64();
-    for (;;) {
-        for (std::size_t i = 0; i < count; ++i) {
-            if (force_safely(hits[i], block) && forced++ < 8) {
-                char text[160];
-                diag::log("Blur : forcé à 1 en mémoire (%s)", where(hits[i], text));
+        } else if (was_wanted && blur == 0) {
+            unsigned released = 0;
+            if (known && release_safely(known, block)) ++released;
+            for (std::size_t i = 0; i < count; ++i) {
+                released += release_safely(hits[i], block) ? 1 : 0;
             }
+            diag::log("Blur : forçage coupé, %u copie(s) remise(s) à 0", released);
         }
-        Sleep(500);
+        was_wanted = wanted;
+        Sleep(GetTickCount64() - begin < 180000 ? 20 : 500);
         if (GetTickCount64() - last_scan > 30000) {
             last_scan = GetTickCount64();
             uint8_t* again[kMaxHits] = {};
@@ -195,10 +211,17 @@ bool force_at(uint8_t* at, const uint8_t (&block)[kBlockSize]) {
 }
 
 void start(bool wanted) {
+    g_wanted = wanted;
     if (g_started.exchange(true)) {
         return;
     }
-    std::thread(run, wanted).detach();
+    std::thread(run).detach();
+}
+
+void set_wanted(bool wanted) {
+    if (g_wanted.exchange(wanted) != wanted) {
+        diag::log("Blur : forçage %s en cours de partie", wanted ? "activé" : "coupé");
+    }
 }
 
 }  // namespace blur_force
