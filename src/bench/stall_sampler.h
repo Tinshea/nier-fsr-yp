@@ -7,6 +7,10 @@
 //
 // Each stall of 40 ms or more gets one block in nier_fsr_bench/stalls.txt: when, how long, resources and pipelines
 // the game created meanwhile (and the time it took), bytes read from disk, then the samples.
+//
+// CPU profile, only when nier_fsr_bench/profile.flag exists at the game's first Present: for each act measured and
+// each act loading, the CPU time of every game thread and where the busiest ones are (sampled every 2 ms). One block
+// per phase in nier_fsr_bench/profile.txt.
 #pragma once
 
 namespace bench::stall_sampler {

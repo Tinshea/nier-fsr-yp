@@ -95,6 +95,14 @@
       "default": true,
       "group": "graphics",
       "description": "Keeps graphics memory reserved ahead for the game's textures and buffers: far fewer hitches when new areas and enemies load. Uses about 2 GB of video memory. Applies to what the game loads next."
+    },
+    {
+      "key": "worker_sleep",
+      "label": "Idle worker sleep",
+      "type": "bool",
+      "default": true,
+      "group": "graphics",
+      "description": "Lets two NAMS rendering threads sleep when they have no work instead of spinning: frees about one CPU core (less heat and power). No change in FPS measured."
     }
   ]
 }

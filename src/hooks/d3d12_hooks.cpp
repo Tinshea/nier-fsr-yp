@@ -27,6 +27,7 @@
 #include "fsr/region.h"
 #include "menu/menu.h"
 #include "hooks/memory_pool.h"
+#include "hooks/spin_fix.h"
 #include "hooks/patch.h"
 #include "hooks/slots.h"
 #include "present/proxy.h"
@@ -192,6 +193,7 @@ void report_resources() {
     static diag::Flag flag{L"nier_fsr_notzero.flag"};
     capture::resource_clock::not_zeroed.store(flag.read(), std::memory_order_relaxed);
     hooks::memory_pool::update_flag();
+    hooks::spin_fix::update();
     if (++frames < 1500) {
         return;
     }

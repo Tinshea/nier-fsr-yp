@@ -6,12 +6,15 @@
 
 #include <algorithm>
 #include <atomic>
+#include <map>
+#include <mutex>
 #include <cstdio>
 #include <cstring>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "bench/controller.h"
 #include "bench/metrics.h"
 #include "capture/pipeline_clock.h"
 #include "capture/resource_clock.h"
@@ -262,6 +265,163 @@ void run() {
     }
 }
 
+// ---- CPU profile (nier_fsr_bench/profile.flag) ----
+// For each phase (an act measuring, or an act loading): CPU time of every game thread, and where the busiest threads
+// are, sampled every 2 ms (instruction pointer, by 64-byte block). One block per phase in profile.txt.
+
+std::mutex g_phase_mutex;
+std::string g_phase;  // "" when nothing is profiled; written by the Present thread
+
+struct ThreadUse {
+    HANDLE handle = nullptr;
+    ULONGLONG start = 0, last = 0, recent = 0;  // CPU in 100 ns units
+};
+
+struct Phase {
+    std::string name;
+    LONGLONG start = 0;
+    std::map<DWORD, ThreadUse> threads;
+    std::map<DWORD, std::map<std::string, unsigned>> spots;  // thread -> place -> samples
+    std::map<DWORD, unsigned> sampled;
+};
+
+void refresh_threads(Phase& phase) {
+    const DWORD self = GetCurrentThreadId();
+    const DWORD process = GetCurrentProcessId();
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return;
+    THREADENTRY32 entry{};
+    entry.dwSize = sizeof(entry);
+    for (BOOL more = Thread32First(snapshot, &entry); more; more = Thread32Next(snapshot, &entry)) {
+        if (entry.th32OwnerProcessID != process || entry.th32ThreadID == self) continue;
+        if (phase.threads.count(entry.th32ThreadID)) continue;
+        HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE,
+                              entry.th32ThreadID);
+        if (!h) continue;
+        ThreadUse use;
+        use.handle = h;
+        use.start = use.last = thread_cpu(h);
+        phase.threads[entry.th32ThreadID] = use;
+    }
+    CloseHandle(snapshot);
+}
+
+void write_phase(Phase& phase, LONGLONG end) {
+    const double seconds = static_cast<double>(end - phase.start) / g_qpc_per_ms / 1000.0;
+    if (seconds >= 1.0) {
+        struct Row {
+            DWORD id;
+            double ms;
+        };
+        std::vector<Row> rows;
+        double total = 0;
+        for (auto& [id, use] : phase.threads) {
+            const double ms = static_cast<double>(thread_cpu(use.handle) - use.start) / 10000.0;
+            rows.push_back({id, ms});
+            total += ms;
+        }
+        std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.ms > b.ms; });
+        std::string out;
+        char line[256];
+        std::snprintf(line, sizeof(line), "phase %s  %.1f s  %zu threads  CPU %.0f %% of one core in all\n",
+                      phase.name.c_str(), seconds, rows.size(), total / (seconds * 10.0));
+        out += line;
+        const DWORD present = g_present_thread.load();
+        for (size_t i = 0; i < rows.size() && i < 10; ++i) {
+            std::snprintf(line, sizeof(line), "  thread %5lu%s  %5.1f %% of a core\n",
+                          static_cast<unsigned long>(rows[i].id), rows[i].id == present ? " (present)" : "",
+                          rows[i].ms / (seconds * 10.0));
+            out += line;
+        }
+        for (size_t i = 0; i < rows.size() && i < 4; ++i) {
+            const auto found = phase.spots.find(rows[i].id);
+            if (found == phase.spots.end()) continue;
+            std::vector<std::pair<std::string, unsigned>> spots(found->second.begin(), found->second.end());
+            std::sort(spots.begin(), spots.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+            const unsigned n = phase.sampled[rows[i].id];
+            std::snprintf(line, sizeof(line), "  where thread %lu is (%u samples):\n",
+                          static_cast<unsigned long>(rows[i].id), n);
+            out += line;
+            for (size_t k = 0; k < spots.size() && k < 25; ++k) {
+                std::snprintf(line, sizeof(line), "    %5.1f %%  %s\n", 100.0 * spots[k].second / n,
+                              spots[k].first.c_str());
+                out += line;
+            }
+        }
+        FILE* file = nullptr;
+        if (_wfopen_s(&file, (metrics::directory() + L"profile.txt").c_str(), L"ab") == 0 && file) {
+            std::fputs(out.c_str(), file);
+            std::fclose(file);
+        }
+    }
+    for (auto& [id, use] : phase.threads) CloseHandle(use.handle);
+    phase = Phase{};
+}
+
+void run_profile() {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+    load_modules();
+    Phase phase;
+    LONGLONG last_refresh = 0;
+    for (;;) {
+        Sleep(2);
+        std::string name;
+        {
+            const std::lock_guard lock(g_phase_mutex);
+            name = g_phase;
+        }
+        LARGE_INTEGER now;
+        QueryPerformanceCounter(&now);
+        if (name != phase.name) {
+            if (!phase.name.empty()) write_phase(phase, now.QuadPart);
+            if (name.empty()) continue;
+            load_modules();
+            phase.name = name;
+            phase.start = now.QuadPart;
+            refresh_threads(phase);
+            last_refresh = now.QuadPart;
+        }
+        if (phase.name.empty()) continue;
+        if (static_cast<double>(now.QuadPart - last_refresh) / g_qpc_per_ms >= 250) {
+            refresh_threads(phase);
+            for (auto& [id, use] : phase.threads) {
+                const ULONGLONG cpu = thread_cpu(use.handle);
+                use.recent = cpu - use.last;
+                use.last = cpu;
+            }
+            last_refresh = now.QuadPart;
+        }
+        // The Present thread and the two threads busiest over the last quarter second.
+        std::vector<std::pair<ULONGLONG, DWORD>> busy;
+        for (auto& [id, use] : phase.threads) busy.push_back({use.recent, id});
+        std::sort(busy.rbegin(), busy.rend());
+        std::vector<DWORD> chosen{g_present_thread.load()};
+        for (const auto& [recent, id] : busy) {
+            if (chosen.size() >= 3) break;
+            if (recent > 0 && id != chosen[0]) chosen.push_back(id);
+        }
+        for (DWORD id : chosen) {
+            const auto found = phase.threads.find(id);
+            if (found == phase.threads.end()) continue;
+            CONTEXT context;
+            size_t stack_size = 0;
+            if (!sample(found->second.handle, context, stack_size)) continue;
+            const Module* m = module_of(context.Rip);
+            char place[96];
+            if (m) {
+                std::snprintf(place, sizeof(place), "%s+0x%llx", m->name,
+                              static_cast<unsigned long long>((context.Rip - m->base) & ~uintptr_t{0x3F}));
+            } else {
+                std::snprintf(place, sizeof(place), "(outside modules)");
+            }
+            ++phase.spots[id][place];
+            ++phase.sampled[id];
+        }
+    }
+}
+
+std::atomic<bool> g_profiling{false};
+
 }  // namespace
 
 void after_present() {
@@ -269,14 +429,30 @@ void after_present() {
     QueryPerformanceCounter(&now);
     g_present_thread = GetCurrentThreadId();
     g_last_present = now.QuadPart;
+    if (g_profiling.load()) {
+        const controller::Progress progress = controller::progress();
+        std::string phase;
+        if (progress.active && progress.loading) {
+            phase = "loading " + progress.title;
+        } else if (progress.active && metrics::segment_running()) {
+            phase = "act " + progress.title;
+        }
+        const std::lock_guard lock(g_phase_mutex);
+        g_phase = phase;
+    }
     if (!g_started.exchange(true)) {
+        LARGE_INTEGER frequency;
+        QueryPerformanceFrequency(&frequency);
+        g_qpc_per_ms = static_cast<double>(frequency.QuadPart) / 1000.0;
+        // CPU profile, research only (it samples the game's threads every 2 ms).
+        if (GetFileAttributesW((metrics::directory() + L"profile.flag").c_str()) != INVALID_FILE_ATTRIBUTES) {
+            g_profiling = true;
+            std::thread(run_profile).detach();
+        }
         // Research tool only: it costs frames (b4_s34: over the sea went from 0 to 52 stutters a minute with it).
         if (GetFileAttributesW((metrics::directory() + L"stalls.flag").c_str()) == INVALID_FILE_ATTRIBUTES) {
             return;
         }
-        LARGE_INTEGER frequency;
-        QueryPerformanceFrequency(&frequency);
-        g_qpc_per_ms = static_cast<double>(frequency.QuadPart) / 1000.0;
         std::thread(run).detach();
     }
 }

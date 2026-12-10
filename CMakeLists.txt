@@ -17,7 +17,7 @@ add_library(nier_fsr SHARED
     src/diag/bench.cpp
     src/fsr/blur_force.cpp
     src/hooks/patch.cpp
-    src/hooks/d3d12_hooks.cpp src/hooks/memory_pool.cpp
+    src/hooks/d3d12_hooks.cpp src/hooks/memory_pool.cpp src/hooks/spin_fix.cpp
     src/hooks/slots_check.cpp
     src/capture/frame_graph.cpp
     src/capture/shader_patch.cpp
