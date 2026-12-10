@@ -92,6 +92,32 @@ diag::Flag g_only{L"nier_fsr_fgonly.flag"};
 diag::Flag g_debug_view{L"nier_fsr_fg_debug.flag"};
 diag::Flag g_tear_lines{L"nier_fsr_fg_tearlines.flag"};
 diag::Flag g_reset_indicators{L"nier_fsr_fg_resets.flag"};
+// Rythme d'affichage (essai, notes/bench/b4.md) : avec nier_fsr_fgsleep.flag, les fils d'AMD dorment au lieu
+// d'attendre en boucle (allowHybridSpin, allowWaitForSingleObjectOnFence). Sans lui, réglages d'AMD par défaut.
+diag::Flag g_sleep{L"nier_fsr_fgsleep.flag"};
+int g_pacing = -1;  // réglage envoyé : -1 aucun, 0 défaut d'AMD, 1 sommeil
+
+void apply_pacing() {
+    const int wanted = g_sleep.read() ? 1 : 0;
+    if (!g_swap_context || wanted == g_pacing) return;
+    FfxApiSwapchainFramePacingTuning tuning{};
+    tuning.safetyMarginInMs = 0.1f;  // valeurs par défaut d'AMD
+    tuning.varianceFactor = 0.1f;
+    tuning.allowHybridSpin = wanted == 1;
+    tuning.hybridSpinTime = 2;
+    tuning.allowWaitForSingleObjectOnFence = wanted == 1;
+    ffxConfigureDescFrameGenerationSwapChainKeyValueDX12 desc{};
+    desc.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_KEYVALUE_DX12;
+    desc.key = FFX_API_CONFIGURE_FG_SWAPCHAIN_KEY_FRAMEPACINGTUNING;
+    desc.ptr = &tuning;
+    const ffxReturnCode_t code = g_ffx.Configure(&g_swap_context, &desc.header);
+    g_pacing = wanted;
+    if (code == FFX_API_RETURN_OK) {
+        diag::log("génération d'images : rythme %s", wanted ? "avec sommeil (essai)" : "par défaut d'AMD (attente active)");
+    } else {
+        diag::log("génération d'images : réglage du rythme refusé (0x%08X)", code);
+    }
+}
 
 void configure(bool enabled) {
     ffxConfigureDescFrameGeneration desc{};
@@ -283,6 +309,7 @@ bool create_swap_chain(IDXGIFactory* factory, ID3D12CommandQueue* queue, HWND wi
     }
     g_failed = false;
     g_frame = 0;
+    g_pacing = -1;
     *chain = created;
     diag::log("génération d'images : swap chain FidelityFX créée");
     return true;
@@ -346,6 +373,7 @@ std::unique_lock<std::recursive_mutex> present() {
     if (!g_swap_context) {
         return {};
     }
+    apply_pacing();
     if (g_context && g_wanted && !g_failed) {
         // P5 point 4 : régularité des images rendues pendant que la génération travaille.
         static LARGE_INTEGER s_last{};
