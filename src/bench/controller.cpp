@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "bench/driver.h"
+#include "bench/game_jump.h"
 #include "bench/game_state.h"
 #include "bench/json.h"
 #include "bench/metrics.h"
@@ -93,6 +94,9 @@ enum class Check {
     Title,        // still on the title backdrop
     PauseOpened,  // the pause menu opened: the map (camera cut far away) or no scene
     NoScene,      // pause SYSTEM page and its dialog: nothing rendered
+    Tutorial,     // a tutorial message over the pause menu is dismissed (looked for on screen)
+    TitleRow,     // "Return to Title Screen" is highlighted in the list without "Network"; else one more "down"
+    TitleRowLow,  // it is highlighted in the list with "Network"
 };
 
 struct NavStep {
@@ -144,24 +148,56 @@ const char* cursor_keys() {
 }
 
 // From the world. The pause menu always opens on MAP; one step left wraps to SYSTEM, which renders no scene. Its list
-// starts on Save: seven "down" from the tab row reach Return to Title Screen (Save is never confirmed: if a key is
-// lost, Enter lands higher in the list on Play Records or Network, which do not write).
+// has seven entries, or eight with "Network" (it depends on the data of the last game loaded), and wraps: a blind key
+// count could confirm "Exit Game". So the highlighted line is looked at on screen before Enter. Over a game that was
+// never loaded (a benchmark started from the title), the first pause menu also shows a tutorial that only Enter closes.
 constexpr NavStep kTitlePath[] = {
     {"tap esc", 3500, Check::PauseOpened},
+    {"sleep 100", 300, Check::Tutorial},
     {"tap a", 1800, Check::NoScene},
     {"tap down; sleep 500; tap down; sleep 500; tap down; sleep 500; tap down; sleep 500; tap down; sleep 500; "
-     "tap down; sleep 500; tap down",
-     1000, Check::NoScene},
+     "tap down",
+     1000, Check::TitleRow},
     {"tap enter", 1800, Check::NoScene},  // "Unsaved game data will be lost. Proceed?" (No)
     {"tap left", 1000, Check::NoScene},   // Yes
     {"tap enter", 0, Check::None},
 };
+
+// Is the screen dark around a point of the game's picture, given on a 1280x720 grid (16:9 menus)?
+bool dark_at(int x, int y) {
+    RECT client{};
+    POINT origin{};
+    const HWND window = metrics::window();
+    if (!window || !GetClientRect(window, &client) || !ClientToScreen(window, &origin)) {
+        return false;
+    }
+    const HDC screen = GetDC(nullptr);
+    if (!screen) {
+        return false;
+    }
+    int total = 0, count = 0;
+    for (int dx = -3; dx <= 3; dx += 3) {
+        for (int dy = -3; dy <= 3; dy += 3) {
+            const COLORREF pixel = GetPixel(screen, origin.x + (x + dx) * client.right / 1280,
+                                            origin.y + (y + dy) * client.bottom / 720);
+            if (pixel != CLR_INVALID) {
+                total += (GetRValue(pixel) * 3 + GetGValue(pixel) * 6 + GetBValue(pixel)) / 10;
+                ++count;
+            }
+        }
+    }
+    ReleaseDC(nullptr, screen);
+    diag::log("bench: screen at %d,%d: luminance %d", x, y, count ? total / count : -1);
+    return count > 0 && total / count < 115;
+}
 
 // --- the run ------------------------------------------------------------------------------------------------------
 
 enum class Phase {
     Idle,
     Preparing,      // worker: preset, scenes, saves.lock, safety copies
+    CloseMenus,     // places only: the run may have been started from the options
+    Jump,           // places only: to the next act (or to the exit place)
     WaitTitle,      // title backdrop, stable
     WriteSlot,      // worker: scene save -> dedicated slot
     NavLoad,
@@ -178,6 +214,8 @@ const char* phase_name(Phase p) {
     switch (p) {
         case Phase::Idle: return "idle";
         case Phase::Preparing: return "preparing";
+        case Phase::CloseMenus: return "closing the menus";
+        case Phase::Jump: return "travelling";
         case Phase::WaitTitle: return "waiting for the title screen";
         case Phase::WriteSlot: return "writing the dedicated slot";
         case Phase::NavLoad: return "loading the scene";
@@ -240,6 +278,15 @@ struct Run {
 
     Walk walk;
     bool leaving = false;  // started in the world: back to the title before the first scene
+
+    // Places (no save).
+    bool places = false;
+    ULONGLONG jump_tick = 0;
+    bool jumped = false;    // the game is in one of our places: the player must not save there
+    bool exiting = false;   // on the way back to the title
+    int menu_taps = 0;
+    ULONGLONG menu_tap_at = 0;
+    ULONGLONG world_lost_at = 0;
 
     // Results (the sink runs on the writer thread).
     std::mutex mutex;
@@ -323,6 +370,11 @@ void stop(const std::string& code, const std::string& message) {
         g_manual_load = false;
     }
     diag::log("bench: run %s stopped: %s: %s", r.command.run_id.c_str(), code.c_str(), message.c_str());
+    if (r.jumped) {
+        r.stop_message += ". The game is still in a benchmark place: return to the title screen without saving";
+    }
+    game_jump::drop_record();
+    game_jump::stop_act();
     driver::cancel();
     if (metrics::segment_running()) {
         metrics::abort_segment(code, message);
@@ -348,12 +400,7 @@ bool prepare(Run& r, std::string& code, std::string& message) {
         return false;
     }
     json::Value lock;
-    const std::string lock_text = read_file(r.dir + L"saves\\saves.lock", ok);
-    if (!ok || !json::parse(lock_text, lock) || lock.type != json::Value::Type::Object) {
-        code = "E_SCENE_SAVE_HASH";
-        message = "saves\\saves.lock missing or invalid";
-        return false;
-    }
+    bool lock_read = false;
     for (const std::string& id : r.preset.scenes) {
         Scene scene;
         const std::string text = read_file(r.dir + L"scenes\\" + wide(id) + L".toml", ok);
@@ -367,12 +414,29 @@ bool prepare(Run& r, std::string& code, std::string& message) {
             message = "scenes\\" + id + ".toml: " + error;
             return false;
         }
-        const json::Value* expected = lock.find(scene.save);
-        const std::string actual = system::sha256_file(r.dir + L"saves\\" + wide(scene.save));
-        if (!expected || expected->type != json::Value::Type::String || actual.empty() || actual != expected->string) {
-            code = "E_SCENE_SAVE_HASH";
-            message = "saves\\" + scene.save + (actual.empty() ? " is missing" : " does not match saves.lock");
+        if (!r.scenes.empty() && r.scenes.front().place.empty() != scene.place.empty()) {
+            code = "E_SCENE_FILE";
+            message = "a preset cannot mix places and saves";
             return false;
+        }
+        if (!scene.save.empty()) {
+            if (!lock_read) {
+                const std::string lock_text = read_file(r.dir + L"saves\\saves.lock", ok);
+                if (!ok || !json::parse(lock_text, lock) || lock.type != json::Value::Type::Object) {
+                    code = "E_SCENE_SAVE_HASH";
+                    message = "saves\\saves.lock missing or invalid";
+                    return false;
+                }
+                lock_read = true;
+            }
+            const json::Value* expected = lock.find(scene.save);
+            const std::string actual = system::sha256_file(r.dir + L"saves\\" + wide(scene.save));
+            if (!expected || expected->type != json::Value::Type::String || actual.empty() ||
+                actual != expected->string) {
+                code = "E_SCENE_SAVE_HASH";
+                message = "saves\\" + scene.save + (actual.empty() ? " is missing" : " does not match saves.lock");
+                return false;
+            }
         }
         r.scenes.push_back(std::move(scene));
     }
@@ -386,6 +450,8 @@ bool prepare(Run& r, std::string& code, std::string& message) {
     r.safety.settings_file = diag::directory() + L"nier_fsr.json";
     r.safety.backup_dir = r.dir + L"run_backup";
     r.safety.marker = r.dir + L"PENDING_RESTORE.json";
+    // Copied before any key is sent: the game was seen writing the player's first slot while the options were being
+    // closed (B4, two bytes), and that must be undone too.
     if (!run_safety::begin(r.safety, error)) {
         code = "E_SAFETY_MISMATCH";
         message = error;
@@ -411,7 +477,12 @@ bool write_slot(Run& r, std::string& code, std::string& message) {
 // --- finishing ----------------------------------------------------------------------------------------------------
 
 void finish() {
+    game_jump::drop_record();  // a recording whose act did not finish
+    game_jump::stop_act();
     driver::cancel();
+    if (g_run->jumped) {
+        game_jump::set_no_damage(false);
+    }
     set_phase(Phase::Finishing);
     start_worker([](Run& run, std::string& code, std::string& message) {
         // Let an aborted segment hand its partial result back first.
@@ -424,7 +495,8 @@ void finish() {
         if (run_safety::pending(run.safety.marker) && !run_safety::restore(run.safety.marker, report, error)) {
             code = "E_SAFETY_MISMATCH";
             message = error;
-        } else if (!report.unexpected.empty()) {
+        } else if (!report.unexpected.empty() && !run.places) {
+            // (After a jump the game saves by itself now and then: expected, and already put back.)
             code = "E_SAFETY_MISMATCH";
             message = "changed during the run and restored:";
             for (const std::string& f : report.unexpected) {
@@ -445,7 +517,7 @@ void finish() {
         run.result.aborted_code = run.stop_code;
         run.result.aborted_message = run.stop_message;
         std::string relative;
-        if (!run.result.scenes.empty() && !metrics::write_run(run.result, relative)) {
+        if (!run.command.record && !run.result.scenes.empty() && !metrics::write_run(run.result, relative)) {
             metrics::status("error", run.command.run_id, "", "E_RESULTS_WRITE", "cannot write the results file");
             publish_outcome(run.command.run_id, "", "E_RESULTS_WRITE", "cannot write the results file");
             return false;
@@ -614,7 +686,20 @@ void run_steps() {
     Run& r = *g_run;
     const Scene& scene = r.scenes[r.scene_index];
     if (r.step_index >= scene.steps.size()) {
-        start_title_path();
+        if (!r.places) {
+            start_title_path();
+            return;
+        }
+        ++r.scene_index;
+        if (r.scene_index < r.scenes.size()) {
+            set_phase(Phase::Jump);
+        } else if (!r.preset.exit_place.empty()) {
+            r.exiting = true;
+            set_phase(Phase::Jump);
+        } else {
+            r.exiting = true;
+            start_title_path();
+        }
         return;
     }
     const Step& step = scene.steps[r.step_index];
@@ -664,8 +749,19 @@ void run_steps() {
                     stop("E_BUSY", "a manual segment is running");
                     return;
                 }
+                const bool played = step.camera == "walk" || step.camera == "fight";
                 if (step.camera == "input") {
                     driver::queue(step.actions);
+                } else if (step.camera == "flight") {
+                    game_jump::start_flight();
+                } else if (played && r.command.record) {
+                    game_jump::start_record(scene.id);
+                } else if (played && game_jump::start_replay(scene.id, step.camera == "fight")) {
+                    // the recorded act is played again
+                } else if (step.camera == "walk" && !game_jump::start_stroll()) {
+                    diag::log("bench: %s: no stroll, the camera stays still", scene.id.c_str());
+                } else if (step.camera == "fight" && !game_jump::start_fight(step.fight)) {
+                    diag::log("bench: %s: no fight, the camera stays still", scene.id.c_str());
                 }
                 break;
             }
@@ -682,11 +778,14 @@ void run_steps() {
             if (walk_step(step)) next_step();
             break;
         case Step::Kind::Segment:
-            if (game_state::screen().screen() != Screen::World && game_state::screen().stable_s() > 1.0) {
+            // Boss fights cut to short scenes of their own: places get more patience than saves.
+            if (game_state::screen().screen() != Screen::World &&
+                game_state::screen().stable_s() > (r.places ? 8.0 : 1.0)) {
                 stop("E_UNEXPECTED_SCREEN", "the world disappeared during a segment");
                 return;
             }
             if (r.segment_done.load()) {
+                game_jump::stop_act();
                 driver::cancel();  // the input of a moving segment may run a little longer
                 next_step();
             }
@@ -700,7 +799,7 @@ void run_steps() {
 bool navigate() {
     Run& r = *g_run;
     const ScreenClassifier& screen = game_state::screen();
-    const NavStep& step = r.nav[r.nav_index];
+    const NavStep step = r.nav[r.nav_index];  // a copy: a check may insert steps
     const ULONGLONG now = GetTickCount64();
     if (!r.nav_sent) {
         if (step.check == Check::PauseOpened) {
@@ -729,6 +828,20 @@ bool navigate() {
             break;
         case Check::NoScene:
             ok = screen.screen() == Screen::NoScene;
+            break;
+        case Check::Tutorial:
+            if (dark_at(1262, 300)) {
+                r.nav.insert(r.nav.begin() + r.nav_index + 1, NavStep{"tap enter", 2000, Check::None});
+            }
+            break;
+        case Check::TitleRow:
+            ok = screen.screen() == Screen::NoScene;
+            if (ok && !dark_at(400, 477)) {
+                r.nav.insert(r.nav.begin() + r.nav_index + 1, NavStep{"tap down", 1000, Check::TitleRowLow});
+            }
+            break;
+        case Check::TitleRowLow:
+            ok = screen.screen() == Screen::NoScene && dark_at(400, 502);
             break;
         case Check::PauseOpened: {
             const float* p = screen.position();
@@ -780,7 +893,13 @@ void tick() {
                 r.result.started = now_iso();
                 driver::set_window(metrics::window());
                 driver::start();
-                if (screen.screen() == Screen::World) {
+                if (r.command.record) {
+                    driver::let_the_player_play();
+                }
+                r.places = !r.scenes.empty() && !r.scenes.front().place.empty();
+                if (r.places) {
+                    set_phase(Phase::CloseMenus);
+                } else if (screen.screen() == Screen::World) {
                     r.leaving = true;
                     start_title_path();
                 } else {
@@ -796,6 +915,43 @@ void tick() {
                 g_run.reset();
             }
             return;
+        case Phase::CloseMenus: {
+            // One Esc at a time until the world is back. On the title screen the menus cannot be told apart from
+            // "Press Any Button": three Esc close whatever is open there.
+            const ULONGLONG now = GetTickCount64();
+            if (driver::busy() || now - r.menu_tap_at < 2500) {
+                return;
+            }
+            if ((screen.screen() == Screen::World && screen.stable_s() >= 1.5) ||
+                (screen.screen() == Screen::Title && r.menu_taps >= 3)) {
+                set_phase(Phase::Jump);
+            } else if (r.menu_taps >= 8) {
+                stop("E_UNEXPECTED_SCREEN", "the menus did not close");
+            } else if (screen.screen() != Screen::World) {
+                driver::queue(actions("tap esc"));
+                ++r.menu_taps;
+                r.menu_tap_at = now;
+            }
+            return;
+        }
+        case Phase::Jump: {
+            if (driver::busy() || in_phase_s() < 1.0) {
+                return;
+            }
+            const std::string& place = r.exiting ? r.preset.exit_place : r.scenes[r.scene_index].place;
+            if (!r.exiting) {
+                begin_scene_result();
+            }
+            game_jump::Request request;
+            if (!game_jump::parse(place, request) || !game_jump::go(request)) {
+                stop("E_JUMP", "cannot travel to \"" + place + "\"");
+                return;
+            }
+            r.jumped = true;
+            r.jump_tick = GetTickCount64();
+            set_phase(Phase::WaitLoading);
+            return;
+        }
         case Phase::WaitTitle:
             // "Press Any Button" ignores keys for more than 10 s after the backdrop appears (B2, a lost Enter at 10.6 s).
             if (screen.screen() == Screen::Title && screen.stable_s() >= 15.0) {
@@ -831,6 +987,15 @@ void tick() {
             }
             return;
         case Phase::WaitLoading:
+            if (r.places) {
+                // A jump usually shows a loading screen; between close places it may not.
+                if (screen.screen() == Screen::NoScene || (screen.screen() == Screen::World && in_phase_s() > 12)) {
+                    set_phase(Phase::WaitWorld);
+                } else if (in_phase_s() > 40) {
+                    stop("E_LOAD_TIMEOUT", "the place did not load");
+                }
+                return;
+            }
             if (screen.screen() == Screen::NoScene) {
                 g_slot_cursor = kDedicatedIndex;  // the list keeps this position until the game closes
                 set_phase(Phase::WaitWorld);
@@ -840,12 +1005,22 @@ void tick() {
             return;
         case Phase::WaitWorld:
             if (screen.screen() == Screen::World && screen.stable_s() >= 1.0) {
+                if (r.places && !r.exiting && !r.result.scenes.empty()) {
+                    const std::lock_guard lock(r.mutex);
+                    r.result.scenes.back().load_s = (GetTickCount64() - r.jump_tick) / 1000.0 - 1.0;  // the stable second
+                }
                 set_phase(Phase::Settle);
             } else if (in_phase_s() > 180) {
                 stop("E_LOAD_TIMEOUT", "loading took more than 3 minutes");
             }
             return;
         case Phase::Settle: {
+            if (r.exiting) {
+                if (in_phase_s() >= 4.0) {
+                    start_title_path();
+                }
+                return;
+            }
             const Scene& scene = r.scenes[r.scene_index];
             if (screen.screen() != Screen::World) {
                 stop("E_UNEXPECTED_SCREEN", "the world disappeared after loading");
@@ -885,6 +1060,16 @@ void tick() {
             }
             return;
         case Phase::WaitBackTitle:
+            if (r.places) {
+                if (screen.screen() == Screen::Title && screen.stable_s() >= 3.0) {
+                    r.jumped = false;
+                    game_jump::set_no_damage(false);
+                    finish();
+                } else if (in_phase_s() > 60) {
+                    stop("E_UNEXPECTED_SCREEN", "the title screen did not come back");
+                }
+                return;
+            }
             if (screen.screen() == Screen::Title && screen.stable_s() >= 15.0) {
                 if (r.leaving) {
                     r.leaving = false;
@@ -991,9 +1176,6 @@ std::string start_blocker() {
     if (run_safety::pending(metrics::directory() + L"PENDING_RESTORE.json")) {
         return "The files of an interrupted run are not restored yet: restart the game.";
     }
-    if ((g_manual_load && manual_cursor(saves_dir()) < 0) || (!g_manual_load && g_slot_cursor < 0)) {
-        return "The load menu cursor is unknown: restart the game, then run the benchmark.";
-    }
     return {};
 }
 
@@ -1007,17 +1189,37 @@ Progress progress() {
     out.title = "Benchmark";
     if (r.scene_index < r.scenes.size() && !r.scenes[r.scene_index].title.empty()) {
         out.title = r.scenes[r.scene_index].title;
+        out.card = r.scenes[r.scene_index].card;
+        out.act = static_cast<int>(r.scene_index) + 1;
+        out.acts = static_cast<int>(r.scenes.size());
+        // The title card: while the act loads and during its first seconds.
+        out.loading = r.places && (r.phase == Phase::Jump || r.phase == Phase::WaitLoading ||
+                                   r.phase == Phase::WaitWorld);
+        out.opening = r.places && r.phase == Phase::Steps && r.step_index == 0 &&
+                      GetTickCount64() - r.step_start < 3500;
     }
     out.segment = phase_name(r.phase);
     if (r.phase == Phase::Steps && r.step_index < r.scenes[r.scene_index].steps.size()) {
         const Step& step = r.scenes[r.scene_index].steps[r.step_index];
         if (step.kind == Step::Kind::Segment && r.step_started) {
-            out.segment = step.name;
+            out.segment = r.places ? "" : step.name;
             const double total = step.warmup_s + step.duration_s;
             const double done = (GetTickCount64() - r.step_start) / 1000.0;
             out.fraction = static_cast<float>(total > 0 && done < total ? done / total : 1.0);
         } else {
             out.segment = step.kind == Step::Kind::WalkTo ? "walking to the viewpoint" : "preparing the shot";
+        }
+    }
+    if (r.places && r.phase != Phase::Steps) {
+        out.segment.clear();  // no technical wording on the show
+    }
+    if (r.command.record) {
+        out.opening = false;
+        out.card = "Your turn when the picture appears.";
+        if (r.phase == Phase::Steps && out.fraction >= 0) {
+            const Step& step = r.scenes[r.scene_index].steps[r.step_index];
+            const double left = (1 - out.fraction) * (step.warmup_s + step.duration_s);
+            out.segment = "RECORDING - play now: " + std::to_string(static_cast<int>(left + 0.999)) + " s left";
         }
     }
     return out;

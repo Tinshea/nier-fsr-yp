@@ -11,8 +11,12 @@ namespace menu {
 // Renvoie false, sans rien modifier, si cette version de NAMS n'est pas exactement celle attendue.
 bool install(std::uint8_t* base);
 
-// Ligne « Benchmark » (module de benchmark seulement) : la choisir sur On appelle `open` ; elle se relit sur Off.
+// Lignes « Benchmark » et « Benchmark Results » (module de benchmark seulement), des boutons : l'appui est lu par
+// bench/menu_press.h. `open` n'est qu'un repli, appelé si la liste de la ligne Benchmark est validée.
 void set_benchmark_action(void (*open)());
+// Sa place dans la page et le nombre de lignes de la page, et si NAMS a déjà lu la ligne (page affichée).
+constexpr std::uint32_t kBenchRowIndex = 12, kResultsRowIndex = 13, kBenchPageRows = 15;
+bool bench_row_seen();
 
 // Valeurs des réglages, enregistrées dans <jeu>\nams\_internal\nier_fsr.json, que le launcher YP modifie aussi.
 void refresh();                           // relit le fichier s'il a changé
@@ -29,5 +33,7 @@ int mode();
 bool reactive_mask_wanted();
 // Vitesse des objets du jeu envoyée à FSR (P4). Demande l'option Blur du jeu ; lu au lancement du jeu.
 bool object_velocity_enabled();
+// Réserve de mémoire graphique (hooks/memory_pool.h). On par défaut ; vaut pour les créations suivantes.
+bool memory_pool_enabled();
 
 }  // namespace menu

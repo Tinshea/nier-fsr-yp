@@ -59,6 +59,14 @@ std::atomic<ID3D12Resource*> g_final{nullptr};  // image finale avant l'interfac
 std::atomic<unsigned> g_hud_first{0};
 std::atomic<unsigned> g_hud_spare{0};
 
+// Mêmes proportions à 2 % près (une cible arrondie au pixel, 1920x1080 contre 2560x1440).
+bool same_proportions(UINT64 width, UINT height, UINT64 other_width, UINT other_height) {
+    if (height == 0 || other_height == 0) return false;
+    const double a = static_cast<double>(width) / height;
+    const double b = static_cast<double>(other_width) / other_height;
+    return a > b * 0.98 && a < b * 1.02;
+}
+
 bool contains(const void* const* items, unsigned count, const void* item) {
     for (unsigned i = 0; i < count; ++i) {
         if (items[i] == item) {
@@ -307,8 +315,13 @@ void on_targets(ID3D12GraphicsCommandList* list, const D3D12_RESOURCE_DESC& targ
         !g_active.load(std::memory_order_relaxed)) {
         return;
     }
-    // Début du bloom : première cible HDR plus petite que la scène (1920x1080 pour une scène 2560x1440).
-    if (target.Format != DXGI_FORMAT_R11G11B10_FLOAT || target.Width >= t_scene.color->GetDesc().Width) {
+    // Début du bloom : première cible HDR plus petite que la scène, aux proportions de l'écran (1920x1080 pour une
+    // scène 2560x1440). Le brouillard local de la Ville inondée dessine avant les transparents dans une cible
+    // R11G11B10F carrée de 512x512 : elle ne doit pas lancer FSR (sinon brume et transparents passent après FSR, en
+    // pleine taille sur la profondeur réduite : rectangle net de la zone de rendu, b4_s34).
+    const D3D12_RESOURCE_DESC scene = t_scene.color->GetDesc();
+    if (target.Format != DXGI_FORMAT_R11G11B10_FLOAT || target.Width >= scene.Width ||
+        !same_proportions(target.Width, target.Height, scene.Width, scene.Height)) {
         return;
     }
     run(list);

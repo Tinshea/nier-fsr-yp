@@ -5,6 +5,9 @@
 #include <bcrypt.h>
 #include <psapi.h>
 #include <tlhelp32.h>
+#include <winternl.h>
+
+#include <d3dkmthk.h>
 // clang-format on
 
 #include <algorithm>
@@ -14,6 +17,8 @@
 
 #include "diag/log.h"
 #include "menu/menu.h"
+
+#pragma comment(lib, "gdi32.lib")
 
 namespace bench::system {
 namespace {
@@ -201,6 +206,24 @@ SystemInfo collect(IDXGIAdapter3* adapter, HWND window, unsigned width, unsigned
     info.plugin_version = NIER_FSR_VERSION;
 #endif
     info.os = os_version();
+    wchar_t processor[128] = {};
+    DWORD size = sizeof(processor) - sizeof(wchar_t);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
+                     L"ProcessorNameString", RRF_RT_REG_SZ, nullptr, processor, &size) == ERROR_SUCCESS) {
+        info.cpu = utf8(processor);
+        while (!info.cpu.empty() && info.cpu.back() == ' ') info.cpu.pop_back();
+    }
+    info.cpu_threads = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+    MEMORYSTATUSEX memory_state{sizeof(memory_state)};
+    if (GlobalMemoryStatusEx(&memory_state)) {
+        info.ram_gb = static_cast<double>(memory_state.ullTotalPhys) / (1024.0 * 1024.0 * 1024.0);
+    }
+    if (adapter) {
+        DXGI_ADAPTER_DESC1 desc{};
+        if (SUCCEEDED(adapter->GetDesc1(&desc))) {
+            info.vram_total_mb = static_cast<double>(desc.DedicatedVideoMemory) / (1024.0 * 1024.0);
+        }
+    }
     return info;
 }
 
@@ -230,8 +253,63 @@ Settings settings() {
     return s;
 }
 
+namespace {
+
+void gpu_sensors(IDXGIAdapter3* adapter, Memory& m) {
+    DXGI_ADAPTER_DESC desc{};
+    if (!adapter || FAILED(adapter->GetDesc(&desc))) {
+        return;
+    }
+    D3DKMT_OPENADAPTERFROMLUID open{};
+    open.AdapterLuid = desc.AdapterLuid;
+    if (D3DKMTOpenAdapterFromLuid(&open) != 0) {
+        return;
+    }
+    const auto query = [&](KMTQUERYADAPTERINFOTYPE type, void* data, unsigned size) {
+        D3DKMT_QUERYADAPTERINFO info{};
+        info.hAdapter = open.hAdapter;
+        info.Type = type;
+        info.pPrivateDriverData = data;
+        info.PrivateDriverDataSize = size;
+        return D3DKMTQueryAdapterInfo(&info) == 0;
+    };
+    D3DKMT_ADAPTER_PERFDATA card{};
+    if (query(KMTQAITYPE_ADAPTERPERFDATA, &card, sizeof card)) {
+        if (card.Temperature) m.gpu_temp_c = card.Temperature / 10.0;
+        if (card.MemoryFrequency) m.gpu_memory_mhz = static_cast<double>(card.MemoryFrequency) / 1e6;
+        if (card.Power) m.gpu_power_percent = card.Power / 10.0;
+    }
+    D3DKMT_NODE_PERFDATA node{};  // node 0: the 3D engine
+    if (query(KMTQAITYPE_NODEPERFDATA, &node, sizeof node) && node.Frequency) {
+        m.gpu_core_mhz = static_cast<double>(node.Frequency) / 1e6;
+    }
+    D3DKMT_CLOSEADAPTER close{open.hAdapter};
+    D3DKMTCloseAdapter(&close);
+}
+
+double cpu_load() {
+    static unsigned long long idle_before = 0, busy_before = 0;
+    FILETIME idle, kernel, user;
+    if (!GetSystemTimes(&idle, &kernel, &user)) {
+        return -1;
+    }
+    const auto value = [](const FILETIME& t) {
+        return (static_cast<unsigned long long>(t.dwHighDateTime) << 32) | t.dwLowDateTime;
+    };
+    const unsigned long long idle_now = value(idle), total_now = value(kernel) + value(user);  // kernel includes idle
+    const unsigned long long idle_delta = idle_now - idle_before, total_delta = total_now - busy_before;
+    const bool first = busy_before == 0;
+    idle_before = idle_now;
+    busy_before = total_now;
+    return first || !total_delta ? -1 : 100.0 * static_cast<double>(total_delta - idle_delta) / total_delta;
+}
+
+}  // namespace
+
 Memory memory(IDXGIAdapter3* adapter) {
     Memory m;
+    gpu_sensors(adapter, m);
+    m.cpu_percent = cpu_load();
     DXGI_QUERY_VIDEO_MEMORY_INFO info{};
     if (adapter && SUCCEEDED(adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info))) {
         m.local_mb = static_cast<double>(info.CurrentUsage) / (1024.0 * 1024.0);
@@ -243,6 +321,14 @@ Memory memory(IDXGIAdapter3* adapter) {
     if (K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters),
                                 sizeof(counters))) {
         m.private_mb = static_cast<double>(counters.PrivateUsage) / (1024.0 * 1024.0);
+    }
+    static unsigned long long read_before = 0;
+    IO_COUNTERS io{};
+    if (GetProcessIoCounters(GetCurrentProcess(), &io)) {
+        if (read_before) {
+            m.io_read_mb = static_cast<double>(io.ReadTransferCount - read_before) / (1024.0 * 1024.0);
+        }
+        read_before = io.ReadTransferCount;
     }
     return m;
 }

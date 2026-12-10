@@ -27,6 +27,9 @@ struct CameraPath {
     void at(double t, float pos[3], float look[3]) const;
 };
 
+// A camera turning around the followed point for `duration_s`, one turn every `turn_s` (fights).
+CameraPath orbit_path(double duration_s, double turn_s, float radius, float height);
+
 // False on any error; `error` then says which one.
 bool parse_camera_path(const std::string& text, CameraPath& out, std::string& error);
 

@@ -14,6 +14,7 @@
 
 namespace bench::driver {
 namespace {
+constexpr int kMousePixels = 5;  // the smallest move per event the game reacts to (3 did, 2 did not)
 
 std::atomic<HWND> g_window{nullptr};
 
@@ -27,6 +28,7 @@ std::set<std::string> g_held;  // keys held by Hold actions (action thread)
 std::atomic<bool> g_running{false};
 std::atomic<bool> g_user_input{false};
 std::atomic<bool> g_focus_lost{false};
+std::atomic<bool> g_player_plays{false};
 std::mutex g_what_mutex;
 std::string g_what;
 
@@ -113,8 +115,23 @@ bool allowed() {
     return false;
 }
 
+// Origin of the At actions (action thread): times stay exact however long each wait really lasted.
+std::chrono::steady_clock::time_point g_origin;
+
 void play(const Action& a, unsigned long long generation) {
     switch (a.kind) {
+        case Action::Kind::At: {
+            if (a.ms == 0) {
+                g_origin = std::chrono::steady_clock::now();
+                break;
+            }
+            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
+                g_origin + std::chrono::milliseconds(a.ms) - std::chrono::steady_clock::now());
+            if (left.count() > 0) {
+                pause_for(static_cast<int>(left.count()), generation);
+            }
+            break;
+        }
         case Action::Kind::Sleep:
             pause_for(a.ms, generation);
             break;
@@ -136,13 +153,17 @@ void play(const Action& a, unsigned long long generation) {
             g_held.erase(a.key);
             break;
         case Action::Kind::Mouse: {
-            const int steps = a.ms / 8 > 0 ? a.ms / 8 : 1;
+            // The game ignores moves of one or two pixels (B4): never less than kMousePixels at a time, even if that
+            // means fewer, farther apart moves.
+            const int travel = (std::max)(std::abs(a.dx), std::abs(a.dy));
+            const int steps = (std::max)(1, (std::min)(a.ms / 8, travel / kMousePixels));
+            const int gap = (std::max)(8, a.ms / steps);
             for (int i = 0; i < steps; ++i) {
                 if (!allowed() || g_generation.load() != generation) {
                     break;
                 }
                 send_mouse(a.dx * (i + 1) / steps - a.dx * i / steps, a.dy * (i + 1) / steps - a.dy * i / steps);
-                if (!pause_for(8, generation)) {
+                if (!pause_for(gap, generation)) {
                     break;
                 }
             }
@@ -193,7 +214,8 @@ LRESULT CALLBACK keyboard_hook(int code, WPARAM wparam, LPARAM lparam) {
         const auto* k = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lparam);
         // Physical keys only: ours carry the marker, other software's (and ours) carry the injected flag.
         if (k->dwExtraInfo != kMarker && !(k->flags & LLKHF_INJECTED)) {
-            if (wparam == WM_KEYDOWN || wparam == WM_SYSKEYDOWN) {
+            if ((wparam == WM_KEYDOWN || wparam == WM_SYSKEYDOWN) &&
+                (!g_player_plays.load() || k->vkCode == VK_ESCAPE)) {
                 note_user_input("keyboard");
             }
             // "Esc: abort" stops the run only: the game must not also open its pause menu.
@@ -210,10 +232,29 @@ LRESULT CALLBACK keyboard_hook(int code, WPARAM wparam, LPARAM lparam) {
     return CallNextHookEx(nullptr, code, wparam, lparam);
 }
 
+// A nudge of the desk must not stop a run of several minutes: the player's mouse counts once it has travelled
+// kNudgePixels within a second. Buttons and wheel count at once. Hook thread only.
+constexpr long kNudgePixels = 60;
+bool moved_for_good(const MSLLHOOKSTRUCT& m) {
+    static long travelled = 0;
+    static DWORD since = 0;
+    POINT before{};
+    if (!GetCursorPos(&before)) {
+        return true;
+    }
+    if (m.time - since > 1000) {
+        since = m.time;
+        travelled = 0;
+    }
+    travelled += std::labs(m.pt.x - before.x) + std::labs(m.pt.y - before.y);
+    return travelled > kNudgePixels;
+}
+
 LRESULT CALLBACK mouse_hook(int code, WPARAM wparam, LPARAM lparam) {
     if (code == HC_ACTION) {
         const auto* m = reinterpret_cast<const MSLLHOOKSTRUCT*>(lparam);
-        if (m->dwExtraInfo != kMarker && !(m->flags & LLMHF_INJECTED)) {
+        if (!g_player_plays.load() && m->dwExtraInfo != kMarker && !(m->flags & LLMHF_INJECTED) &&
+            (wparam != WM_MOUSEMOVE || moved_for_good(*m))) {
             note_user_input(wparam == WM_MOUSEMOVE ? "mouse move" : "mouse button or wheel");
         }
     }
@@ -221,6 +262,10 @@ LRESULT CALLBACK mouse_hook(int code, WPARAM wparam, LPARAM lparam) {
 }
 
 using XInputGetStateFn = DWORD(WINAPI*)(DWORD, XINPUT_STATE*);
+
+// The pad as read from inside the game cannot be trusted to mean "the player took over" (B4: runs stopped at once by a
+// pad lying still when read from outside). Only Start held for a moment stops a run; Esc does too (keyboard hook).
+constexpr int kStartPolls = 7;  // of 100 ms
 
 void watch_thread() {
     HMODULE self = nullptr;
@@ -233,15 +278,8 @@ void watch_thread() {
     }
     HMODULE xinput = LoadLibraryW(L"xinput1_4.dll");
     auto get_state = xinput ? reinterpret_cast<XInputGetStateFn>(GetProcAddress(xinput, "XInputGetState")) : nullptr;
-    DWORD packets[XUSER_MAX_COUNT] = {};
-    bool connected[XUSER_MAX_COUNT] = {};
-    if (get_state) {
-        for (DWORD i = 0; i < XUSER_MAX_COUNT; ++i) {
-            XINPUT_STATE s{};
-            connected[i] = get_state(i, &s) == ERROR_SUCCESS;
-            packets[i] = s.dwPacketNumber;
-        }
-    }
+    int start_held[XUSER_MAX_COUNT] = {};
+    bool told = false;  // what the pad sends is written to the log once, for the next diagnosis
     MSG msg;
     while (true) {
         const DWORD r = MsgWaitForMultipleObjects(0, nullptr, FALSE, 100, QS_ALLINPUT);
@@ -257,12 +295,22 @@ void watch_thread() {
         if (r == WAIT_TIMEOUT && get_state) {
             for (DWORD i = 0; i < XUSER_MAX_COUNT; ++i) {
                 XINPUT_STATE s{};
-                const bool now = get_state(i, &s) == ERROR_SUCCESS;
-                if (now && connected[i] && s.dwPacketNumber != packets[i]) {
-                    note_user_input("gamepad");
+                if (get_state(i, &s) != ERROR_SUCCESS) {
+                    start_held[i] = 0;
+                    continue;
                 }
-                connected[i] = now;
-                packets[i] = s.dwPacketNumber;
+                const XINPUT_GAMEPAD& g = s.Gamepad;
+                if (!told && (g.wButtons || g.bLeftTrigger > 80 || g.bRightTrigger > 80 || std::abs(g.sThumbLX) > 16000 ||
+                              std::abs(g.sThumbLY) > 16000 || std::abs(g.sThumbRX) > 16000 ||
+                              std::abs(g.sThumbRY) > 16000)) {
+                    told = true;
+                    diag::log("bench: pad %lu reports buttons 0x%04x, triggers %u %u, sticks %d %d %d %d", i, g.wButtons,
+                              g.bLeftTrigger, g.bRightTrigger, g.sThumbLX, g.sThumbLY, g.sThumbRX, g.sThumbRY);
+                }
+                start_held[i] = (g.wButtons & XINPUT_GAMEPAD_START) ? start_held[i] + 1 : 0;
+                if (start_held[i] == kStartPolls) {
+                    note_user_input("gamepad Start held");
+                }
             }
         }
     }
@@ -280,6 +328,7 @@ bool start() {
         return true;
     }
     g_user_input = false;
+    g_player_plays = false;
     g_focus_lost = false;
     {
         const std::lock_guard lock(g_what_mutex);
@@ -345,7 +394,23 @@ void cancel() {
     g_changed.notify_all();
 }
 
+void send(const Action& a) {
+    if (a.kind == Action::Kind::Release) {
+        send_key(scan_code(a.key), true);
+    } else if (a.kind == Action::Kind::Hold && allowed()) {
+        send_key(scan_code(a.key), false);
+    }
+}
+
+void turn(int dx) {
+    if (dx && allowed()) {
+        send_mouse(dx, 0);
+    }
+}
+
 bool foreground() { return game_in_front(); }
+
+void let_the_player_play() { g_player_plays = true; }
 
 bool user_input(std::string* what) {
     if (!g_user_input.load()) {

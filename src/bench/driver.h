@@ -33,7 +33,14 @@ bool busy();
 // Drops queued actions and releases held keys.
 void cancel();
 
+// One input now, from the caller's thread (the fight pilot, which times its own inputs): nothing is sent unless the
+// game is in front. The caller releases what it holds.
+void send(const Action& action);
+void turn(int dx);
+
 bool foreground();
+// Recording: the player plays, only Esc (or Start held) stops. Reset by start().
+void let_the_player_play();
 // Set once and kept until start(): which real input was seen, or "" if none.
 bool user_input(std::string* what = nullptr);
 bool focus_lost();

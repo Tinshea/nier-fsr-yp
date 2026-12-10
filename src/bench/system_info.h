@@ -24,6 +24,10 @@ Settings settings();
 
 struct Memory {
     double local_mb = -1, nonlocal_mb = -1, private_mb = -1;
+    // Sensors, from Windows itself (any vendor). < 0: not reported by this driver.
+    double gpu_temp_c = -1, gpu_core_mhz = -1, gpu_memory_mhz = -1, gpu_power_percent = -1;
+    double cpu_percent = -1;  // whole machine, since the previous call
+    double io_read_mb = -1;   // read by the process (files, streaming) since the previous call
 };
 Memory memory(IDXGIAdapter3* adapter);
 

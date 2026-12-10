@@ -6,7 +6,7 @@
 namespace bench {
 namespace {
 
-constexpr double kShaderCompilationMs = 100.0;
+constexpr double kLongFrameMs = 100.0;
 constexpr double kStutterMinMs = 12.0;
 
 struct Peak {
@@ -65,6 +65,74 @@ Distribution distribution(std::vector<double> values) {
     return d;
 }
 
+namespace {
+
+double at(const std::vector<double>& v, size_t i) { return i < v.size() ? v[i] : -1; }
+
+// Cause of each stutter: what took the extra time compared with an ordinary frame.
+void classify_stutters(const SegmentData& data, size_t first, SegmentStats& s) {
+    const size_t n = data.frame_ms.size();
+    const bool timed = data.game_ms.size() == n && data.present_ms.size() == n;
+    std::vector<double> game, present;
+    double game_sum = 0, present_sum = 0;
+    for (size_t i = first; timed && i < n; ++i) {
+        if (data.game_ms[i] >= 0) game.push_back(data.game_ms[i]), game_sum += data.game_ms[i];
+        if (data.present_ms[i] >= 0) present.push_back(data.present_ms[i]), present_sum += data.present_ms[i];
+    }
+    if (!game.empty()) s.game_ms_mean = game_sum / static_cast<double>(game.size());
+    if (!present.empty()) s.present_ms_mean = present_sum / static_cast<double>(present.size());
+    std::sort(game.begin(), game.end());
+    std::sort(present.begin(), present.end());
+    const double game_median = game.empty() ? 0 : game[game.size() / 2];
+    const double present_median = present.empty() ? 0 : present[present.size() / 2];
+
+    double t = 0;
+    for (size_t i = 0; i < n; ++i) {
+        t += data.frame_ms[i];
+        if (i < first) continue;
+        const double pipe = i < data.pipeline_ms.size() ? data.pipeline_ms[i] : 0;
+        if (i < data.pipelines.size()) s.pipelines_created += data.pipelines[i];
+        s.pipeline_ms_total += pipe;
+        const double ms = data.frame_ms[i];
+        if (!(ms > 2 * s.frame.median && ms >= kStutterMinMs)) continue;
+        SegmentStats::Stutter st;
+        st.at_s = (t - ms) / 1000.0;
+        st.ms = ms;
+        st.game_ms = at(data.game_ms, i);
+        st.present_ms = at(data.present_ms, i);
+        st.pipeline_ms = pipe;
+        st.pipelines = i < data.pipelines.size() ? data.pipelines[i] : 0;
+        const double extra = ms - s.frame.median;
+        if (!timed || st.game_ms < 0 || st.present_ms < 0) {
+            st.cause = "unknown";
+            ++s.stutters_unknown;
+        } else if (pipe >= 0.5 * extra) {
+            st.cause = "pipelines";
+            ++s.stutters_pipeline;
+        } else if (st.game_ms - game_median >= st.present_ms - present_median) {
+            st.cause = "game";
+            ++s.stutters_game;
+        } else {
+            st.cause = "present";
+            ++s.stutters_present;
+        }
+        s.stutter_list.push_back(st);
+    }
+    if (s.stutter_list.size() > 100) {
+        std::vector<SegmentStats::Stutter> worst = s.stutter_list;
+        std::nth_element(worst.begin(), worst.begin() + 99, worst.end(),
+                         [](const auto& a, const auto& b) { return a.ms > b.ms; });
+        const double limit = worst[99].ms;
+        std::vector<SegmentStats::Stutter> kept;
+        for (const auto& st : s.stutter_list) {
+            if (st.ms >= limit && kept.size() < 100) kept.push_back(st);
+        }
+        s.stutter_list = std::move(kept);
+    }
+}
+
+}  // namespace
+
 SegmentStats compute(const SegmentData& data) {
     SegmentStats s;
     s.frames_total = static_cast<unsigned>(data.frame_ms.size());
@@ -105,10 +173,11 @@ SegmentStats compute(const SegmentData& data) {
         }
     }
     s.stutters_per_min = s.seconds > 0 ? s.stutters * 60.0 / s.seconds : 0;
+    classify_stutters(data, first, s);
     s.pacing_mean_abs_diff_ms = diff_sum / static_cast<double>(measured.size() - 1);
     s.pacing_share_over_1_5x = static_cast<double>(over) / static_cast<double>(measured.size());
-    if (s.frame.max > kShaderCompilationMs) {
-        s.flags.push_back("shader_compilation_suspected");
+    if (s.frame.max > kLongFrameMs) {
+        s.flags.push_back("long_frame");
     }
 
     if (data.frame_generation) {

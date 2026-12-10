@@ -13,6 +13,9 @@ void patch_list(void* list);
 // P2 : version d'un pipeline du jeu dont le pixel shader lit la zone réduite. Avant chaque dessin, elle est liée
 // à la place de l'original quand les cibles courantes sont réduites (region::reduced), et seulement alors.
 void set_region_variant(ID3D12PipelineState* original, ID3D12PipelineState* variant);
+// P2 : version liée pendant tout le rendu réduit (region::active), même si la cible courante n'est pas réduite :
+// une passe vers une petite texture de taille fixe qui lit une texture d'écran.
+void set_window_variant(ID3D12PipelineState* original, ID3D12PipelineState* variant);
 // P4 : version liée à la place de l'original dans tous les cas.
 void set_always_variant(ID3D12PipelineState* original, ID3D12PipelineState* variant);
 void choose_pipeline(ID3D12GraphicsCommandList* list);

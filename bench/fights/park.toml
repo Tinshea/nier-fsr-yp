@@ -1,0 +1,23 @@
+# The fight in the amusement park square (SPEC_BENCH.md § 7.4). The pilot closes in on the nearest enemy and plays the
+# next phrase when in reach. Directions are relative to the view, which faces the enemy.
+duration_s = 45
+reach_m = 3.5
+seek_m = 30
+
+[[phrase]]
+moves = [ { t = 0.0, do = "combo", hits = "LLLL" }, { t = 1.4, do = "heavy_attack" } ]
+
+[[phrase]]
+moves = [ { t = 0.0, do = "dodge", dir = "left" }, { t = 0.5, do = "combo", hits = "LLH" } ]
+
+[[phrase]]
+moves = [ { t = 0.0, do = "switch_weapon" }, { t = 0.5, do = "combo", hits = "HLLH" } ]
+
+[[phrase]]
+moves = [ { t = 0.0, do = "double_jump" }, { t = 0.5, do = "combo", hits = "LLLL" }, { t = 1.9, do = "heavy_attack" } ]
+
+[[phrase]]
+moves = [ { t = 0.0, do = "dodge", dir = "back" }, { t = 0.4, do = "pod_fire", s = 1.6 } ]
+
+[[phrase]]
+moves = [ { t = 0.0, do = "dash", dir = "right", s = 0.5 }, { t = 0.9, do = "combo", hits = "LLH" }, { t = 2.2, do = "switch_weapon" } ]

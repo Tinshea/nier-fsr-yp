@@ -1,0 +1,13 @@
+# Act of the show (SPEC_BENCH.md § 7): reached by a jump, no save.
+id = "flooded_city"
+title = "Flooded city"
+card = "Colossal machine, water and explosions (varies between runs)"
+place = "200 90_AB_Battle_Submerge_City"
+settle_s = 2
+
+[[steps]]
+kind = "segment"
+name = "fight"
+duration_s = 30
+warmup_s = 4
+camera = "fight:boss"

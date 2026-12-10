@@ -87,6 +87,14 @@
       "restart_required": true,
       "group": "graphics",
       "description": "Gives FSR and frame generation the real motion of 2B and enemies: less smearing, mostly when running sideways. The plugin turns on the game's Blur internally (nothing saved) and removes its motion blur."
+    },
+    {
+      "key": "memory_pool",
+      "label": "Memory pool",
+      "type": "bool",
+      "default": true,
+      "group": "graphics",
+      "description": "Keeps graphics memory reserved ahead for the game's textures and buffers: far fewer hitches when new areas and enemies load. Uses about 2 GB of video memory. Applies to what the game loads next."
     }
   ]
 }

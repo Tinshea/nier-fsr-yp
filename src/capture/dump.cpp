@@ -73,6 +73,7 @@ const char* role_name(Role role) {
         case Role::Velocity: return "velocity";
         case Role::ReactiveMask: return "reactive";  // P3 : masque généré pour FSR
         case Role::OpaqueScene: return "opaque";     // P3 : scène copiée au début des transparents
+        case Role::Upscaled: return "upscaled";      // image agrandie par FSR, recopiée dans la scène
         default: return "aucun";
     }
 }

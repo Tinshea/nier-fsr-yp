@@ -19,6 +19,7 @@ std::mutex g_mutex;
 ID3D12QueryHeap* g_heap = nullptr;
 ID3D12Resource* g_readback = nullptr;
 std::vector<std::string> g_labels;  // indice d'horodatage -> étiquette
+std::vector<const void*> g_owner;   // indice d'horodatage -> command list
 
 template <typename T>
 void release(T*& object) {
@@ -74,6 +75,7 @@ void mark(ID3D12GraphicsCommandList* list, const std::string& label) {
     // L'horodatage et son étiquette sont posés sous le même verrou : l'ordre d'enregistrement est celui des indices.
     list->EndQuery(g_heap, D3D12_QUERY_TYPE_TIMESTAMP, static_cast<UINT>(g_labels.size()));
     g_labels.push_back(label);
+    g_owner.push_back(list);
 }
 
 void finish(ID3D12Device* device, ID3D12CommandQueue* queue, const std::wstring& directory, int index) {
@@ -81,6 +83,8 @@ void finish(ID3D12Device* device, ID3D12CommandQueue* queue, const std::wstring&
     const UINT count = static_cast<UINT>(g_labels.size());
     std::vector<std::string> labels;
     labels.swap(g_labels);
+    std::vector<const void*> owners;
+    owners.swap(g_owner);
     if (count == 0 || !g_heap || !g_readback || !device || !queue) {
         return;
     }
@@ -132,7 +136,13 @@ void finish(ID3D12Device* device, ID3D12CommandQueue* queue, const std::wstring&
     };
     std::map<std::string, Sum> sums;
     double total = 0;
+    unsigned dropped = 0;
     for (UINT i = 0; i + 1 < count; ++i) {
+        // Un segment qui passe d'une command list à une autre compte aussi l'attente entre les deux envois : écarté.
+        if (owners[order[i]] != owners[order[i + 1]]) {
+            ++dropped;
+            continue;
+        }
         const double ms = 1000.0 * static_cast<double>(stamps[order[i + 1]] - stamps[order[i]]) /
                           static_cast<double>(frequency);
         Sum& sum = sums[labels[order[i]]];
@@ -147,7 +157,8 @@ void finish(ID3D12Device* device, ID3D12CommandQueue* queue, const std::wstring&
     if (_wfopen_s(&file, path.c_str(), L"wb") != 0 || !file) {
         return;
     }
-    std::fprintf(file, "%u horodatages, %.3f ms de la première à la dernière\n", count, total);
+    std::fprintf(file, "%u horodatages, %.3f ms de travail dans les listes (%u segments entre deux listes écartés)\n",
+                 count, total, dropped);
     for (const auto& [label, sum] : sorted) {
         std::fprintf(file, "%8.3f ms  %4u segments  %s\n", sum.ms, sum.segments, label.c_str());
     }

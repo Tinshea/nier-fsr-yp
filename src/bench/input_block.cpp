@@ -14,6 +14,8 @@ namespace bench::input_block {
 namespace {
 
 std::atomic<bool> g_blocked{false};
+std::atomic<bool> g_swallow{false};
+std::atomic<unsigned long long> g_fed{0};  // 0: nothing; bit 63 marks a fed state
 std::atomic<int> g_wheel{0};
 bool g_installed = false;
 WNDPROC g_window_proc = nullptr;
@@ -24,15 +26,30 @@ BOOL(WINAPI* g_set_cursor_pos)(int, int) = nullptr;
 BOOL(WINAPI* g_clip_cursor)(const RECT*) = nullptr;
 DWORD(WINAPI* g_xinput_get_state)(DWORD, XINPUT_STATE*) = nullptr;
 
-SHORT WINAPI get_async_key_state_hook(int key) { return g_blocked ? SHORT(0) : g_get_async_key_state(key); }
-SHORT WINAPI get_key_state_hook(int key) { return g_blocked ? SHORT(0) : g_get_key_state(key); }
+bool hidden(int key) { return g_blocked || (g_swallow && key == VK_RETURN); }
+
+SHORT WINAPI get_async_key_state_hook(int key) { return hidden(key) ? SHORT(0) : g_get_async_key_state(key); }
+SHORT WINAPI get_key_state_hook(int key) { return hidden(key) ? SHORT(0) : g_get_key_state(key); }
 BOOL WINAPI set_cursor_pos_hook(int x, int y) { return g_blocked ? TRUE : g_set_cursor_pos(x, y); }
 BOOL WINAPI clip_cursor_hook(const RECT* rect) { return g_blocked ? TRUE : g_clip_cursor(rect); }
 
 DWORD WINAPI xinput_get_state_hook(DWORD user, XINPUT_STATE* state) {
-    const DWORD result = g_xinput_get_state(user, state);
+    DWORD result = g_xinput_get_state(user, state);
+    const unsigned long long fed = g_fed.load();
+    if (fed && user == 0 && state && !g_blocked) {
+        static std::atomic<DWORD> packet{1};
+        state->dwPacketNumber = ++packet;
+        state->Gamepad = {};
+        state->Gamepad.wButtons = static_cast<WORD>(fed);
+        state->Gamepad.bRightTrigger = static_cast<BYTE>(fed >> 16);
+        state->Gamepad.sThumbLX = static_cast<SHORT>(static_cast<WORD>(fed >> 24));
+        state->Gamepad.sThumbLY = static_cast<SHORT>(static_cast<WORD>(fed >> 40));
+        return ERROR_SUCCESS;
+    }
     if (g_blocked && result == ERROR_SUCCESS && state) {
         state->Gamepad = {};  // still connected, nothing pressed
+    } else if (g_swallow && result == ERROR_SUCCESS && state) {
+        state->Gamepad.wButtons &= static_cast<WORD>(~XINPUT_GAMEPAD_A);
     }
     return result;
 }
@@ -108,7 +125,14 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
     return CallWindowProcW(g_window_proc, window, message, wparam, lparam);
 }
 
-void install(HWND window) {
+void hook_window(HWND window) {
+    if (window && !g_window_proc) {
+        g_window_proc = reinterpret_cast<WNDPROC>(
+            SetWindowLongPtrW(window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&window_proc)));
+    }
+}
+
+void install() {
     g_installed = true;
     HMODULE game = GetModuleHandleW(L"game.bin");
     if (!game) {
@@ -127,20 +151,36 @@ void install(HWND window) {
                             g_xinput_get_state);
     const bool direct_w = hook_direct_input<IDirectInput8W>(IID_IDirectInput8W);
     const bool direct_a = hook_direct_input<IDirectInput8A>(IID_IDirectInput8A);
-    if (window) {
-        g_window_proc = reinterpret_cast<WNDPROC>(
-            SetWindowLongPtrW(window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&window_proc)));
-    }
     diag::log("bench: input block: GetAsyncKeyState %d, GetKeyState %d, SetCursorPos %d, ClipCursor %d, XInput %d, "
-              "DirectInput %d/%d, window %d",
-              keys, state, cursor, clip, pad, direct_w, direct_a, g_window_proc != nullptr);
+              "DirectInput %d/%d",
+              keys, state, cursor, clip, pad, direct_w, direct_a);
 }
 
 }  // namespace
 
+void feed(bool on, WORD buttons, BYTE right_trigger, SHORT stick_x, SHORT stick_y) {
+    if (on && !g_installed) {
+        install();
+    }
+    g_fed = !on ? 0
+                : (1ull << 63) | buttons | static_cast<unsigned long long>(right_trigger) << 16 |
+                      static_cast<unsigned long long>(static_cast<WORD>(stick_x)) << 24 |
+                      static_cast<unsigned long long>(static_cast<WORD>(stick_y)) << 40;
+}
+
+void swallow_confirm(bool on) {
+    if (on && !g_installed) {
+        install();
+    }
+    g_swallow = on;
+}
+
 void set(HWND window, bool block) {
-    if (block && !g_installed) {
-        install(window);
+    if (block) {
+        if (!g_installed) {
+            install();
+        }
+        hook_window(window);
     }
     if (block && !g_blocked) {
         g_wheel = 0;

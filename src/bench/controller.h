@@ -32,6 +32,10 @@ struct Progress {
     std::string title;    // the scene
     std::string segment;  // segment name, or what is happening
     float fraction = -1;  // of the current segment, < 0 outside segments
+    std::string card;     // the act's one line
+    int act = 0, acts = 0;
+    bool opening = false;  // show the act's title card
+    bool loading = false;  // the act is loading: cover the picture
 };
 Progress progress();
 // How the last run ended. True once per run.

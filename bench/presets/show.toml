@@ -1,0 +1,5 @@
+# The benchmark started from the options: six places reached by jumps, no save (about four minutes).
+id = "show"
+title = "Show"
+scenes = ["city_ruins", "amusement_park", "desert_camp", "over_the_sea", "eve", "flooded_city"]
+exit_place = "100 50_AB_Desert_temple"

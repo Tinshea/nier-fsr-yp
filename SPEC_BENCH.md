@@ -7,6 +7,13 @@ phase by phase.
 Revision 2 (2026-12-08): the benchmark becomes a cinematic show started from the game's options, with no
 preparation by the player (§ 1, § 7, § 8, § 14 from B4). Sections not touched by the revision still apply.
 
+Revision 3 (2026-12-08, user requests after the first full shows): the options rows are **plain buttons** with no
+choice and no confirmation (§ 6.2, § 8.1); a separate **Benchmark Results** page with every measurement, curves and
+the configuration, as detailed as possible, for diagnosis (§ 10.2); the loading curtain covers **only loading**, never
+the game's picture or its cutscenes (§ 10.2); the flight act is **played**, never a still unit (§ 7.2); the 1 % lows
+are much lower than the average in several acts, and the benchmark must say **why each stutter happened**
+(§ 7.6, § 9.1, § 9.2).
+
 Tags used throughout:
 
 - **[VERIFIED]**: observed on the user's machine during the nier-fsr-yp project (P0 to P6).
@@ -108,7 +115,8 @@ needs a game restart **[VERIFIED]**. Changing the FSR version takes effect immed
   those questions better.
 - **Variety**: open spaces and interiors, many characters and a lone character, fights with heavy effects, a boss,
   flight, jumps, water, foliage, strong light (§ 7.2).
-- **Cinematic**: fades, title cards, camera paths and shots chosen per act, game HUD hidden, letterbox optional.
+- **Cinematic**: fades, camera paths and shots chosen per act, game HUD hidden, letterbox optional. Whenever the
+  game shows a picture, the player sees it: no card or curtain over gameplay or cutscenes (revision 3).
 - **Live sensors** on screen and recorded (§ 9.7).
 - **Repeatable where it can be**: camera paths and choreographies are timed, not reactive; acts that cannot be
   deterministic (fights) are marked **statistical** and shown with their spread.
@@ -267,8 +275,9 @@ position is the scene's (§ 7.3 `expected_spawn`).
 
 Starting the in-game benchmark loads another save, so the player loses anything not saved:
 
-- The menu row is enabled **only on the title screen** by default. In game, it shows a confirmation screen in the
-  overlay: "Unsaved progress will be lost. Start the benchmark?" (default answer: No).
+- **[USER DECISION, 2026-12-08, revision 3]** The **Benchmark** row is a plain button: pressing it starts the run
+  at once (after 1.5 s, the time to release the key), from the title screen or from a game, **with no
+  confirmation**. Unsaved progress is lost when started from a game; the README says so.
 - When the run ends, the game returns to the title screen and the results screen opens.
 
 ### 6.3 Run safety cycle
@@ -332,7 +341,7 @@ About 25 to 35 s per act. Each act states what it shows and what it stresses.
 
 | # | Act | Place | What happens | What it stresses | Main unknown |
 |---|---|---|---|---|---|
-| 1 | **Flight** | Flight Unit section (sky over the ruins or the sea) | 2B in the Flight Unit among enemy flyers, missiles, explosions, fast camera | particles, many moving objects, object velocity, fast motion for frame generation | loading a flight phase directly **[ASSUMPTION]** |
+| 1 | **Flight** | Flight Unit section (sky over the ruins or the sea) | 2B in the Flight Unit among enemy flyers, missiles, explosions, fast camera; **the unit is played** (revision 3): it weaves, fires, slashes and dodges through the gamepad fed to the game, never stays still | particles, many moving objects, object velocity, fast motion for frame generation | loading a flight phase directly **[VERIFIED, B4]** |
 | 2 | **Ruins** | City Ruins, high point then the streets | camera dive from the top, 2B jumps from a building, glides with the Pod, lands and runs | foliage, draw distance, LOD, shadows | imposed camera (§ 9.5) |
 | 3 | **Crowd** | Amusement Park | many peaceful machines, parade, fireworks, confetti | transparents, particles, many characters (CPU load) | none beyond the camera |
 | 4 | **Alone** | Desert | 2B alone in the wind and sand, strong sun, heat haze, long view | large surfaces, exposure, distant shadows, noise | none beyond the camera |
@@ -433,7 +442,7 @@ those questions, and the agent is free to build other acts, places or stagings t
 | What does FSR cost, and what does it buy? | FSR dispatch time per frame; the same deterministic camera path replayed with a live switch (FSR 4 vs 3.1) in one run; native vs FSR in lab mode |
 | Where does GPU time go? | per-pass GPU times (`passtime.cpp`) in one dedicated deterministic segment per act in the Lab preset: shadows, foliage, transparents, post-processing, FSR |
 | Is frame pacing smooth with frame generation? | displayed frame intervals (FidelityFX presents, PresentMon in lab mode), their spread, and fast camera moves (flight, battle) where pacing shows |
-| Are there stutters, and why? | each stutter is logged with its time, act, camera and a cause hint: shader or pipeline creation seen in the D3D12 hooks, load in progress, memory growth, CPU spike |
+| Are there stutters, and why? (revision 3: the 1 % lows fall to 40 to 60 % of the average in the ruins, the park and the flooded city) | each stutter is listed with its time and a **cause read from the frame itself** (§ 9.2): pipelines created by the game during the frame (shader compilation), the game's own work (CPU: loading, logic, a lock), or the wait inside Present (GPU or display); disk reads per second show streaming. A **second pass** over the same act in the same run tells first-time costs (compilation, streaming: gone the second time) from the content itself (still there) |
 | Is video memory enough? | video memory used vs budget (`QueryVideoMemoryInfo`) per second, peak per act, warning near the budget |
 | Does the image hold up? | still views and bursts at fixed camera positions in deterministic acts (lab mode, § 11.2): ghosting on fast objects (battle, flight), flicker in foliage (ruins, forest), reflections (water) |
 | Is it the machine (heat, clocks)? | sensors (§ 9.7): GPU clock and power throttling, CPU clock; a run whose clocks drop is flagged |
@@ -460,11 +469,15 @@ Rules that follow:
 
 | Entry | Behaviour |
 |---|---|
-| **Benchmark** row in the NAMS options (Screen > Anti-Aliasing page, next to the FSR rows) **[VERIFIED, B3]** | opens the start confirmation, then the show starts by itself |
+| **Benchmark** row in the NAMS options (Screen > Anti-Aliasing page, next to the FSR rows) **[VERIFIED, B3]** | a plain button (revision 3): Enter or gamepad A on the row starts the show at once, with no list, no Start/Cancel and no confirmation |
+| **Benchmark Results** row, just below | a plain button: opens the results page of the last run (§ 10.2), with its history |
 | **Ctrl+F10** | opens the benchmark screen: Run, last results, history |
 
-One row only (decision of B3): presets, A/B and the lab options live in the benchmark screen or in lab mode, not in
-the NAMS menu. Never use F6 (used by other tools).
+Two rows only (revision 3): presets, A/B and the lab options live in the benchmark screen or in lab mode, not in the
+NAMS menu. NAMS rows are lists or toggles **[VERIFIED]**: the rows are lists whose value is never saved, and the
+plugin reads the press itself (settings screen state, Enter and A), keeps that key from the game so the list does not
+open, and acts. A mouse click opens the list for an instant and counts as the press. Never use F6 (used by other
+tools).
 
 ### 8.2 Reaching a place (core research, phase B4)
 
@@ -528,6 +541,14 @@ Rules that still apply to every one of them:
 | CPU per game thread | `GetThreadTimes` on `game.bin` threads, once per second |
 | Camera | `camera.cpp`: position, direction, FOV, continuity |
 | Draws and dispatches per frame (option) | counters in the command list hooks |
+| Game work per frame (revision 3) | QPC from the return of the previous real `Present` to the next call: the game's own CPU work, its own waits included |
+| Wait inside Present (revision 3) | QPC around the real `Present` (frame generation included): waiting for the GPU or the display |
+| Pipelines created per frame (revision 3) | count and QPC time of the game's `CreateGraphicsPipelineState` calls, any thread (compute pipelines: only when the pass inventory is on) |
+| Disk reads per second (revision 3) | `GetProcessIoCounters`, read bytes since the previous second |
+
+The **GPU time** above is the span from the first to the last work of the frame on the queue: idle gaps while the
+GPU waits for the CPU are inside it, so it shows a GPU limit only when it nearly fills the frame **[VERIFIED,
+2026-12-08]**. A true busy time needs timestamps around every submission (later, lab mode).
 
 Cost budget: **under 0.1 ms per frame** outside captures and per-pass timing. Measure it in B1: same scene with the
 benchmark module idle vs absent (build flag), 3 runs each.
@@ -539,7 +560,11 @@ Per segment:
 - average rendered FPS, plus displayed FPS when frame generation is on;
 - 1 % and 0.1 % lows (1000 / 99th and 99.9th percentile of frame time, as in `bench.cpp`);
 - median, standard deviation, worst frame;
-- **stutters**: frames over 2 × the rolling median and at least 12 ms (definition of `bench.cpp`), per minute;
+- **stutters**: frames over 2 × the median and at least 12 ms (definition of `bench.cpp`), per minute;
+- **cause of each stutter** (revision 3): *shaders* when the pipelines created during the frame took at least half
+  of the extra time over the median frame; otherwise *game work* or *GPU or display*, whichever grew more over its
+  own median; *unknown* in files without per-frame timings. The 100 longest stutters are kept with their time and
+  timings;
 - **pacing**: mean absolute difference between consecutive frames, and the share of frames over 1.5 × the average;
 - GPU busy time (average and 99th percentile), and GPU-bound vs CPU-bound share (lab mode, from PresentMon);
 - FSR cost, video memory (peak and average), CPU load per thread.
@@ -547,7 +572,9 @@ Per segment:
 Rules:
 
 - **Warm-up.** Ignore the first 10 seconds of each segment (warm-up, shader compilation). Flag the segment
-  "shader compilation suspected" if any frame exceeds 100 ms.
+  `long_frame` if any frame exceeds 100 ms (files before revision 3 call it `shader_compilation_suspected`). This
+  flag only says that one frame was very long; the summary names the cause measured for the longest stutter. In
+  `b4_s32` these frames were the game's own work while it read data from disk, not shader compilation.
 - **Repeats.** In game, each preset runs each segment once by default; **Full** runs it twice.
 - **Lab mode.**
   - Each configuration runs **3 times, interleaved** (A B C A B C...) to spread thermal drift.
@@ -666,6 +693,7 @@ second in the results.
 | FPS (rendered and displayed), frame time | the plugin (§ 9.1) |
 | GPU load, clock, temperature, power, fan, video memory used | AMD ADLX (part of the driver) **[ASSUMPTION: SDK licence and API to check in B4]**; video memory also from DXGI |
 | CPU load (total and per core), clock | Windows (`GetSystemTimes`, per-core counters, `CallNtPowerInformation`) |
+| Disk reads by the game (revision 3) | Windows (`GetProcessIoCounters`) |
 | System memory used by the game | Windows (`GetProcessMemoryInfo`) |
 | FSR cost, GPU time | the plugin (§ 9.1) |
 
@@ -694,18 +722,31 @@ frame (read on a separate thread, once per 250 ms).
 - **Progress HUD (during a run):** small, top-right, semi-transparent. It shows the scene name, the segment name, a
   progress bar, the live FPS, and "Esc: abort". It must not be visible in image quality captures: hide it during
   `iq_capture` and count its cost in the cost budget.
-- **Show elements (revision 2):** fades to and from black, a title card per act (place, what it stresses), an
-  optional letterbox, the sensor panel (§ 9.7), all drawn by the overlay so they are never interpolated by frame
-  generation. They replace the progress HUD during the show; the HUD stays for lab runs.
-- **Confirmation dialogs:** start ("Unsaved progress will be lost"), abort, write to the dedicated slot (first time).
-- **Results screen**, with tabs:
+- **Show elements (revision 2):** fades to and from black, an optional letterbox, the sensor panel (§ 9.7), all
+  drawn by the overlay so they are never interpolated by frame generation. They replace the progress HUD during the
+  show; the HUD stays for lab runs.
+- **Loading curtain (revision 3):** it covers the screen only while a place loads **and** the game draws no 3D scene;
+  as soon as the game shows a picture (gameplay or a real-time cutscene) it fades out in 0.5 s. No title card over
+  the picture: the act's name stays in the small corner panel.
+- **Confirmation dialogs:** abort, write to the dedicated slot (first time). No start confirmation (revision 3).
+- **Results page** (revision 3: a separate page, reached from the **Benchmark Results** row, from Ctrl+F10 and at
+  the end of a run; as detailed as possible, for diagnosis), with tabs:
   - **Summary:** headline numbers per scene (average FPS, 1 % low, stutters/min, displayed FPS with frame
-    generation), the settings used, the system, and warnings (safety, failed scenes, suspected shader compilation).
-  - **Frame times:** a graph per segment (frame time over time), a histogram, and a percentile table.
-  - **A/B:** when the run used a live switch, both variants side by side with the difference and its noise level.
+    generation), the settings used, the system, and warnings (safety, failed scenes, very long frames).
+  - **Frame times:** per scene, curves over time of frame time, GPU time, game work, wait inside Present, pipeline
+    creation and FPS per second; a histogram and a percentile table.
+  - **Sensors:** one reading a second over each scene: GPU temperature, clock, power, video memory, CPU load, disk
+    reads, with lowest, mean and highest.
+  - **Diagnosis:** per scene, plain sentences built only from the measurements (limit, stutter causes, pipelines
+    created, video memory, heat, a full CPU thread), then the tables behind them: stutter causes, the longest
+    stutters with their timings, GPU and FSR times, video memory, pacing, busiest threads.
+  - **System:** the whole configuration: graphics card and driver, video memory, processor and threads, memory,
+    display, Windows, NAMS and plugin versions, file hashes, upscaler, mode, sharpness, frame generation, render
+    scale.
   - **History:** past runs (from `history.json`) with their settings; pick one to compare with the current run.
     Differences are coloured only when they exceed the run-to-run noise.
-  - **Details:** GPU time, FSR cost, video memory, CPU per thread, per-pass GPU times when measured.
+  - **A/B** (later): when the run used a live switch, both variants side by side with the difference and its noise
+    level.
 - **Navigation:** keyboard (arrows, Enter, Esc, Tab), mouse, and gamepad (XInput: D-pad, A, B, shoulder buttons for
   tabs).
 - **Style:** dark translucent panels, warm off-white text, thin lines, in the spirit of the game's menus, with no
@@ -901,6 +942,11 @@ move on without meeting the criteria, or without the user's agreement for a devi
   ends on the results screen; 3 runs within 2 %; saves and settings identical afterwards; **the user says it has
   the effect they want**. If direct load fails after two approaches: stop and ask (§ 0.5), with the fallback save
   as the proposed option.
+
+- Revision 3 (2026-12-08), to see in game: the two plain buttons; the results page with real data; the curtain gone
+  as soon as the game shows a picture; the flight act played; the rectangle of the flooded city gone (cause found
+  offline: lit mist particles `9de3139f2f3c4f15` read the fog at full-screen positions); the cause of each stutter in
+  the results, and a second pass over the city ruins in the same run (§ 7.6).
 
 ### B5. All acts without fights
 

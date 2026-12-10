@@ -19,6 +19,7 @@ constexpr unsigned kDeviceCreateSampler = 22;
 constexpr unsigned kDeviceCreateRenderTargetView = 20;
 constexpr unsigned kDeviceCreateDepthStencilView = 21;
 constexpr unsigned kDeviceCreateCommittedResource = 27;
+constexpr unsigned kDeviceCreateHeap = 28;
 constexpr unsigned kDeviceCreatePlacedResource = 29;
 constexpr unsigned kDeviceCreateCommandList1 = 51;
 

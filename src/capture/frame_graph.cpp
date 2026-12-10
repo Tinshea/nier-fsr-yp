@@ -1,4 +1,5 @@
 #include "capture/frame_graph.h"
+#include "capture/pipeline_clock.h"
 #if NIER_FSR_BENCH
 #include "bench/metrics.h"
 #endif
@@ -223,13 +224,30 @@ bool is_prepass(const void* color, const void* depth) {
 }
 
 // Passe de géométrie de la scène : la couleur de scène avec la profondeur de la pré-passe.
+// Une cible HDR plein écran jamais effacée mais dessinée avec la profondeur de la scène devient aussi la scène : la
+// composition du brouillard de la Ville inondée écrit dans une troisième texture (T178) où le jeu dessine ensuite
+// les transparents. Sans ça, FSR agrandissait l'image sous le brouillard et le bloom lisait T178 non agrandie
+// (rectangle de la zone de rendu, b4_s34 et b4_s35).
 bool is_scene(const void* color, const void* depth) {
     if (depth == nullptr || depth != g_main_depth.load(std::memory_order_relaxed)) {
         return false;
     }
-    const std::shared_lock lock(g_registry_mutex);
-    const auto found = g_resources.find(color);
-    return found != g_resources.end() && found->second.role == dump::Role::Scene;
+    {
+        const std::shared_lock lock(g_registry_mutex);
+        const auto found = g_resources.find(color);
+        if (found == g_resources.end()) {
+            return false;
+        }
+        if (found->second.role == dump::Role::Scene) {
+            return true;
+        }
+        if (found->second.role != dump::Role::None || found->second.desc.Format != DXGI_FORMAT_R11G11B10_FLOAT ||
+            !full_size(found->second.desc)) {
+            return false;
+        }
+    }
+    set_role(color, dump::Role::Scene, "dessinée avec la profondeur de la scène");
+    return true;
 }
 
 bool is_scene_color(const void* color) {
@@ -682,6 +700,14 @@ void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT co
                                frame);
             dump::copy_texture(self, calls, dump::Role::OpaqueScene, opaque, D3D12_RESOURCE_STATE_COPY_DEST, frame);
         }
+        // Image agrandie par FSR : copiée sur la command list de FSR, à la cible suivante (le bloom).
+        ID3D12Resource* upscaled = nullptr;
+        D3D12_RESOURCE_STATES upscaled_state = D3D12_RESOURCE_STATE_COMMON;
+        if (recording() && fsr::take_upscaled(self, upscaled, upscaled_state)) {
+            const dump::Calls calls{ORIGINAL(BarrierFn, slot::kListResourceBarrier),
+                                    ORIGINAL(CopyTextureFn, slot::kListCopyTextureRegion)};
+            dump::copy_texture(self, calls, dump::Role::Upscaled, upscaled, upscaled_state, g_frame_number.load());
+        }
     }
     ORIGINAL(SetTargetsFn, slot::kListOMSetRenderTargets)(self, count, targets, contiguous, depth);
     if (region::enabled()) {
@@ -939,12 +965,20 @@ const RegionShader kRegionShaders[] = {
     {0xa6a0b6a1647b4269ull, {}, "occlusion ambiante", true},
     {0xe82de664a3f059a0ull, {}, "brouillard volumétrique", true},
     {0x4b724da853e48ecfull, {}, "flou de mouvement"},
+    // Ville inondée : l'image sous le brouillard (t10) est lue en pleine taille ; la texture 512 (t0) et les
+    // instructions qui lisent v1.z gardent les coordonnées d'origine.
+    {0xe3b458cb91dbbcb6ull, {0, 2, 10}, "composition du brouillard"},
 };
 
 HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_GRAPHICS_PIPELINE_STATE_DESC* desc,
                                                REFIID riid, void** pipeline) {
+    LARGE_INTEGER before, after;
+    QueryPerformanceCounter(&before);
     const HRESULT result = ORIGINAL(CreatePipelineFn, slot::kDeviceCreateGraphicsPipelineState)(self, desc, riid,
                                                                                                pipeline);
+    QueryPerformanceCounter(&after);
+    pipeline_clock::created.fetch_add(1, std::memory_order_relaxed);
+    pipeline_clock::ticks.fetch_add(static_cast<uint64_t>(after.QuadPart - before.QuadPart), std::memory_order_relaxed);
     const uint64_t vertex_print =
         SUCCEEDED(result) && region::enabled() && desc && pipeline && *pipeline && desc->VS.pShaderBytecode
             ? shader_patch::fingerprint(desc->VS.pShaderBytecode, desc->VS.BytecodeLength)
@@ -974,6 +1008,39 @@ HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_G
     }
     if (SUCCEEDED(result) && region::enabled() && desc && pipeline && *pipeline && desc->PS.pShaderBytecode) {
         const uint64_t print = shader_patch::fingerprint(desc->PS.pShaderBytecode, desc->PS.BytecodeLength);
+        // Brume éclairée (particules de la Cité engloutie) : lit le brouillard avec une position d'écran calculée par
+        // son vertex shader (TEXCOORD2 x g_TargetUvParam), donc hors de la zone réduite : grand rectangle net.
+        if (print == 0x9de3139f2f3c4f15ull) {
+            std::vector<uint8_t> patched;
+            ID3D12PipelineState* variant = nullptr;
+            D3D12_GRAPHICS_PIPELINE_STATE_DESC replaced = *desc;
+            if (shader_patch::scale_mul_result(desc->PS.pShaderBytecode, desc->PS.BytecodeLength, 20,
+                                               1.0f / region::ratio(), patched) &&
+                (replaced.PS = {patched.data(), patched.size()}, true) &&
+                SUCCEEDED(ORIGINAL(CreatePipelineFn, slot::kDeviceCreateGraphicsPipelineState)(
+                    self, &replaced, IID_PPV_ARGS(&variant)))) {
+                list_state::set_region_variant(static_cast<ID3D12PipelineState*>(*pipeline), variant);
+                diag::log("P2 : brume éclairée : version pour la zone réduite prête");
+            } else {
+                diag::log("P2 : brume éclairée : retouche impossible");
+            }
+        }
+        if (print == 0xa90eb2374a204276ull) {  // brouillard local, dessiné dans une texture 512x512
+            std::vector<uint8_t> patched;
+            ID3D12PipelineState* variant = nullptr;
+            D3D12_GRAPHICS_PIPELINE_STATE_DESC replaced = *desc;
+            if (shader_patch::scale_size_query(desc->PS.pShaderBytecode, desc->PS.BytecodeLength,
+                                               1.0f / region::ratio(), patched) &&
+                (replaced.PS = {patched.data(), patched.size()}, true) &&
+                SUCCEEDED(ORIGINAL(CreatePipelineFn, slot::kDeviceCreateGraphicsPipelineState)(
+                    self, &replaced, IID_PPV_ARGS(&variant)))) {
+                static_cast<ID3D12PipelineState*>(*pipeline)->AddRef();
+                list_state::set_window_variant(static_cast<ID3D12PipelineState*>(*pipeline), variant);
+                diag::log("P2 : brouillard local : version pour la zone réduite prête");
+            } else {
+                diag::log("P2 : brouillard local : retouche impossible");
+            }
+        }
         for (const RegionShader& shader : kRegionShaders) {
             if (shader.fingerprint != print) {
                 continue;

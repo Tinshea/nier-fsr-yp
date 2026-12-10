@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "bench/gpu_timer.h"
+#include "capture/pipeline_clock.h"
 #include "bench/json.h"
 #include "bench/results.h"
 #include "bench/stats.h"
@@ -26,6 +27,7 @@ namespace bench::metrics {
 namespace {
 
 constexpr unsigned kCheckEvery = 30;     // Presents between two looks at command.json
+std::atomic<double> g_live_temp{-1}, g_live_mhz{-1}, g_live_video{-1}, g_live_cpu{-1};
 constexpr double kUncappedFps = 62.0;    // above this, the 60 FPS cap is over
 constexpr int kUncappedSeconds = 3;      // ...for this many consecutive seconds
 constexpr size_t kMaxFrames = 300000;    // about 25 minutes at 200 FPS
@@ -133,6 +135,7 @@ public:
     Settings current;
     std::vector<double> local_mb, nonlocal_mb, private_mb;
     std::vector<ThreadCpu> threads;
+    std::vector<system::Memory> sensors;  // one a second
 
 private:
     void run(ID3D12CommandQueue* queue, HWND window, unsigned width, unsigned height) {
@@ -153,6 +156,7 @@ private:
         if (measuring_ && !stop_) {
             lock.unlock();
             before = system::thread_times();
+            system::memory(adapter);  // starts the CPU load measurement
             t0 = std::chrono::steady_clock::now();
             lock.lock();
         }
@@ -161,6 +165,11 @@ private:
             lock.unlock();
             const system::Memory m = system::memory(adapter);
             lock.lock();
+            sensors.push_back(m);
+            g_live_temp = m.gpu_temp_c;
+            g_live_mhz = m.gpu_core_mhz;
+            g_live_video = m.local_mb;
+            g_live_cpu = m.cpu_percent;
             if (m.local_mb >= 0) local_mb.push_back(m.local_mb);
             if (m.nonlocal_mb >= 0) nonlocal_mb.push_back(m.nonlocal_mb);
             if (m.private_mb >= 0) private_mb.push_back(m.private_mb);
@@ -197,6 +206,10 @@ struct Segment {
     // Recording.
     std::vector<double> frame_ms;
     std::vector<double> gpu_ms;
+    std::vector<double> game_ms;     // from the return of the previous Present to this one: the game's own work
+    std::vector<double> present_ms;  // inside the previous Present (and frame generation): waiting for the GPU
+    std::vector<double> pipeline_ms;  // time the game spent creating pipelines (any thread) during the frame
+    std::vector<unsigned> pipelines;  // pipelines created during the frame
     unsigned long long first_present = 0;
     double elapsed_ms = 0;
     bool measuring = false;  // warm-up over
@@ -209,6 +222,8 @@ struct Segment {
 State g_state = State::Idle;
 std::unique_ptr<Segment> g_segment;
 LONGLONG g_last = 0;
+LONGLONG g_returned = 0;  // end of the previous real Present
+uint64_t g_pipelines_seen = 0, g_pipeline_ticks_seen = 0;
 unsigned long long g_presents = 0;
 std::atomic<ID3D12CommandQueue*> g_queue{nullptr};
 HWND g_window = nullptr;
@@ -277,6 +292,10 @@ void finish_segment(std::unique_ptr<Segment> seg, std::string abort_code, std::s
     SegmentData data;
     data.frame_ms = std::move(seg->frame_ms);
     data.gpu_ms = std::move(seg->gpu_ms);
+    data.game_ms = std::move(seg->game_ms);
+    data.present_ms = std::move(seg->present_ms);
+    data.pipeline_ms = std::move(seg->pipeline_ms);
+    data.pipelines = std::move(seg->pipelines);
     data.warmup_s = seg->command.warmup_s;
     data.frame_generation = run.settings.frame_generation;
     const fsr::Totals fsr_end = fsr::totals();
@@ -297,9 +316,40 @@ void finish_segment(std::unique_ptr<Segment> seg, std::string abort_code, std::s
     result.stats = compute(data);
     result.frame_ms = data.frame_ms;
     result.gpu_ms = data.gpu_ms;
+    result.game_ms = data.game_ms;
+    result.present_ms = data.present_ms;
+    result.pipeline_ms = data.pipeline_ms;
+    result.pipelines = data.pipelines;
     result.uncap = seg->uncap;
     result.waited_uncap_s = seg->waited_s;
     result.threads = seg->sampler->threads;
+    const auto mean = [&](double system::Memory::* field, bool highest) {
+        double sum = 0, top = -1;
+        unsigned n = 0;
+        for (const system::Memory& sample : seg->sampler->sensors) {
+            if (sample.*field >= 0) {
+                sum += sample.*field;
+                top = (std::max)(top, sample.*field);
+                ++n;
+            }
+        }
+        return !n ? -1.0 : highest ? top : sum / n;
+    };
+    result.gpu_temp_c = mean(&system::Memory::gpu_temp_c, true);
+    result.gpu_core_mhz = mean(&system::Memory::gpu_core_mhz, false);
+    result.gpu_memory_mhz = mean(&system::Memory::gpu_memory_mhz, false);
+    result.gpu_power_percent = mean(&system::Memory::gpu_power_percent, false);
+    result.cpu_percent = mean(&system::Memory::cpu_percent, false);
+    for (const system::Memory& sample : seg->sampler->sensors) {
+        SensorSeries& out = result.sensor_series;
+        out.gpu_temp_c.push_back(sample.gpu_temp_c);
+        out.gpu_core_mhz.push_back(sample.gpu_core_mhz);
+        out.gpu_memory_mhz.push_back(sample.gpu_memory_mhz);
+        out.gpu_power_percent.push_back(sample.gpu_power_percent);
+        out.cpu_percent.push_back(sample.cpu_percent);
+        out.vram_mb.push_back(sample.local_mb);
+        out.io_read_mb.push_back(sample.io_read_mb);
+    }
     const SegmentStats& s = result.stats;
     if (seg->sink) {
         diag::log("bench: segment \"%s\": %u frames in %.1f s (+%u warm-up), %.1f FPS, 1%% low %.1f, %u stutters, "
@@ -337,6 +387,10 @@ void begin_recording(const char* uncap) {
     seg.uncap = uncap;
     seg.frame_ms.reserve(static_cast<size_t>((seg.command.duration_s + seg.command.warmup_s) * 250));
     seg.gpu_ms.reserve(seg.frame_ms.capacity());
+    seg.game_ms.reserve(seg.frame_ms.capacity());
+    seg.present_ms.reserve(seg.frame_ms.capacity());
+    seg.pipeline_ms.reserve(seg.frame_ms.capacity());
+    seg.pipelines.reserve(seg.frame_ms.capacity());
     seg.first_present = g_presents + 1;  // the next frame is the first recorded one
     seg.measuring = seg.command.warmup_s <= 0;
     if (seg.measuring) {
@@ -426,6 +480,12 @@ void on_swap_chain(ID3D12CommandQueue* queue, IDXGISwapChain* chain) {
 
 void on_execute(ID3D12CommandQueue* queue) { gpu_timer::on_execute(queue); }
 
+void after_present() {
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    g_returned = now.QuadPart;
+}
+
 void set_frame_observer(void (*observer)(double ms)) { g_observer = observer; }
 
 void set_run_handler(void (*handler)(const Command& command)) { g_run_handler = handler; }
@@ -443,6 +503,13 @@ bool start_segment(const Command& command, SegmentSink sink) {
     g_segment = std::move(seg);
     begin_recording("not_waited");
     return true;
+}
+
+void live_sensors(double& gpu_temp_c, double& gpu_mhz, double& video_mb, double& cpu_percent) {
+    gpu_temp_c = g_live_temp;
+    gpu_mhz = g_live_mhz;
+    video_mb = g_live_video;
+    cpu_percent = g_live_cpu;
 }
 
 bool segment_running() { return g_state != State::Idle; }
@@ -468,7 +535,15 @@ void on_present() {
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
     const double ms = g_last ? qpc_ms(now.QuadPart - g_last) : 0;
+    const double game = g_returned > g_last ? qpc_ms(now.QuadPart - g_returned) : -1;
+    const double waited = g_returned > g_last && g_last ? qpc_ms(g_returned - g_last) : -1;
     g_last = now.QuadPart;
+    const uint64_t created = capture::pipeline_clock::created.load(std::memory_order_relaxed);
+    const uint64_t ticks = capture::pipeline_clock::ticks.load(std::memory_order_relaxed);
+    const unsigned new_pipelines = static_cast<unsigned>(created - g_pipelines_seen);
+    const double pipeline_time = qpc_ms(static_cast<LONGLONG>(ticks - g_pipeline_ticks_seen));
+    g_pipelines_seen = created;
+    g_pipeline_ticks_seen = ticks;
     ++g_presents;
     if (g_observer) {
         g_observer(ms);
@@ -504,6 +579,10 @@ void on_present() {
     if (g_presents >= seg.first_present && seg.frame_ms.size() < kMaxFrames) {
         seg.frame_ms.push_back(ms);
         seg.gpu_ms.push_back(-1.0);
+        seg.game_ms.push_back(game);
+        seg.present_ms.push_back(waited);
+        seg.pipeline_ms.push_back(pipeline_time);
+        seg.pipelines.push_back(new_pipelines);
         seg.elapsed_ms += ms;
     }
     static std::vector<std::pair<unsigned long long, double>> ready;

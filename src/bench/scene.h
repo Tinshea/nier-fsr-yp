@@ -9,10 +9,11 @@ namespace bench {
 
 // One input action: "tap enter", "hold w", "release w", "mouse 3000 0 12000", "sleep 500".
 struct Action {
-    enum class Kind { Tap, Hold, Release, Mouse, Sleep } kind = Kind::Sleep;
+    // At (choreographies only): wait until `ms` after the origin; `ms` = 0 sets the origin.
+    enum class Kind { Tap, Hold, Release, Mouse, Sleep, At } kind = Kind::Sleep;
     std::string key;  // Tap, Hold, Release: a name known to scan_code()
     int dx = 0, dy = 0;
-    int ms = 0;       // Mouse: spread over this time; Sleep: wait
+    int ms = 0;       // Mouse: spread over this time; Sleep: wait; At: time
 };
 
 // "tap enter; sleep 500; mouse 100 0 300". False on an unknown verb or key (`error` says which).
@@ -30,7 +31,8 @@ struct Step {
     std::string name;
     double duration_s = 30;
     double warmup_s = 5;
-    std::string camera = "hold";           // hold (no input) | input (run `actions` during the segment)
+    std::string camera = "hold";           // hold (no input) | input (run `actions`) | fight (the pilot plays)
+    std::string fight;                     // camera = "fight": nier_fsr_bench/fights/<fight>.toml
     std::vector<Action> actions;           // Input, and Segment with camera = "input"
     // WalkTo
     float target[3] = {};
@@ -42,7 +44,11 @@ struct Step {
 
 struct Scene {
     std::string id, title;
-    std::string save;            // file name in nier_fsr_bench/saves/
+    // Exactly one of the two: a save to load (file name in nier_fsr_bench/saves/), or a place to jump to
+    // ("<phase in hex> <subphase>", game_jump.h) with no save at all.
+    std::string save;
+    std::string place;
+    std::string card;            // one line under the title when the act opens
     float spawn[3] = {};
     double spawn_tolerance_m = 8;
     bool has_spawn = false;
@@ -56,9 +62,13 @@ bool parse_scene(const std::string& text, const std::string& id_from_file, Scene
 struct Preset {
     std::string id, title;
     std::vector<std::string> scenes;
+    std::string exit_place;      // jumped to before leaving: a calm place where the pause menu opens
 };
 
 bool parse_preset(const std::string& text, const std::string& id_from_file, Preset& out, std::string& error);
+
+// "200 00_AB_Ruined_City": a phase (hex) and the name of one of its subphases.
+bool valid_place(const std::string& place);
 
 // Scene, preset and run identifiers: [A-Za-z0-9_.-], 1 to 64 characters (also file names).
 bool valid_id(const std::string& id);

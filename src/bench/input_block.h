@@ -12,6 +12,11 @@ namespace bench::input_block {
 // Installs the hooks once (first call), then switches the block.
 void set(HWND window, bool blocked);
 bool blocked();
+// While `on`, the game's XInput reads of the first controller return this state instead of the real one (the replay
+// of a recorded act). Installs the hooks if needed. Blocking wins over it.
+void feed(bool on, WORD buttons = 0, BYTE right_trigger = 0, SHORT stick_x = 0, SHORT stick_y = 0);
+// While `on`, the game does not see Enter or the gamepad's A button (menu_press.h). Installs the hooks if needed.
+void swallow_confirm(bool on);
 // Mouse wheel notches received by the window while blocked, since the last call.
 float take_wheel();
 

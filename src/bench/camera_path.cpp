@@ -53,6 +53,23 @@ void CameraPath::at(double t, float pos[3], float look[3]) const {
     interpolate(true, look);
 }
 
+CameraPath orbit_path(double duration_s, double turn_s, float radius, float height) {
+    constexpr double kPerTurn = 24, kTwoPi = 6.283185307179586;
+    CameraPath path;
+    path.follow = true;
+    const int keys = static_cast<int>(std::ceil(duration_s / turn_s * kPerTurn)) + 1;
+    for (int i = 0; i < keys; ++i) {
+        CameraKey key;
+        key.t = i * turn_s / kPerTurn;
+        const double angle = i * kTwoPi / kPerTurn;
+        key.pos[0] = static_cast<float>(radius * std::cos(angle));
+        key.pos[1] = height;
+        key.pos[2] = static_cast<float>(radius * std::sin(angle));
+        path.keys.push_back(key);
+    }
+    return path;
+}
+
 bool parse_camera_path(const std::string& text, CameraPath& out, std::string& error) {
     out = CameraPath{};
     json::Value root;

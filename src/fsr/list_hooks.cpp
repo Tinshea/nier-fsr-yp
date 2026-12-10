@@ -4,6 +4,7 @@
 #include <shared_mutex>
 #include <unordered_map>
 
+#include "diag/log.h"
 #include "fsr/region.h"
 #include "hooks/patch.h"
 #include "hooks/slots.h"
@@ -37,6 +38,7 @@ std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*> g_variant;
 std::atomic<bool> g_any_variant{false};
 // P4 : variantes liées dans tous les cas (pas seulement dans la zone réduite).
 std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*> g_always;
+std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*> g_window;
 // Pipeline que nous avons lié nous-mêmes (variante), par command list ; le jeu le remplace en liant le sien.
 thread_local std::unordered_map<List*, ID3D12PipelineState*> t_ours;
 
@@ -125,6 +127,12 @@ void set_region_variant(ID3D12PipelineState* original, ID3D12PipelineState* vari
     g_any_variant = true;
 }
 
+void set_window_variant(ID3D12PipelineState* original, ID3D12PipelineState* variant) {
+    const std::unique_lock lock(g_variants_mutex);
+    g_window[original] = variant;
+    g_any_variant = true;
+}
+
 void set_always_variant(ID3D12PipelineState* original, ID3D12PipelineState* variant) {
     const std::unique_lock lock(g_variants_mutex);
     g_always[original] = variant;
@@ -141,8 +149,21 @@ void choose_pipeline(ID3D12GraphicsCommandList* list) {
     ID3D12PipelineState* wanted = nullptr;
     if (game) {
         const bool reduced = region::reduced(list);
+        const bool active = region::active(list);
         const std::shared_lock lock(g_variants_mutex);
-        if (reduced) {
+        const auto window = g_window.find(game);
+        if (window != g_window.end()) {
+            static std::atomic<unsigned> seen{0};
+            const unsigned n = seen++;
+            if (n < 3 || n % 600 == 0) {
+                diag::log("P2 : brouillard local dessiné : zone %s, cible %s", active ? "active" : "inactive",
+                          reduced ? "réduite" : "fixe");
+            }
+            if (active) {
+                wanted = window->second;
+            }
+        }
+        if (!wanted && reduced) {
             const auto found = g_variant.find(game);
             if (found != g_variant.end()) {
                 wanted = found->second;

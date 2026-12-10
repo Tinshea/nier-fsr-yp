@@ -30,6 +30,8 @@ bool on_targets(const void* list, UINT width, UINT height);
 
 // Les cibles courantes de cette command list sont réduites (les passes de classe U doivent lire la zone).
 bool reduced(const void* list);
+// La command list est entre la pré-passe et le bloom, quelle que soit sa cible courante.
+bool active(const void* list);
 
 // Viewports et scissors du jeu -> ceux à transmettre. Les valeurs du jeu sont retenues.
 void scale_viewports(const void* list, UINT count, const D3D12_VIEWPORT* in, D3D12_VIEWPORT* out);

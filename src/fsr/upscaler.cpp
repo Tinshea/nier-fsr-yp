@@ -19,6 +19,11 @@
 namespace fsr {
 namespace {
 
+// Dernière recopie de l'image de FSR dans la scène (relevés : copie vers le disque).
+std::atomic<const void*> g_upscaled_list{nullptr};
+std::atomic<ID3D12Resource*> g_upscaled_color{nullptr};
+std::atomic<D3D12_RESOURCE_STATES> g_upscaled_state{D3D12_RESOURCE_STATE_COMMON};
+
 // Recopie la profondeur en flottant et calcule d'où venait chaque pixel (mouvement de la caméra seul).
 constexpr char kShader[] = R"(
 cbuffer Constants : register(b0) {
@@ -742,6 +747,9 @@ bool dispatch(const Inputs& in) {
         transition(in.color, D3D12_RESOURCE_STATE_COPY_DEST, in.color_state),
     };
     in.list->ResourceBarrier(2, back);
+    g_upscaled_state.store(in.color_state);
+    g_upscaled_list.store(in.list);
+    g_upscaled_color.store(in.color);
     if (timed) {
         stamp(3);
         in.list->ResolveQueryData(g_queries, D3D12_QUERY_TYPE_TIMESTAMP, slot * kStamps, kStamps, g_times,
@@ -795,6 +803,16 @@ bool capture_opaque(ID3D12GraphicsCommandList* list, ID3D12Resource* color, UINT
 void discard_opaque() {
     const std::lock_guard lock(g_mutex);
     g_opaque_ready = false;
+}
+
+bool take_upscaled(const void* list, ID3D12Resource*& color, D3D12_RESOURCE_STATES& state) {
+    if (g_upscaled_list.load() != list) {
+        return false;
+    }
+    color = g_upscaled_color.exchange(nullptr);
+    g_upscaled_list.store(nullptr);
+    state = g_upscaled_state.load();
+    return color != nullptr;
 }
 
 bool take_reactive_textures(ID3D12Resource*& mask, ID3D12Resource*& opaque) {

@@ -14,9 +14,11 @@
 #include <vector>
 
 #include "bench/controller.h"
+#include "bench/driver.h"
 #include "bench/game_state.h"
 #include "bench/gfx.h"
 #include "bench/input_block.h"
+#include "bench/menu_press.h"
 #include "bench/metrics.h"
 #include "bench/overlay_font.h"
 #include "bench/report.h"
@@ -90,9 +92,9 @@ void show_results(std::string result) {
 }
 
 std::string start_blocker() {
-    if (g_from_menu) return "To start a run: close the game menus, then press Ctrl+F10.";
+    // From the options the run closes the menus itself; elsewhere a loading screen or a cutscene must be waited out.
     const Screen screen = game_state::screen().screen();
-    if (screen != Screen::World && screen != Screen::Title) {
+    if (!g_from_menu && screen != Screen::World && screen != Screen::Title) {
         return "Start from the game world or from the \"Press Any Button\" title screen.";
     }
     return controller::start_blocker();
@@ -275,12 +277,12 @@ void start_run() {
     SYSTEMTIME t{};
     GetLocalTime(&t);
     char id[48];
-    std::snprintf(id, sizeof(id), "quick_%04u%02u%02u_%02u%02u%02u", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute,
+    std::snprintf(id, sizeof(id), "show_%04u%02u%02u_%02u%02u%02u", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute,
                   t.wSecond);
     Command command;
     command.kind = Command::Kind::Run;
     command.run_id = id;
-    command.preset = "quick";
+    command.preset = "show";
     g_own_run = id;
     controller::on_command(command);
 }
@@ -290,7 +292,13 @@ void act(ui::Action action) {
         case ui::Action::None:
             break;
         case ui::Action::AskStart:
-            open(ui::Page::ConfirmStart);
+            // Nothing to lose on the title screen: the button starts at once.
+            if (game_state::screen().screen() == Screen::Title) {
+                g_model.page = ui::Page::Hidden;
+                g_countdown_end = GetTickCount64() + 3000;
+            } else {
+                open(ui::Page::ConfirmStart);
+            }
             break;
         case ui::Action::Start:
             g_model.page = ui::Page::Hidden;
@@ -333,6 +341,18 @@ void on_present(IDXGISwapChain* chain) {
 
     hotkey();
     const controller::Progress progress = controller::progress();
+    // The row of the options is a button: the press starts it (outside the title, after a confirmation).
+    // The two buttons of the options page. The run closes the game's menus itself.
+    switch (menu_press::poll(!progress.active && g_model.page == ui::Page::Hidden && !g_countdown_end)) {
+        case menu_press::Button::Start:
+            g_countdown_end = GetTickCount64() + 1500;
+            break;
+        case menu_press::Button::Results:
+            show_results({});
+            break;
+        case menu_press::Button::None:
+            break;
+    }
     if (progress.active) {
         g_model.page = ui::Page::Hidden;  // never over a run, and its input must reach the game
         g_menu_request = false;
@@ -383,6 +403,39 @@ void on_present(IDXGISwapChain* chain) {
             hud.fraction = progress.fraction;
             hud.fps = g_frame_ms > 0 ? static_cast<float>(1000.0 / g_frame_ms) : 0;
             hud.hint = "Esc: abort";
+            // The curtain only hides what shows nothing: it stays while the act loads and the game draws no 3D
+            // scene, and lifts over half a second as soon as it draws one (ten frames in a row, not to flicker).
+            constexpr double kFadeMs = 500;
+            static ULONGLONG covered_at = 0;
+            static int scene_frames = 10, blank_frames = 0;
+            const bool scene = game_state::last().camera;
+            scene_frames = scene ? scene_frames + 1 : 0;
+            blank_frames = scene ? 0 : blank_frames + 1;
+            static bool covering = false;
+            if (!progress.loading) {
+                covering = false;
+            } else if (blank_frames >= 10) {
+                covering = true;
+            } else if (scene_frames >= 10) {
+                covering = false;
+            }
+            if (covering) covered_at = GetTickCount64();
+            const double since = static_cast<double>(GetTickCount64() - covered_at);
+            hud.cover = covered_at && since < kFadeMs;
+            hud.cover_alpha = covering ? 1.0f : static_cast<float>(1 - since / kFadeMs);
+            if (progress.fraction >= 0) {
+                double temp, mhz, video, cpu;
+                metrics::live_sensors(temp, mhz, video, cpu);
+                char line[128] = {};
+                if (temp >= 0 && video >= 0) {
+                    std::snprintf(line, sizeof(line), "GPU %.0f C  %.0f MHz  VRAM %.1f GB  CPU %.0f %%", temp, mhz,
+                                  video / 1024, cpu < 0 ? 0 : cpu);
+                }
+                hud.sensors = line;
+            }
+            hud.card_line = progress.card;
+            hud.act = progress.act;
+            hud.acts = progress.acts;
         } else {
             const ULONGLONG tick = GetTickCount64();
             const ULONGLONG left = g_countdown_end > tick ? (g_countdown_end - tick + 999) / 1000 : 0;

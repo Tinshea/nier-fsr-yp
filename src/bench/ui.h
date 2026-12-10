@@ -22,7 +22,7 @@ struct Model {
     bool has_run = false;
     report::Run run;
     std::vector<report::History> history;
-    int tab = 0;       // 0 Summary, 1 Frame times, 2 History, 3 Details
+    int tab = 0;       // 0 Summary, 1 Frame times, 2 Sensors, 3 Diagnosis, 4 System, 5 History
     int segment = 0;   // Frame times and Details
     int compare = -1;  // History line compared with the current run
     // Message page (a run that stopped without results).
@@ -36,10 +36,17 @@ struct Hud {
     std::string segment;  // may be empty
     float fraction = -1;  // < 0: no progress bar
     float fps = 0;        // 0: not shown
+    std::string sensors;  // may be empty
+    float cover_alpha = 1;  // below 1: the cover is fading out
     std::string hint;     // "Esc: abort"
+    // The title card of an act, in the middle of the screen (title and one line).
+    bool card = false;
+    bool cover = false;  // the act is loading: hide the picture entirely
+    std::string card_line;
+    int act = 0, acts = 0;
 };
 
-constexpr int kTabs = 4;
+constexpr int kTabs = 6;
 
 // Colours, spacing and font size for a display of this height. Call once per context and after a resize.
 void apply_style(float display_height);

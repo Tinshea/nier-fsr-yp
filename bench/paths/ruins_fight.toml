@@ -1,0 +1,49 @@
+# Camera of choreographies/ruins_fight.toml: dive from the sky, low during the running combo, rising with the jump,
+# side tracking for the Pod fire, then a turn around the finishing blow. Offsets along the world's axes from the point
+# the game camera looks at.
+anchor = "follow"
+
+[[key]]
+t = 0.0
+pos = [16.0, 26.0, 16.0]
+look = [0.0, 0.0, 0.0]
+[[key]]
+t = 3.0
+pos = [8.0, 9.0, 8.0]
+look = [0.0, 0.0, 0.0]
+[[key]]
+t = 5.0
+pos = [1.5, 0.8, 5.0]
+look = [0.0, 0.2, 0.0]
+[[key]]
+t = 8.5
+pos = [3.5, 0.6, 3.0]
+look = [0.0, 0.3, 0.0]
+[[key]]
+t = 10.5
+pos = [5.0, 3.0, 2.0]
+look = [0.0, 0.5, 0.0]
+[[key]]
+t = 13.5
+pos = [4.0, 4.0, -3.0]
+look = [0.0, 0.0, 0.0]
+[[key]]
+t = 15.5
+pos = [6.5, 1.2, -1.0]
+look = [0.0, 0.2, 0.0]
+[[key]]
+t = 18.5
+pos = [6.0, 1.2, 2.0]
+look = [0.0, 0.2, 0.0]
+[[key]]
+t = 21.0
+pos = [0.0, 1.0, 4.5]
+look = [0.0, 0.3, 0.0]
+[[key]]
+t = 23.0
+pos = [-4.5, 1.8, 0.0]
+look = [0.0, 0.2, 0.0]
+[[key]]
+t = 25.0
+pos = [0.0, 3.0, -6.0]
+look = [0.0, 0.0, 0.0]

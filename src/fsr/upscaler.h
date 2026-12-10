@@ -83,6 +83,9 @@ void discard_opaque();
 // Vrai une fois après chaque lancement qui a généré un masque : donne le masque (au repos en UAV) et la copie de
 // la scène (au repos en COPY_DEST), pour les copier vers le disque pendant un relevé.
 bool take_reactive_textures(ID3D12Resource*& mask, ID3D12Resource*& opaque);
+// Vrai une fois après chaque lancement : la scène où FSR vient de recopier son image, la command list qui a fait la
+// recopie et l'état de la scène, pour copier l'image agrandie vers le disque pendant un relevé.
+bool take_upscaled(const void* list, ID3D12Resource*& color, D3D12_RESOURCE_STATES& state);
 // Masques réactifs générés depuis le dernier appel.
 unsigned take_reactive_count();
 

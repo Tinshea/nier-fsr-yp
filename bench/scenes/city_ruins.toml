@@ -1,0 +1,13 @@
+# Act of the show (SPEC_BENCH.md § 7): reached by a jump, no save.
+id = "city_ruins"
+title = "City ruins"
+card = "Open view: distant geometry and foliage"
+place = "200 00_AB_Ruined_City"
+settle_s = 6
+
+[[steps]]
+kind = "segment"
+name = "view"
+duration_s = 45
+warmup_s = 4
+camera = "walk"

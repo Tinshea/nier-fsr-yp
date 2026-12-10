@@ -1,0 +1,67 @@
+# First draft of a fight (SPEC_BENCH.md § 7.4), about 25 s: arrival, running combo, aerial combo, dodges and Pod fire,
+# finishing blow. Directions are relative to the view, as when playing.
+camera = "ruins_fight"
+
+# 5-9 s: run into the fight
+[[move]]
+t = 5.0
+do = "run"
+dir = "forward"
+s = 2.0
+[[move]]
+t = 6.2
+do = "combo"
+hits = "LLL"
+[[move]]
+t = 7.4
+do = "combo"
+hits = "LLH"
+
+# 9-14 s: in the air
+[[move]]
+t = 9.2
+do = "double_jump"
+[[move]]
+t = 9.8
+do = "combo"
+hits = "LLLL"
+[[move]]
+t = 11.4
+do = "heavy_attack"
+[[move]]
+t = 12.6
+do = "lock_on"
+
+# 14-19 s: dodges, then Pod fire while strafing
+[[move]]
+t = 14.0
+do = "dodge"
+dir = "left"
+[[move]]
+t = 14.8
+do = "dodge"
+dir = "right"
+[[move]]
+t = 15.4
+do = "pod_fire"
+s = 3.0
+[[move]]
+t = 15.6
+do = "run"
+dir = "left"
+s = 2.6
+
+# 19-22 s: finishing blow
+[[move]]
+t = 19.0
+do = "combo"
+hits = "LLLH"
+[[move]]
+t = 20.4
+do = "double_jump"
+[[move]]
+t = 21.0
+do = "heavy_attack"
+[[move]]
+t = 22.4
+do = "lock_on"

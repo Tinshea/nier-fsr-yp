@@ -137,8 +137,15 @@ bool parse_step(const Value& v, size_t index, Step& out, std::string& error) {
                 return false;
             }
             out.camera = "input";
+        } else if (camera == "flight") {
+            out.camera = "flight";
+        } else if (camera == "walk") {
+            out.camera = "walk";
+        } else if (camera.rfind("fight:", 0) == 0 && valid_id(camera.substr(6))) {
+            out.camera = "fight";
+            out.fight = camera.substr(6);
         } else {
-            error = where + ": camera must be hold, game, input or path:<file>";
+            error = where + ": camera must be hold, game, input, walk, flight, path:<file> or fight:<name>";
             return false;
         }
         if (has_fallback) {
@@ -253,12 +260,30 @@ bool parse_actions(const std::string& text, std::vector<Action>& out, std::strin
 
 int duration_ms(const std::vector<Action>& actions) {
     int total = 0;
+    int origin = 0;
     for (const Action& a : actions) {
+        if (a.kind == Action::Kind::At) {
+            if (a.ms == 0) {
+                origin = total;
+            } else if (origin + a.ms > total) {
+                total = origin + a.ms;
+            }
+            continue;
+        }
         total += a.kind == Action::Kind::Tap ? 80 : (a.kind == Action::Kind::Mouse || a.kind == Action::Kind::Sleep)
                                                          ? a.ms
                                                          : 0;
     }
     return total;
+}
+
+bool valid_place(const std::string& place) {
+    const size_t space = place.find(' ');
+    if (space == std::string::npos || space == 0 || space > 4 || !valid_id(place.substr(space + 1)) ||
+        place.size() - space - 1 > 39) {
+        return false;
+    }
+    return place.find_first_not_of("0123456789abcdefABCDEF") == space;
 }
 
 bool parse_scene(const std::string& text, const std::string& id_from_file, Scene& out, std::string& error) {
@@ -267,7 +292,7 @@ bool parse_scene(const std::string& text, const std::string& id_from_file, Scene
     if (!toml::parse(text, root, &error)) {
         return false;
     }
-    if (!only_known(root, {"id", "title", "save", "expected_spawn", "settle_s", "wait_after_load", "deterministic",
+    if (!only_known(root, {"id", "title", "save", "place", "card", "expected_spawn", "settle_s", "wait_after_load", "deterministic",
                            "steps"},
                     "scene", error)) {
         return false;
@@ -279,8 +304,20 @@ bool parse_scene(const std::string& text, const std::string& id_from_file, Scene
     if (!as_string(root.find("title"), out.title)) {
         out.title = out.id;
     }
-    if (!as_string(root.find("save"), out.save) || !valid_id(out.save)) {
+    if ((root.find("save") != nullptr) == (root.find("place") != nullptr)) {
+        error = "a scene needs either save or place";
+        return false;
+    }
+    if (root.find("save") && (!as_string(root.find("save"), out.save) || !valid_id(out.save))) {
         error = "save must be a file name in nier_fsr_bench/saves/";
+        return false;
+    }
+    if (root.find("place") && (!as_string(root.find("place"), out.place) || !valid_place(out.place))) {
+        error = "place must be \"<phase in hex> <subphase>\"";
+        return false;
+    }
+    if (root.find("card") && !as_string(root.find("card"), out.card)) {
+        error = "card must be a string";
         return false;
     }
     if (const Value* spawn = root.find("expected_spawn")) {
@@ -334,7 +371,7 @@ bool parse_preset(const std::string& text, const std::string& id_from_file, Pres
     if (!toml::parse(text, root, &error)) {
         return false;
     }
-    if (!only_known(root, {"id", "title", "scenes"}, "preset", error)) {
+    if (!only_known(root, {"id", "title", "scenes", "exit_place"}, "preset", error)) {
         return false;
     }
     if (!as_string(root.find("id"), out.id) || out.id != id_from_file) {
@@ -343,6 +380,11 @@ bool parse_preset(const std::string& text, const std::string& id_from_file, Pres
     }
     if (!as_string(root.find("title"), out.title)) {
         out.title = out.id;
+    }
+    if (root.find("exit_place") &&
+        (!as_string(root.find("exit_place"), out.exit_place) || !valid_place(out.exit_place))) {
+        error = "exit_place must be \"<phase in hex> <subphase>\"";
+        return false;
     }
     const Value* scenes = root.find("scenes");
     if (!scenes || scenes->type != Value::Type::Array || scenes->array.empty()) {

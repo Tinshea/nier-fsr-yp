@@ -51,11 +51,12 @@ struct Setting {
 };
 
 #if NIER_FSR_BENCH
-constexpr std::size_t kOurRows = 8;
+constexpr std::size_t kOurRows = 10;
 #else
-constexpr std::size_t kOurRows = 7;
+constexpr std::size_t kOurRows = 8;
 #endif
-constexpr std::size_t kBenchRow = 7;
+constexpr std::size_t kBenchRow = 8;
+static_assert(kBenchRowIndex == kOriginalRows + kBenchRow);
 constexpr Setting kSettings[kOurRows] = {
     {"nier_fsr", "FSR", "AMD FSR anti-aliasing and upscaling from the nier_fsr plugin.",
      "Anticrénelage et agrandissement AMD FSR du plugin nier_fsr.", nullptr, 2, 0},
@@ -86,16 +87,28 @@ constexpr Setting kSettings[kOurRows] = {
      "en courant de côté. Le plugin active Blur dans le jeu en interne (rien n'est enregistré) et retire son flou "
      "de mouvement. Demande un redémarrage.",
      nullptr, 2, 0},
+    {"nier_pool", "Memory Pool",
+     "Keeps graphics memory reserved ahead for the game's textures and buffers: far fewer hitches when new areas "
+     "and enemies load. Uses about 2 GB of video memory. Applies to what the game loads next.",
+     "Garde de la mémoire graphique réservée d'avance pour les textures et tampons du jeu : beaucoup moins "
+     "d'à-coups quand de nouveaux lieux et ennemis se chargent. Utilise environ 2 Go de mémoire vidéo. "
+     "S'applique à ce que le jeu charge ensuite.",
+     nullptr, 2, 0},
 #if NIER_FSR_BENCH
     {"nier_bench", "Benchmark",
-     "Choose On to open the benchmark screen (results, and how to run it). Ctrl+F10 does the same anywhere.",
-     "Choisir On ouvre l'écran du benchmark (résultats et mode d'emploi). Ctrl+F10 fait de même partout.",
-     nullptr, 2, 1},
+     "Press to start the benchmark (about five minutes, no save needed).",
+     "Appuyer pour lancer le benchmark (environ cinq minutes, sans sauvegarde).",
+     R"([" ", " "])", 2, 0},
+    {"nier_results", "Benchmark Results",
+     "Press to see the results: frame times, sensors, diagnosis, system and history.",
+     "Appuyer pour voir les résultats : temps d'image, capteurs, diagnostic, configuration et historique.",
+     R"([" ", " "])", 2, 0},
 #endif
 };
 // Dernière ligne de la page : l'« Échelle de rendu » de NAMS elle-même (qualité de l'agrandissement FSR).
 constexpr std::size_t kRenderScaleRow = 0x8048d0;
 constexpr std::size_t kPageRows = kOriginalRows + kOurRows + 1;
+static_assert(kOurRows != 10 || kBenchPageRows == kPageRows);
 
 struct RowList {
     std::size_t capacity;
@@ -134,13 +147,14 @@ using RegisterPage = void (*)(const Page* page, Visited* visited);
 std::uint8_t* g_base = nullptr;
 alignas(8) std::uint8_t g_rows[kPageRows][kRowSize];
 const void* g_vtable[kOurRows][kVtableSize];
+std::atomic<bool> g_bench_row_seen{false};
 // Numéro du choix de chaque ligne.
 std::atomic<std::uint32_t> g_values[kOurRows] = {kSettings[0].standard, kSettings[1].standard, kSettings[2].standard,
                                                kSettings[3].standard, kSettings[4].standard, kSettings[5].standard,
-                                               kSettings[6].standard
+                                               kSettings[6].standard, kSettings[7].standard
 #if NIER_FSR_BENCH
                                                ,
-                                               kSettings[7].standard
+                                               kSettings[8].standard, kSettings[9].standard
 #endif
 };
 void (*g_benchmark_action)() = nullptr;
@@ -233,6 +247,9 @@ void apply(const char* text) {
     if (const char* v = value_of(text, "object_velocity")) {
         values[6] = std::strncmp(v, "true", 4) == 0 ? 0u : 1u;
     }
+    if (const char* v = value_of(text, "memory_pool")) {
+        values[7] = std::strncmp(v, "true", 4) == 0 ? 0u : 1u;
+    }
     for (std::size_t i = 0; i < kOurRows; ++i) {
         g_values[i] = values[i];
     }
@@ -269,22 +286,22 @@ void save_value() {
         return;
     }
     std::fprintf(file,
-                 "{\n  \"fsr\": %s,\n  \"upscaler\": \"%s\",\n  \"sharpness\": \"%u\",\n  \"frame_generation\": %s,\n  \"mode\": \"%s\",\n  \"reactive_mask\": \"%s\",\n  \"object_velocity\": %s\n}\n",
+                 "{\n  \"fsr\": %s,\n  \"upscaler\": \"%s\",\n  \"sharpness\": \"%u\",\n  \"frame_generation\": %s,\n  \"mode\": \"%s\",\n  \"reactive_mask\": \"%s\",\n  \"object_velocity\": %s,\n  \"memory_pool\": %s\n}\n",
                  g_values[0] == 0 ? "true" : "false", g_values[1] == 0 ? "4" : "3.1", g_values[2].load() * 25,
                  g_values[3] == 0 ? "true" : "false", kModeNames[g_values[4].load() < kModeCount ? g_values[4].load() : 0],
                  kMaskNames[g_values[5].load() < kMaskCount ? g_values[5].load() : 0],
-                 g_values[6] == 0 ? "true" : "false");
+                 g_values[6] == 0 ? "true" : "false", g_values[7] == 0 ? "true" : "false");
     std::fclose(file);
     if (!MoveFileExW(temporary.c_str(), g_store.c_str(), MOVEFILE_REPLACE_EXISTING)) {
         diag::log("menu : impossible d'écrire les réglages (0x%08lX)", GetLastError());
     }
 }
 
-// Fonctions appelées par NAMS (convention x64 de Windows).
-// La valeur est un numéro de choix ; pour la liste « On, Off » : 0 = On, 1 = Off. NAMS ne dit pas quelle
-// ligne il lit : une paire de fonctions par ligne.
 template <std::size_t row>
 std::uint32_t row_get(const void* /*config*/) {
+    if constexpr (row == kBenchRow) {
+        g_bench_row_seen = true;
+    }
     return g_values[row];
 }
 
@@ -294,8 +311,8 @@ void row_set(const void* /*record*/, std::uint32_t value) {
     if (value >= kSettings[row].choices) {
         return;
     }
-    if constexpr (row == kBenchRow) {  // une action, pas un réglage : rien n'est enregistré
-        if (value == 0 && g_benchmark_action) {
+    if constexpr (row >= kBenchRow) {  // des boutons, pas des réglages : rien n'est enregistré
+        if (row == kBenchRow && value == 0 && g_benchmark_action) {
             g_benchmark_action();
         }
         return;
@@ -305,11 +322,11 @@ void row_set(const void* /*record*/, std::uint32_t value) {
     diag::log("menu : %s réglé sur le choix %u", kSettings[row].name, value);
 }
 
-const void* row_blocker(const void* /*row*/) {
+const void* row_blocker(const void* /*record*/) {
     return nullptr;
 }
 
-bool row_available(const void* /*row*/) {
+bool row_available(const void* /*record*/) {
     return true;
 }
 
@@ -461,6 +478,8 @@ bool reload_texts(std::uint8_t* base) {
 
 }  // namespace
 
+bool bench_row_seen() { return g_bench_row_seen.load(); }
+
 void set_benchmark_action(void (*open)()) {
     g_benchmark_action = open;
 }
@@ -514,16 +533,18 @@ bool install(std::uint8_t* base) {
     }
     using Get = std::uint32_t (*)(const void*);
     using Set = void (*)(const void*, std::uint32_t);
-    const Get gets[kOurRows] = {&row_get<0>, &row_get<1>, &row_get<2>, &row_get<3>, &row_get<4>, &row_get<5>, &row_get<6>
+    const Get gets[kOurRows] = {&row_get<0>, &row_get<1>, &row_get<2>, &row_get<3>, &row_get<4>, &row_get<5>, &row_get<6>,
+                                &row_get<7>
 #if NIER_FSR_BENCH
                                 ,
-                                &row_get<7>
+                                &row_get<8>, &row_get<9>
 #endif
     };
-    const Set sets[kOurRows] = {&row_set<0>, &row_set<1>, &row_set<2>, &row_set<3>, &row_set<4>, &row_set<5>, &row_set<6>
+    const Set sets[kOurRows] = {&row_set<0>, &row_set<1>, &row_set<2>, &row_set<3>, &row_set<4>, &row_set<5>, &row_set<6>,
+                                &row_set<7>
 #if NIER_FSR_BENCH
                                 ,
-                                &row_set<7>
+                                &row_set<8>, &row_set<9>
 #endif
     };
     for (std::size_t i = 0; i < kOurRows; ++i) {
@@ -592,6 +613,10 @@ int mode() {
 bool reactive_mask_wanted() {
     const std::uint32_t choice = g_values[5];
     return choice == 1 || (choice == 0 && g_values[1] != 0);  // Auto : actif avec FSR 3.1 seulement
+}
+
+bool memory_pool_enabled() {
+    return g_values[7] == 0;
 }
 
 bool object_velocity_enabled() {

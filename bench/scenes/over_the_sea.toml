@@ -1,0 +1,13 @@
+# Act of the show (SPEC_BENCH.md § 7): reached by a jump, no save.
+id = "over_the_sea"
+title = "Over the sea"
+card = "Flight and dense projectiles"
+place = "200 94_60_B_Kaiju_Shooting"
+settle_s = 2
+
+[[steps]]
+kind = "segment"
+name = "flight"
+duration_s = 22
+warmup_s = 4
+camera = "flight"  # the plugin plays the flight unit (tape.h, flight_order)

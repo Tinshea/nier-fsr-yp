@@ -28,6 +28,7 @@ CHECK_SLOT(ID3D12Device, CreateSampler, kDeviceCreateSampler);
 CHECK_SLOT(ID3D12Device, CreateRenderTargetView, kDeviceCreateRenderTargetView);
 CHECK_SLOT(ID3D12Device, CreateDepthStencilView, kDeviceCreateDepthStencilView);
 CHECK_SLOT(ID3D12Device, CreateCommittedResource, kDeviceCreateCommittedResource);
+CHECK_SLOT(ID3D12Device, CreateHeap, kDeviceCreateHeap);
 CHECK_SLOT(ID3D12Device, CreatePlacedResource, kDeviceCreatePlacedResource);
 CHECK_SLOT(ID3D12Device4, CreateCommandList1, kDeviceCreateCommandList1);
 

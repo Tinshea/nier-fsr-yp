@@ -1,0 +1,13 @@
+# Act of the show (SPEC_BENCH.md § 7): reached by a jump, no save.
+id = "amusement_park"
+title = "Amusement park"
+card = "Park approach: dusk light, foliage and haze"
+place = "100 70_AB_Amusement_Park"
+settle_s = 2
+
+[[steps]]
+kind = "segment"
+name = "view"
+duration_s = 30
+warmup_s = 4
+camera = "walk"

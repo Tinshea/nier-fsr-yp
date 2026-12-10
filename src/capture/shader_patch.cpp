@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 
 #include "capture/shadow_mask_vs.inc"
 
@@ -136,7 +137,8 @@ bool replace_with_mov_imm(std::vector<uint32_t>& tokens, const Instruction& inst
 // Lit un shader DXBC du type de programme voulu (0 pixel, 1 vertex), laisse `edit` en retoucher le code, puis
 // reconstruit le conteneur avec sa somme de contrôle.
 bool rewrite_code(const void* code, size_t size, uint32_t program,
-                  bool (*edit)(std::vector<uint32_t>&, const std::vector<Instruction>&), std::vector<uint8_t>& out) {
+                  const std::function<bool(std::vector<uint32_t>&, const std::vector<Instruction>&)>& edit,
+                  std::vector<uint8_t>& out) {
     const auto* data = static_cast<const uint8_t*>(code);
     if (size < 36 || std::memcmp(data, "DXBC", 4) != 0) {
         return false;
@@ -456,6 +458,85 @@ bool compile_shadow_mask_vertex(float ratio, bool dxil, std::vector<uint8_t>& ou
         }
     }
     return false;
+}
+
+bool scale_mul_result(const void* code, size_t size, unsigned instruction, float scale, std::vector<uint8_t>& out) {
+    uint32_t bits;
+    std::memcpy(&bits, &scale, 4);
+    return rewrite_code(code, size, 0, [bits, instruction](std::vector<uint32_t>& tokens,
+                                                           const std::vector<Instruction>& all) {
+        unsigned index = 0;
+        for (const Instruction& inst : all) {
+            const bool declaration = inst.opcode == kCustomData || (inst.opcode >= kFirstDeclaration && inst.opcode <= 0x6A);
+            if (declaration || index++ != instruction) {
+                continue;
+            }
+            const size_t destination = inst.at + 1;
+            if (inst.opcode != kMul || (tokens[inst.at] & 0x80000000u) || ((tokens[destination] >> 12) & 0xFF) != kTemp) {
+                return false;
+            }
+            const uint32_t mask = (tokens[destination] >> 4) & 0xF, reg = tokens[destination + 1];
+            // mul rN.mask, rN.xyzw, l(scale, scale, scale, scale)
+            const uint32_t added[10] = {kMul | (10u << 24),
+                                        2u | (mask << 4) | (kTemp << 12) | (1u << 20),
+                                        reg,
+                                        2u | (1u << 2) | (0xE4u << 4) | (kTemp << 12) | (1u << 20),
+                                        reg,
+                                        2u | (4u << 12),
+                                        bits,
+                                        bits,
+                                        bits,
+                                        bits};
+            tokens.insert(tokens.begin() + static_cast<std::ptrdiff_t>(inst.at + inst.length), added, added + 10);
+            tokens[1] += 10;
+            return true;
+        }
+        return false;
+    }, out);
+}
+
+bool scale_size_query(const void* code, size_t size, float scale, std::vector<uint8_t>& out) {
+    uint32_t bits;
+    std::memcpy(&bits, &scale, 4);
+    return rewrite_code(code, size, 0, [bits](std::vector<uint32_t>& tokens, const std::vector<Instruction>& all) {
+        constexpr uint32_t kResInfo = 0x3D;
+        size_t after = 0;
+        uint32_t reg = 0;
+        unsigned found = 0;
+        for (const Instruction& inst : all) {
+            if (inst.opcode != kResInfo) {
+                continue;
+            }
+            size_t i = inst.at;
+            while (tokens[i] & 0x80000000u) {
+                ++i;  // extended opcode tokens
+            }
+            ++i;
+            // Destination: a temporary register, mask .xy.
+            if (i + 1 >= inst.at + inst.length || ((tokens[i] >> 12) & 0xFF) != kTemp || ((tokens[i] >> 4) & 0xF) != 3) {
+                return false;
+            }
+            reg = tokens[i + 1];
+            after = inst.at + inst.length;
+            ++found;
+        }
+        if (found != 1) {
+            return false;
+        }
+        const uint32_t added[10] = {kMul | (10u << 24),
+                                    2u | (0x3u << 4) | (kTemp << 12) | (1u << 20),
+                                    reg,
+                                    2u | (1u << 2) | (0x04u << 4) | (kTemp << 12) | (1u << 20),
+                                    reg,
+                                    2u | (4u << 12),
+                                    bits,
+                                    bits,
+                                    0,
+                                    0};
+        tokens.insert(tokens.begin() + static_cast<std::ptrdiff_t>(after), added, added + 10);
+        tokens[1] += 10;
+        return true;
+    }, out);
 }
 
 }  // namespace capture::shader_patch

@@ -184,7 +184,7 @@ int wmain(int argc, wchar_t** argv) {
     const std::uint16_t ids_before = *reinterpret_cast<const std::uint16_t*>(base + 0x930b60);
 
     CHECK(menu::install(base));
-    CHECK(*reinterpret_cast<const std::uint16_t*>(base + 0x930b60) == ids_before + 8);
+    CHECK(*reinterpret_cast<const std::uint16_t*>(base + 0x930b60) == ids_before + 10);
     CHECK(find_text(base, "nier_fsr") != nullptr);
     CHECK(find_text(base, "nier_fsr4") != nullptr);
     CHECK(find_text(base, "nier_sharpness") != nullptr);
@@ -211,7 +211,7 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(added.find("name.fr = \"FSR 4\"") != std::string::npos);
     CHECK(added.find("[nier_sharpness.labels]\nall = [\"0%\"") != std::string::npos);
 
-    // La page contient les 4 lignes de NAMS, les 8 nôtres et son échelle de rendu.
+    // La page contient les 4 lignes de NAMS, les 10 nôtres et son échelle de rendu.
     struct Item {
         const std::uint8_t* row;
         const void* const* vtable;
@@ -222,18 +222,20 @@ int wmain(int argc, wchar_t** argv) {
         std::size_t count;
     } list{};
     (*reinterpret_cast<void* (**)(RowList*)>(base + 0x808590))(&list);
-    CHECK(list.count == 13);
+    CHECK(list.count == 15);
     CHECK(list.items[0].row == base + 0x804be8);
-    CHECK(list.items[12].row == base + 0x8048d0);
-    // La ligne Benchmark est une action : On l'appelle, elle se relit sur Off et rien n'est enregistré.
+    CHECK(list.items[14].row == base + 0x8048d0);
+    // La ligne Benchmark est un bouton, jamais enregistré.
     static int opened = 0;
     menu::set_benchmark_action([] { ++opened; });
-    const std::uint8_t* bench = list.items[11].row;
-    const auto set = reinterpret_cast<void (*)(const void*, std::uint32_t)>(list.items[11].vtable[7]);
+    const std::uint8_t* bench = list.items[12].row;
+    const auto set = reinterpret_cast<void (*)(const void*, std::uint32_t)>(list.items[12].vtable[7]);
     const auto read = *reinterpret_cast<std::uint32_t (* const*)(const void*)>(bench + 0x20);
-    CHECK(read(nullptr) == 1);
+    CHECK(*reinterpret_cast<const std::uint64_t*>(bench + 8) == 2);
+    CHECK(read(nullptr) == 0);
     set(bench, 0);
-    CHECK(opened == 1 && read(nullptr) == 1);
+    CHECK(opened == 1 && read(nullptr) == 0);
+    set(bench, 1);
     CHECK(GetFileAttributesA("menu_store.json") == INVALID_FILE_ATTRIBUTES);
     set(bench, 1);
     CHECK(opened == 1);

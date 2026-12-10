@@ -73,6 +73,18 @@ std::string make_results() {
         seg.stats.stutters_per_min = 8;
         seg.stats.fsr_cost_ms = 2.51;
         seg.stats.vram_local_peak_mb = 6120;
+        for (int i = 0; i < 24; ++i) {
+            seg.sensor_series.gpu_temp_c.push_back(52 + i * 0.2);
+            seg.sensor_series.gpu_core_mhz.push_back(2580 + 20 * std::sin(i * 0.7));
+            seg.sensor_series.gpu_memory_mhz.push_back(2500);
+            seg.sensor_series.gpu_power_percent.push_back(-1);
+            seg.sensor_series.cpu_percent.push_back(45 + 6 * std::sin(i * 0.4));
+            seg.sensor_series.vram_mb.push_back(5800 + 12 * i);
+        }
+        run.system.cpu = "Example processor 8-Core";
+        run.system.cpu_threads = 16;
+        run.system.ram_gb = 31.2;
+        run.system.vram_total_mb = 16368;
         seg.threads.push_back({1234, "game render", 71.5});
         seg.threads.push_back({77, "", 12.0});
         scene.segments.push_back(std::move(seg));
@@ -281,21 +293,27 @@ int main(int argc, char** argv) {
     model.focus = true;
     settle(model);
     CHECK(shot("summary"));
-    // The centre of the panel is opaque enough to read, the corner stays see-through.
+    // A full screen of its own: opaque in the middle and in the corner.
     CHECK(read_target(pixels));
     CHECK(pixels[(size_t(kHeight / 2) * kWidth + kWidth / 2) * 4 + 3] > 200);
-    CHECK(pixels[3] > 0 && pixels[3] < 200);
+    CHECK(pixels[3] > 200);
     press(model, ImGuiKey_Tab);
     CHECK(model.tab == 1);
     CHECK(shot("frame_times"));
     press(model, ImGuiKey_Tab);
     CHECK(model.tab == 2);
-    model.compare = 0;
-    settle(model);
-    CHECK(shot("history"));
+    CHECK(shot("sensors"));
     press(model, ImGuiKey_Tab);
     CHECK(model.tab == 3);
     CHECK(shot("details"));
+    press(model, ImGuiKey_Tab);
+    CHECK(model.tab == 4);
+    CHECK(shot("system"));
+    press(model, ImGuiKey_Tab);
+    CHECK(model.tab == 5);
+    model.compare = 0;
+    settle(model);
+    CHECK(shot("history"));
     CHECK(press(model, ImGuiKey_Escape) == bench::ui::Action::Close);
 
     // The progress HUD alone: nothing but its corner is drawn.
@@ -308,6 +326,20 @@ int main(int argc, char** argv) {
     hud.hint = "Esc: abort";
     settle(model, &hud);
     CHECK(shot("hud"));
+    hud.card = true;
+    hud.title = "Amusement park";
+    hud.card_line = "Dusk light, foliage and haze";
+    hud.act = 2;
+    hud.acts = 6;
+    settle(model, &hud);
+    CHECK(shot("card"));
+    bench::ui::Hud cover = hud;
+    cover.cover = true;
+    settle(model, &cover);
+    CHECK(shot("cover"));
+    CHECK(read_target(pixels));
+    CHECK(pixels[(size_t(kHeight / 2) * kWidth + kWidth / 2) * 4 + 3] == 255);
+    settle(model, &hud);
     CHECK(read_target(pixels));
     CHECK(pixels[(size_t(kHeight / 2) * kWidth + kWidth / 2) * 4 + 3] == 0);
     CHECK(pixels[(size_t(kHeight * 17 / 100 + 30) * kWidth + kWidth - 60) * 4 + 3] > 100);

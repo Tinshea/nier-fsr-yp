@@ -1,0 +1,5 @@
+# The acts a player records (bench/recordings/): same places as the show, without the flight act.
+id = "record"
+title = "Record"
+scenes = ["city_ruins", "amusement_park", "desert_camp", "eve", "flooded_city"]
+exit_place = "100 50_AB_Desert_temple"

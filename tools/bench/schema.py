@@ -24,12 +24,14 @@ SEGMENT = {"name": str, "variant": str, "seconds": NUM, "warmup_seconds": NUM, "
            "frame_ms": dict, "stutters": int, "stutters_per_min": NUM, "pacing": dict, "gpu_ms": (dict, type(None)),
            "fsr_cost_ms": OPT_NUM, "vram_mb": dict, "process_private_peak_mb": OPT_NUM, "cpu_threads": list,
            "uncap": str, "waited_uncap_s": NUM, "flags": list, "frame_times_ms": list, "gpu_times_ms": list}
-FLAGS = {"shader_compilation_suspected", "too_short", "no_gpu_time"}
+# Added later: absent from older files, null where the driver reports nothing.
+SENSORS = ("gpu_temp_c", "gpu_core_mhz", "gpu_memory_mhz", "gpu_power_percent", "cpu_percent")
+FLAGS = {"long_frame", "shader_compilation_suspected", "too_short", "no_gpu_time"}
 UNCAP = {"detected", "timeout", "not_waited"}
 MODES = {"off", "native", "quality", "balanced", "performance", "ultra"}
 
 
-def _check(obj, spec: dict, where: str, problems: list[str], exact: bool = True) -> None:
+def _check(obj, spec: dict, where: str, problems: list[str], exact: bool = True, optional=()) -> None:
     if not isinstance(obj, dict):
         problems.append(f"{where}: not an object")
         return
@@ -42,7 +44,7 @@ def _check(obj, spec: dict, where: str, problems: list[str], exact: bool = True)
             problems.append(f"{where}.{key}: {type(obj[key]).__name__}, expected {types}")
     if exact:
         for key in obj:
-            if key not in spec:
+            if key not in spec and key not in optional:
                 problems.append(f"{where}.{key}: unknown key")
 
 
@@ -56,7 +58,7 @@ def validate(run: dict) -> list[str]:
         problems.append(f"run.schema_version: {run['schema_version']}, expected {SCHEMA_VERSION}")
     if run["mode"] not in ("in_game", "lab"):
         problems.append(f"run.mode: {run['mode']!r}")
-    _check(run["system"], SYSTEM, "system", problems)
+    _check(run["system"], SYSTEM, "system", problems, optional=("cpu", "cpu_threads", "ram_gb", "vram_total_mb"))
     settings = run["settings"]
     _check(settings, {"nier_fsr": dict, "lodmod": dict, "nier_fsr_file": (dict, type(None))}, "settings", problems)
     if isinstance(settings.get("nier_fsr"), dict):
@@ -74,10 +76,14 @@ def validate(run: dict) -> list[str]:
 
     for i, scene in enumerate(run["scenes"]):
         where = f"scenes[{i}]"
-        _check(scene, {"id": str, "spawn_error_m": OPT_NUM, "segments": list}, where, problems)
+        _check(scene, {"id": str, "spawn_error_m": OPT_NUM, "segments": list}, where, problems, optional=("load_s",))
         for j, seg in enumerate(scene.get("segments", []) if isinstance(scene, dict) else []):
             w = f"{where}.segments[{j}]"
-            _check(seg, SEGMENT, w, problems)
+            _check(seg, SEGMENT, w, problems, optional=("sensors", "gpu_busy_share", "sensor_series", "stutter_causes", "stutter_list",
+                                                       "frame_split", "game_times_ms", "present_times_ms",
+                                                       "pipeline_times_ms", "pipelines_per_frame"))
+            if isinstance(seg, dict) and "sensors" in seg:
+                _check(seg["sensors"], {k: OPT_NUM for k in SENSORS}, w + ".sensors", problems)
             if not isinstance(seg, dict) or any(p.startswith(w + ".") and "missing" in p for p in problems):
                 continue
             _check(seg["fps_rendered"], {"mean": NUM, "p1_low": NUM, "p01_low": NUM}, w + ".fps_rendered", problems)
@@ -98,8 +104,9 @@ def validate(run: dict) -> list[str]:
             total = seg["frames_rendered"] + seg["frames_warmup"]
             if len(seg["frame_times_ms"]) != total:
                 problems.append(f"{w}.frame_times_ms: {len(seg['frame_times_ms'])} values, {total} frames")
-            if len(seg["gpu_times_ms"]) not in (0, total):
-                problems.append(f"{w}.gpu_times_ms: {len(seg['gpu_times_ms'])} values, {total} frames")
+            for key in ("gpu_times_ms", "game_times_ms", "present_times_ms", "pipeline_times_ms", "pipelines_per_frame"):
+                if key in seg and len(seg[key]) not in (0, total):
+                    problems.append(f"{w}.{key}: {len(seg[key])} values, {total} frames")
             if not all(isinstance(x, NUM) and not isinstance(x, bool) for x in seg["frame_times_ms"]):
                 problems.append(f"{w}.frame_times_ms: non-number value")
             if seg["frames_displayed"] < seg["frames_rendered"]:

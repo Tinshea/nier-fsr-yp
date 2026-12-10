@@ -22,6 +22,17 @@ void container_checksum(const uint8_t* data, size_t size, uint8_t out[16]);
 bool scale_input_uv(const void* code, size_t size, float scale, const std::set<unsigned>& keep,
                     std::vector<uint8_t>& out, unsigned* changed = nullptr, bool fit_screen = false);
 
+// P2 : pixel shader qui lit une texture d'écran au texel « taille de la texture x position » : la taille rendue par
+// `resinfo` est multipliée par `scale`, pour que la lecture reste dans la zone réduite. Faux si le shader n'a pas
+// exactement un `resinfo` vers deux composantes d'un registre temporaire.
+bool scale_size_query(const void* code, size_t size, float scale, std::vector<uint8_t>& out);
+
+// P2 : pixel shader dont l'instruction `instruction` (numérotée après les déclarations) est la multiplication d'une
+// position d'écran, venue du vertex shader, par la taille inverse de la texture : son résultat est multiplié par
+// `scale`, pour que la lecture reste dans la zone réduite. Faux si cette instruction n'est pas un `mul` vers un
+// registre temporaire.
+bool scale_mul_result(const void* code, size_t size, unsigned instruction, float scale, std::vector<uint8_t>& out);
+
 // P4 : vertex shader de la vitesse des objets (`a4f4147be50789ee`) : le déplacement n'est plus ramené à zéro quand
 // il est négatif ou sous le seuil du jeu, et l'étirement des sommets le long du mouvement est supprimé. Faux si le
 // shader n'a pas la forme attendue (rien n'est alors modifié).

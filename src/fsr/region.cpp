@@ -112,6 +112,11 @@ bool on_targets(const void* list, UINT width, UINT height) {
     return changed;
 }
 
+bool active(const void* list) {
+    const auto found = t_lists.find(list);
+    return found != t_lists.end() && found->second.active;
+}
+
 bool reduced(const void* list) {
     const auto found = t_lists.find(list);
     return found != t_lists.end() && found->second.active && (found->second.fx < 1 || found->second.fy < 1);

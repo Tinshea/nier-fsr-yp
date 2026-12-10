@@ -86,6 +86,11 @@ bool parse_command(const std::string& text, Command& out, std::string& code, std
                     return bad(code, message, "\"" + key + "\" must be a string");
                 }
                 (key == "run_id" ? out.run_id : out.preset) = value.string;
+            } else if (key == "record") {
+                if (value.type != json::Value::Type::Bool) {
+                    return bad(code, message, "\"record\" must be true or false");
+                }
+                out.record = value.boolean;
             } else {
                 return bad(code, message, "unknown key \"" + key + "\" for run");
             }
@@ -180,7 +185,9 @@ std::string to_json(const RunResult& run) {
     w.string("gpu", run.system.gpu).string("driver", run.system.driver).string("display", run.system.display)
         .string("game_bin_sha256", run.system.game_bin_sha256).string("nier_fsr_sha256", run.system.nier_fsr_sha256)
         .string("nams_version", run.system.nams_version).string("plugin_version", run.system.plugin_version)
-        .string("os", run.system.os);
+        .string("os", run.system.os).string("cpu", run.system.cpu).integer("cpu_threads", run.system.cpu_threads);
+    optional_number(w, "ram_gb", run.system.ram_gb);
+    optional_number(w, "vram_total_mb", run.system.vram_total_mb);
     w.end_object();
 
     const Settings& s = run.settings;
@@ -201,6 +208,7 @@ std::string to_json(const RunResult& run) {
         w.begin_object();
         w.string("id", scene.id);
         optional_number(w, "spawn_error_m", scene.spawn_error_m);
+        optional_number(w, "load_s", scene.load_s);
         w.begin_array("segments");
         for (const SegmentResult& seg : scene.segments) {
             const SegmentStats& st = seg.stats;
@@ -225,6 +233,25 @@ std::string to_json(const RunResult& run) {
             w.end_object();
             distribution(w, "frame_ms", st.frame);
             w.integer("stutters", st.stutters).number("stutters_per_min", st.stutters_per_min, 2);
+            w.begin_object("stutter_causes");
+            w.integer("pipelines", st.stutters_pipeline).integer("game", st.stutters_game)
+                .integer("present", st.stutters_present).integer("unknown", st.stutters_unknown);
+            w.end_object();
+            w.begin_array("stutter_list");
+            for (const SegmentStats::Stutter& one : st.stutter_list) {
+                w.begin_object();
+                w.number("at_s", one.at_s, 3).number("ms", one.ms, 2);
+                optional_number(w, "game_ms", one.game_ms);
+                optional_number(w, "present_ms", one.present_ms);
+                w.number("pipeline_ms", one.pipeline_ms, 2).integer("pipelines", one.pipelines).string("cause", one.cause);
+                w.end_object();
+            }
+            w.end_array();
+            w.begin_object("frame_split");
+            optional_number(w, "game_ms_mean", st.game_ms_mean);
+            optional_number(w, "present_ms_mean", st.present_ms_mean);
+            w.integer("pipelines_created", st.pipelines_created).number("pipeline_ms_total", st.pipeline_ms_total, 2);
+            w.end_object();
             w.begin_object("pacing");
             w.number("mean_abs_diff_ms", st.pacing_mean_abs_diff_ms).number("share_over_1_5x", st.pacing_share_over_1_5x, 4);
             w.end_object();
@@ -244,6 +271,15 @@ std::string to_json(const RunResult& run) {
             optional_number(w, "nonlocal_peak", st.vram_nonlocal_peak_mb);
             w.end_object();
             optional_number(w, "process_private_peak_mb", st.process_private_peak_mb);
+            w.begin_object("sensors");
+            optional_number(w, "gpu_temp_c", seg.gpu_temp_c);
+            optional_number(w, "gpu_core_mhz", seg.gpu_core_mhz);
+            optional_number(w, "gpu_memory_mhz", seg.gpu_memory_mhz);
+            optional_number(w, "gpu_power_percent", seg.gpu_power_percent);
+            optional_number(w, "cpu_percent", seg.cpu_percent);
+            w.end_object();
+            // Share of the frame the GPU spends on it: near 1 the GPU is the limit.
+            optional_number(w, "gpu_busy_share", st.gpu.count && st.frame.mean > 0 ? st.gpu.mean / st.frame.mean : -1);
             w.begin_array("cpu_threads");
             for (const ThreadCpu& t : seg.threads) {
                 w.begin_object();
@@ -257,6 +293,19 @@ std::string to_json(const RunResult& run) {
             w.end_array();
             series(w, "frame_times_ms", seg.frame_ms);
             series(w, "gpu_times_ms", seg.gpu_ms);
+            series(w, "game_times_ms", seg.game_ms);
+            series(w, "present_times_ms", seg.present_ms);
+            series(w, "pipeline_times_ms", seg.pipeline_ms);
+            series(w, "pipelines_per_frame", std::vector<double>(seg.pipelines.begin(), seg.pipelines.end()));
+            w.begin_object("sensor_series");
+            series(w, "gpu_temp_c", seg.sensor_series.gpu_temp_c);
+            series(w, "gpu_core_mhz", seg.sensor_series.gpu_core_mhz);
+            series(w, "gpu_memory_mhz", seg.sensor_series.gpu_memory_mhz);
+            series(w, "gpu_power_percent", seg.sensor_series.gpu_power_percent);
+            series(w, "cpu_percent", seg.sensor_series.cpu_percent);
+            series(w, "vram_mb", seg.sensor_series.vram_mb);
+            series(w, "io_read_mb", seg.sensor_series.io_read_mb);
+            w.end_object();
             w.end_object();
         }
         w.end_array();

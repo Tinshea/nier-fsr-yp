@@ -13,6 +13,10 @@
 #include <vector>
 
 #include "bench/camera_path.h"
+#include "bench/choreography.h"
+#include "bench/fight.h"
+#include "bench/menu_press.h"
+#include "bench/tape.h"
 #include "bench/json.h"
 #include "bench/results.h"
 #include "bench/run_safety.h"
@@ -210,6 +214,26 @@ int test_scene_files(const std::string& bench_dir) {
     bench::Preset preset;
     CHECK(bench::parse_preset(read_text(bench_dir + "/presets/quick.toml"), "quick", preset, error));
     CHECK(preset.scenes.size() == 1 && preset.scenes[0] == "park_fireworks");
+    // The show of the options row: every act is a place, and its fights exist and parse.
+    bench::Preset show;
+    CHECK(bench::parse_preset(read_text(bench_dir + "/presets/show.toml"), "show", show, error));
+    CHECK(show.scenes.size() == 6 && bench::valid_place(show.exit_place));
+    for (const std::string& id : show.scenes) {
+        bench::Scene act;
+        if (!bench::parse_scene(read_text(bench_dir + "/scenes/" + id + ".toml"), id, act, error)) {
+            std::printf("%s: %s\n", id.c_str(), error.c_str());
+            CHECK(false);
+        }
+        CHECK(act.save.empty() && !act.place.empty() && !act.card.empty());
+        for (const bench::Step& step : act.steps) {
+            if (step.camera == "fight") {
+                bench::Fight boss;
+                CHECK(bench::parse_fight(read_text(bench_dir + "/fights/" + step.fight + ".toml"), boss, error));
+                CHECK(boss.duration_s >= step.duration_s + step.warmup_s);
+            }
+        }
+    }
+    CHECK(!bench::valid_place("00_AB_Ruined_City") && !bench::valid_place("100 ../x y"));
 
     const std::string base = "id = \"s\"\nsave = \"s.dat\"\n";
     CHECK(!bench::parse_scene(base, "s", scene, error));  // no steps
@@ -330,6 +354,249 @@ int test_run_safety() {
 
 }  // namespace
 
+// Choreographies: moves become presses at their own times, may overlap, never press a key twice.
+int test_choreographies(const std::string& bench_folder) {
+    bench::Choreography c;
+    std::string error;
+    CHECK(bench::parse_choreography("[[move]]\nt = 1\ndo = \"run\"\ndir = \"forward\"\ns = 2\n"
+                                    "[[move]]\nt = 1.5\ndo = \"light_attack\"\n", c, error));
+    using Kind = bench::Action::Kind;
+    const struct { Kind kind; const char* key; int ms; } expected[] = {
+        {Kind::At, "", 0},    {Kind::At, "", 1000}, {Kind::Hold, "w", 0},      {Kind::At, "", 1500},
+        {Kind::Hold, "lmb", 0}, {Kind::At, "", 1580}, {Kind::Release, "lmb", 0}, {Kind::At, "", 3000},
+        {Kind::Release, "w", 0}};
+    CHECK(c.actions.size() == std::size(expected) && c.duration_s == 3 && c.camera.empty());
+    for (size_t i = 0; i < c.actions.size(); ++i) {
+        CHECK(c.actions[i].kind == expected[i].kind && c.actions[i].key == expected[i].key &&
+              c.actions[i].ms == expected[i].ms);
+    }
+    CHECK(bench::duration_ms(c.actions) == 3000);
+    CHECK(!bench::parse_choreography("[[move]]\nt = 0\ndo = \"run\"\ndir = \"forward\"\ns = 2\n"
+                                     "[[move]]\nt = 1\ndo = \"dodge\"\ndir = \"forward\"\n", c, error));  // w down
+    CHECK(!bench::parse_choreography("[[move]]\nt = 0\ndo = \"fly\"\n", c, error));
+    CHECK(!bench::parse_choreography("[[move]]\nt = 0\ndo = \"jump\"\ns = 1\n", c, error));  // key of another move
+    CHECK(!bench::parse_choreography("[[move]]\nt = 0\ndo = \"combo\"\nhits = \"LX\"\n", c, error));
+    CHECK(!bench::parse_choreography("", c, error));
+    CHECK(bench::parse_choreography(read_text(bench_folder + "/choreographies/ruins_fight.toml"), c, error));
+    bench::CameraPath path;
+    CHECK(bench::parse_camera_path(read_text(bench_folder + "/paths/" + c.camera + ".toml"), path, error));
+    CHECK(path.duration() >= c.duration_s);  // the camera is imposed until the last move
+    return 0;
+}
+
+// The fight pilot in a small world: the camera turns with the mouse, 2B moves where it looks while w is down. It must
+// face the enemy, close in, and attack only in reach, whichever way the mouse turns.
+int test_fight(const std::string& bench_folder) {
+    bench::Fight fight;
+    std::string error;
+    CHECK(bench::parse_fight(read_text(bench_folder + "/fights/park.toml"), fight, error));
+    CHECK(fight.phrases.size() >= 4 && fight.duration_s >= 30);
+    CHECK(!bench::parse_fight("[[phrase]]\nmoves = [ { t = 0, do = \"fly\" } ]\n", fight, error));
+    CHECK(bench::parse_fight("duration_s = 20\nreach_m = 3\n[[phrase]]\nmoves = [ { t = 0, do = \"combo\", hits = \"LL\" } ]\n",
+                             fight, error));
+    for (const double direction : {1.0, -1.0}) {  // both ways the mouse may turn
+        bench::FightPilot pilot(fight);
+        double yaw = 2.5, x = 0, z = 0;  // looking away from the enemy
+        bool moving = false;
+        int hits = 0;
+        bool over = false;
+        for (double now = 0; now < 25 && !over; now += 0.005) {
+            bench::FightView view;
+            view.self[0] = static_cast<float>(x);
+            view.self[2] = static_cast<float>(z);
+            view.camera_forward[0] = static_cast<float>(std::cos(yaw));
+            view.camera_forward[2] = static_cast<float>(std::sin(yaw));
+            view.enemies.push_back({1, {20.0f, 0.0f, 0.0f}});
+            const bench::FightInput input = pilot.tick(now, view);
+            yaw += direction * input.mouse_dx * 0.002;
+            for (const bench::Action& a : input.keys) {
+                if (a.key == "w") moving = a.kind == bench::Action::Kind::Hold;
+                if (a.key == "lmb" && a.kind == bench::Action::Kind::Hold) {
+                    ++hits;
+                    CHECK(std::hypot(20 - x, z) <= 3.2);  // never swings at the air
+                }
+            }
+            if (moving) {
+                x += std::cos(yaw) * 6 * 0.005;
+                z += std::sin(yaw) * 6 * 0.005;
+            }
+            over = input.over;
+        }
+        CHECK(over && hits >= 4 && pilot.phrases_started() >= 2);
+        CHECK(pilot.release_all().empty());  // nothing left down
+    }
+    // A wall at x = 8: the nearer enemy is behind it. The pilot gives it up and fights the other one.
+    bench::FightPilot walled(fight);
+    double yaw = 0, x = 0, z = 0;
+    bool moving = false;
+    int behind = 0, reachable = 0;
+    for (double now = 0; now < 19; now += 0.005) {
+        bench::FightView view;
+        view.self[0] = static_cast<float>(x);
+        view.self[2] = static_cast<float>(z);
+        view.camera_forward[0] = static_cast<float>(std::cos(yaw));
+        view.camera_forward[2] = static_cast<float>(std::sin(yaw));
+        view.enemies.push_back({1, {15.0f, 0.0f, 0.0f}});
+        view.enemies.push_back({2, {0.0f, 0.0f, 25.0f}});
+        const bench::FightInput input = walled.tick(now, view);
+        yaw += input.mouse_dx * 0.002;
+        for (const bench::Action& a : input.keys) {
+            if (a.key == "w") moving = a.kind == bench::Action::Kind::Hold;
+            if (a.key == "lmb" && a.kind == bench::Action::Kind::Hold) {
+                (std::hypot(x, 25 - z) <= 3.2 ? reachable : behind) += 1;
+            }
+        }
+        if (moving) {
+            x = (std::min)(8.0, x + std::cos(yaw) * 6 * 0.005);
+            z += std::sin(yaw) * 6 * 0.005;
+        }
+    }
+    CHECK(reachable >= 2 && behind == 0);
+    // A single enemy that cannot be approached for a while (a boss): given up, then tried again, never "no enemy".
+    bench::FightPilot lone(fight);
+    bool ended = false;
+    int presses = 0;
+    for (double now = 0; now < 15; now += 0.005) {
+        bench::FightView view;
+        view.camera_forward[0] = 1;
+        view.enemies.push_back({7, {20.0f, 0.0f, 0.0f}});
+        const bench::FightInput input = lone.tick(now, view);
+        ended = ended || input.over;
+        for (const bench::Action& a : input.keys) {
+            if (a.key == "w" && a.kind == bench::Action::Kind::Hold && now > 8) ++presses;
+        }
+    }
+    CHECK(!ended && presses > 0);
+    // The bot's stroll: against a wall at x = 6, it turns away and keeps moving.
+    bench::BotPilot stroll = bench::BotPilot::stroller();
+    double sx = 0, sz = 0, travelled = 0;
+    for (double now = 0; now < 20; now += 0.005) {
+        bench::FightView view;
+        view.self[0] = static_cast<float>(sx);
+        view.self[2] = static_cast<float>(sz);
+        view.camera_forward[0] = 1;
+        const bench::BotOrder order = stroll.tick(now, view);
+        CHECK(order.run && order.walk && !order.over);
+        const double dx = order.target[0] - sx, dz = order.target[2] - sz, d = std::hypot(dx, dz);
+        const double nx = (std::min)(6.0, sx + dx / d * 5 * 0.005), nz = sz + dz / d * 5 * 0.005;
+        travelled += std::hypot(nx - sx, nz - sz);
+        sx = nx;
+        sz = nz;
+    }
+    CHECK(travelled > 50);
+    // The fights' camera: a full turn, same distance all the way.
+    const bench::CameraPath orbit = bench::orbit_path(36, 18, 7, 3);
+    CHECK(orbit.follow && orbit.duration() >= 36);
+    for (double t = 0; t < 36; t += 0.37) {
+        float pos[3], look[3];
+        orbit.at(t, pos, look);
+        const double distance = std::sqrt(pos[0] * pos[0] + pos[2] * pos[2]);
+        CHECK(distance > 6.8 && distance < 7.1 && std::abs(pos[1] - 3) < 0.01);
+    }
+
+    // The option rows as buttons: one press for each confirm on them, with the list closed.
+    using bench::menu_press::Button;
+    bench::menu_press::Detector press;
+    CHECK(press.step(1, 11, 14, true, 11, 14) == Button::None);  // held since before the cursor arrived
+    CHECK(press.step(1, 11, 14, false, 11, 14) == Button::None && press.swallow());
+    CHECK(press.step(1, 11, 14, true, 11, 14) == Button::Start);
+    CHECK(press.step(1, 11, 14, true, 11, 14) == Button::None);
+    CHECK(press.step(1, 12, 14, false, 11, 14) == Button::None);
+    CHECK(press.step(1, 12, 14, true, 11, 14) == Button::Results);
+    CHECK(press.step(1, 10, 14, false, 11, 14) == Button::None && !press.swallow());
+    CHECK(press.step(1, 10, 14, true, 11, 14) == Button::None);
+    CHECK(press.step(1, 11, 13, false, 11, 14) == Button::None && !press.swallow());  // another page
+    // A click opens the list: that counts.
+    CHECK(press.step(1, 11, 14, false, 11, 14) == Button::None);
+    CHECK(press.step(2, 11, 14, false, 11, 14) == Button::Start && !press.swallow());
+    CHECK(press.step(2, 11, 14, false, 11, 14) == Button::None);
+
+    // The flight act weaves and fires.
+    const bench::TapeOrder flying = bench::flight_order(0.8);
+    CHECK(flying.stick_x > 25000 && (flying.buttons & bench::kPadRB));
+
+    // A tape written, read back and played: 2B follows, buttons are pressed on time and all released at the end.
+    bench::Tape made;
+    for (int i = 0; i <= 80; ++i) {
+        bench::Sample s;
+        s.t = i * 0.05;
+        s.player[0] = static_cast<float>(i * 0.05 * 5);  // 5 m/s: running
+        s.eye[1] = 2;
+        s.look[0] = s.player[0];
+        if (i == 20) s.pad = bench::kPadX;
+        if (i >= 40 && i < 44) {
+            s.rt = 255;
+            s.stick_y = 30000;
+        }
+        made.samples.push_back(s);
+    }
+    bench::Tape read;
+    CHECK(bench::parse_tape(bench::write_tape(made), read) && read.samples.size() == made.samples.size());
+    CHECK(read.samples[20].pad == bench::kPadX && read.samples[40].stick_y == 30000);
+    CHECK(bench::camera_of(read).keys.size() == read.samples.size() && bench::camera_of(read).duration() == 4.0);
+    // Played back with the camera as recorded: the stick is the player's, the pad too (Start and Back left out).
+    const float east[3] = {1, 0, 0}, north[3] = {0, 0, 1};
+    bench::TapePilot pilot(read);
+    int pressed = 0;
+    bool was = false, tape_over = false;
+    float self[3] = {};
+    for (double now = 0; now < 4.2 && !tape_over; now += 0.016) {
+        const bench::TapeOrder o = pilot.tick(now, self, east);
+        const bool light = (o.buttons & bench::kPadX) != 0;
+        pressed += light && !was;
+        was = light;
+        self[0] += 5 * 0.016f * o.stick_y / 32767.0f;  // forward is +x for this camera
+        tape_over = o.over;
+    }
+    CHECK(tape_over && pressed == 1);
+    CHECK(self[0] > 17);
+    // Another camera, same direction on the ground: with the camera turned to +z, +x is now to its right or left.
+    bench::TapePilot turned(read);
+    const float start[3] = {};
+    bench::TapeOrder o;
+    for (double now = 0; now < 1.5; now += 0.016) o = turned.tick(now, start, north);
+    CHECK(std::abs(o.stick_y) < 2000 && std::abs(o.stick_x) > 20000);
+
+    // A friendly machine close by (health still) does not hold her for ever.
+    bench::BotPilot walker = bench::BotPilot::stroller();
+    bench::FightView road;
+    road.camera_forward[0] = 1;
+    double walked = 0;
+    for (double now = 0; now < 60; now += 0.01) {
+        road.enemies = {{3, {5.0f, 0.0f, 3.0f}, 100}};
+        const bench::BotOrder step = walker.tick(now, road);
+        if (step.run && step.walk && now > 30) walked += 0.01;
+    }
+    CHECK(walked > 5);
+    // The bot's fight: runs to a far enemy, stands still in reach (the auto chips fight), gives the run up on a wall but
+    // never ends while the enemy is there, and ends once it is gone.
+    bench::BotPilot bot = bench::BotPilot::fighter(fight);
+    bench::FightView arena;
+    arena.camera_forward[0] = 1;
+    arena.enemies.push_back({7, {20.0f, 0.0f, 0.0f}});
+    bench::BotOrder order = bot.tick(0, arena);
+    CHECK(order.run && order.target[0] == 20.0f && !order.over);
+    arena.self[0] = 19;
+    CHECK(!bot.tick(0.1, arena).run);
+    arena.self[0] = 0;
+    int stopped = 0, ran = 0;
+    for (double now = 0.2; now < 15; now += 0.005) {
+        order = bot.tick(now, arena);
+        CHECK(!order.over);
+        order.run ? ++ran : ++stopped;
+    }
+    CHECK(ran > 0 && stopped > 0);
+    arena.enemies.clear();
+    bool over = false;
+    for (double now = 15; now < 23 && !over; now += 0.1) over = bot.tick(now, arena).over;
+    CHECK(over);
+    // No enemy: the fight ends by itself.
+    bench::FightPilot alone(fight);
+    bench::FightView nobody;
+    CHECK(!alone.tick(1, nobody).over && alone.tick(8, nobody).over);
+    return 0;
+}
+
 // Camera paths: refused when malformed, pass through their keys, smooth between them, files of the repository valid.
 int test_camera_paths(const std::string& bench_folder) {
     bench::CameraPath path;
@@ -377,6 +644,8 @@ int main(int argc, char** argv) {
     if (int failed = test_screens_session2(argv[1])) return failed;
     if (int failed = test_toml()) return failed;
     if (int failed = test_camera_paths(argv[2])) return failed;
+    if (int failed = test_choreographies(argv[2])) return failed;
+    if (int failed = test_fight(argv[2])) return failed;
     if (int failed = test_actions()) return failed;
     if (int failed = test_scene_files(argv[2])) return failed;
     if (int failed = test_run_command()) return failed;

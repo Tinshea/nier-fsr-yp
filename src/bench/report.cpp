@@ -51,12 +51,72 @@ Segment segment(const Value& s, const std::string& scene) {
     out.vram_peak = number(vram, "peak", -1);
     out.vram_mean = number(vram, "mean", -1);
     out.private_peak = number(&s, "process_private_peak_mb", -1);
+    out.gpu_busy_share = number(&s, "gpu_busy_share", -1);
+    const Value* sensors = s.find("sensors");
+    out.gpu_temp = number(sensors, "gpu_temp_c", -1);
+    out.gpu_mhz = number(sensors, "gpu_core_mhz", -1);
+    out.gpu_power = number(sensors, "gpu_power_percent", -1);
+    out.cpu_percent = number(sensors, "cpu_percent", -1);
     if (const Value* series = s.find("frame_times_ms"); series && series->type == Value::Type::Array) {
         const size_t warmup = static_cast<size_t>(std::max(0.0, number(&s, "frames_warmup")));
         for (size_t i = std::min(warmup, series->array.size()); i < series->array.size(); ++i) {
             out.frame_ms.push_back(static_cast<float>(series->array[i].number));
         }
     }
+    const auto numbers = [](const Value* from, const char* key, size_t skip, std::vector<float>& into) {
+        const Value* list = from ? from->find(key) : nullptr;
+        if (!list || list->type != Value::Type::Array) return;
+        for (size_t i = std::min(skip, list->array.size()); i < list->array.size(); ++i) {
+            into.push_back(list->array[i].type == Value::Type::Number ? static_cast<float>(list->array[i].number) : -1.0f);
+        }
+    };
+    out.warmup_frames = static_cast<int>(std::max(0.0, number(&s, "frames_warmup")));
+    out.frames = static_cast<int>(number(&s, "frames_rendered"));
+    numbers(&s, "gpu_times_ms", static_cast<size_t>(out.warmup_frames), out.gpu_ms);
+    const Value* per_second = s.find("sensor_series");
+    numbers(per_second, "gpu_temp_c", 0, out.temp_s);
+    numbers(per_second, "gpu_core_mhz", 0, out.mhz_s);
+    numbers(per_second, "gpu_power_percent", 0, out.power_s);
+    numbers(per_second, "cpu_percent", 0, out.cpu_s);
+    numbers(per_second, "vram_mb", 0, out.vram_s);
+    numbers(per_second, "io_read_mb", 0, out.io_s);
+    numbers(&s, "game_times_ms", static_cast<size_t>(out.warmup_frames), out.game_ms);
+    numbers(&s, "present_times_ms", static_cast<size_t>(out.warmup_frames), out.present_ms);
+    numbers(&s, "pipeline_times_ms", static_cast<size_t>(out.warmup_frames), out.pipeline_ms);
+    if (const Value* causes = s.find("stutter_causes"); causes && causes->type == Value::Type::Object) {
+        out.stutters_pipeline = static_cast<int>(number(causes, "pipelines"));
+        out.stutters_game = static_cast<int>(number(causes, "game"));
+        out.stutters_present = static_cast<int>(number(causes, "present"));
+        out.stutters_unknown = static_cast<int>(number(causes, "unknown"));
+    }
+    if (const Value* split = s.find("frame_split"); split && split->type == Value::Type::Object) {
+        out.pipelines_created = static_cast<int>(number(split, "pipelines_created", -1));
+        out.pipeline_ms_total = number(split, "pipeline_ms_total", -1);
+        out.game_ms_mean = number(split, "game_ms_mean", -1);
+        out.present_ms_mean = number(split, "present_ms_mean", -1);
+    }
+    if (const Value* list = s.find("stutter_list"); list && list->type == Value::Type::Array) {
+        for (const Value& v : list->array) {
+            Segment::Stutter st;
+            st.at_s = number(&v, "at_s");
+            st.ms = number(&v, "ms");
+            st.game_ms = number(&v, "game_ms", -1);
+            st.present_ms = number(&v, "present_ms", -1);
+            st.pipeline_ms = number(&v, "pipeline_ms");
+            st.pipelines = static_cast<int>(number(&v, "pipelines"));
+            st.cause = text(&v, "cause");
+            out.stutter_list.push_back(std::move(st));
+        }
+    }
+    const Value* pacing = s.find("pacing");
+    out.pacing_diff_ms = number(pacing, "mean_abs_diff_ms", -1);
+    out.share_over_1_5x = number(pacing, "share_over_1_5x", -1);
+    out.gpu_p99 = number(s.find("gpu_ms"), "p99", -1);
+    out.gpu_max = number(s.find("gpu_ms"), "max", -1);
+    out.vram_nonlocal_peak = number(vram, "nonlocal_peak", -1);
+    out.gpu_memory_mhz = number(sensors, "gpu_memory_mhz", -1);
+    out.uncap = text(&s, "uncap");
+    out.waited_uncap_s = number(&s, "waited_uncap_s");
     if (const Value* flags = s.find("flags"); flags && flags->type == Value::Type::Array) {
         for (const Value& f : flags->array) out.flags.push_back(f.string);
     }
@@ -87,6 +147,15 @@ bool parse_run(const std::string& input, Run& out, std::string& error) {
     out.driver = text(system, "driver");
     out.display = text(system, "display");
     out.os = text(system, "os");
+    out.cpu = text(system, "cpu");
+    out.cpu_threads = static_cast<int>(number(system, "cpu_threads"));
+    out.ram_gb = number(system, "ram_gb", -1);
+    out.vram_total_mb = number(system, "vram_total_mb", -1);
+    out.nams_version = text(system, "nams_version");
+    out.plugin_version = text(system, "plugin_version");
+    out.game_bin_sha256 = text(system, "game_bin_sha256");
+    out.nier_fsr_sha256 = text(system, "nier_fsr_sha256");
+    out.render_scale = number(member(root.find("settings"), "lodmod"), "render_scale", -1);
     const Value* fsr = member(root.find("settings"), "nier_fsr");
     out.fsr = boolean(fsr, "fsr");
     out.upscaler = text(fsr, "upscaler");
@@ -97,8 +166,12 @@ bool parse_run(const std::string& input, Run& out, std::string& error) {
     out.object_velocity = boolean(fsr, "object_velocity");
     for (const Value& scene : scenes->array) {
         const std::string id = text(&scene, "id");
+        const double load_s = number(&scene, "load_s", -1);
         if (const Value* segments = scene.find("segments"); segments && segments->type == Value::Type::Array) {
-            for (const Value& s : segments->array) out.segments.push_back(segment(s, id));
+            for (const Value& s : segments->array) {
+                out.segments.push_back(segment(s, id));
+                out.segments.back().load_s = load_s;
+            }
         }
     }
     const Value* aborted = root.find("aborted");

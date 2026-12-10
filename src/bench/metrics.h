@@ -26,6 +26,8 @@ namespace bench::metrics {
 void on_swap_chain(ID3D12CommandQueue* queue, IDXGISwapChain* chain);
 // Each game Present, before the real one (not for DXGI_PRESENT_TEST).
 void on_present();
+// Each game Present, after the real one returned (not for DXGI_PRESENT_TEST).
+void after_present();
 // Each ExecuteCommandLists on any queue, before the real one.
 void on_execute(ID3D12CommandQueue* queue);
 // Called at each Present with the frame time (game state signals, see game_state.h). Null: nobody.
@@ -47,6 +49,8 @@ using SegmentSink = std::function<void(SegmentDone&&)>;  // called on the writer
 // False if a segment is already running.
 bool start_segment(const Command& command, SegmentSink sink);
 bool segment_running();
+// The last reading of the sampler thread: sensors and video memory (MB), < 0 before the first one.
+void live_sensors(double& gpu_temp_c, double& gpu_mhz, double& video_mb, double& cpu_percent);
 void abort_segment(const std::string& code, const std::string& message);
 // Writes results/<run_id>.json (suffix _2... if it exists) and one history line per segment. Any thread.
 bool write_run(const RunResult& run, std::string& relative_path);

@@ -1,0 +1,13 @@
+# Act of the show (SPEC_BENCH.md § 7): reached by a jump, no save.
+id = "eve"
+title = "Eve"
+card = "Boss fight: debris and particles (varies between runs)"
+place = "200 200_10_AB_Ruined_City_EveBattle"
+settle_s = 2
+
+[[steps]]
+kind = "segment"
+name = "fight"
+duration_s = 30
+warmup_s = 4
+camera = "fight:boss"

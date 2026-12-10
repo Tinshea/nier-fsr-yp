@@ -58,12 +58,12 @@ int test_stats() {
     CHECK(s.stutters == 0);
     CHECK(s.flags.size() == 1 && s.flags[0] == "no_gpu_time");
 
-    // Shader compilation suspected in the measured part; too short.
+    // A very long frame in the measured part; too short.
     bench::SegmentData spike;
     spike.warmup_s = 0;
     spike.frame_ms = {10, 10, 150, 10};
     s = bench::compute(spike);
-    CHECK(s.flags.front() == "shader_compilation_suspected");
+    CHECK(s.flags.front() == "long_frame");
     bench::SegmentData empty;
     CHECK(bench::compute(empty).flags.front() == "too_short");
 
@@ -78,6 +78,26 @@ int test_stats() {
     CHECK(near(s.fps_displayed, 200.0, 1e-9) && near(s.fps_mean, 100.0, 1e-9));
     CHECK(near(s.vram_local_peak_mb, 7400) && near(s.vram_local_mean_mb, 7200));
     CHECK(s.vram_nonlocal_peak_mb < 0);
+
+    // Causes of stutters: pipelines created, the game's work, the wait inside Present; old files: unknown.
+    bench::SegmentData causes;
+    causes.warmup_s = 0;
+    causes.frame_ms.assign(100, 10.0);
+    causes.game_ms.assign(100, 6.0);
+    causes.present_ms.assign(100, 4.0);
+    causes.pipeline_ms.assign(100, 0.0);
+    causes.pipelines.assign(100, 0);
+    causes.frame_ms[10] = 60, causes.game_ms[10] = 56, causes.pipeline_ms[10] = 40, causes.pipelines[10] = 3;
+    causes.frame_ms[20] = 50, causes.game_ms[20] = 46;
+    causes.frame_ms[30] = 40, causes.present_ms[30] = 34;
+    s = bench::compute(causes);
+    CHECK(s.stutters == 3);
+    CHECK(s.stutters_pipeline == 1 && s.stutters_game == 1 && s.stutters_present == 1 && s.stutters_unknown == 0);
+    CHECK(s.pipelines_created == 3 && near(s.pipeline_ms_total, 40));
+    CHECK(s.stutter_list.size() == 3 && near(s.stutter_list[0].at_s, 0.1) && s.stutter_list[1].cause == std::string("game"));
+    causes.game_ms.clear();
+    s = bench::compute(causes);
+    CHECK(s.stutters_unknown == 3);
 
     // Distribution: sample standard deviation.
     const auto d = bench::distribution({2, 4, 4, 4, 5, 5, 7, 9});

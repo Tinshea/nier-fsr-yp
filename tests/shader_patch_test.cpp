@@ -56,6 +56,25 @@ int main(int argc, char** argv) {
     CHECK(listing.find("mul r") != std::string::npos && listing.find("v1.xyxx, l(0.500000, 0.500000") != std::string::npos);
     CHECK(listing.find("dcl_temps") != std::string::npos);
 
+    // La taille lue par resinfo est réduite.
+    constexpr char kSized[] =
+        "Texture2D<float> z : register(t13);\n"
+        "float4 main(float4 p : SV_Position) : SV_Target {\n"
+        "  float2 size; z.GetDimensions(size.x, size.y);\n"
+        "  return z.Load(int3(size * p.xy / 512, 0));\n"
+        "}\n";
+    ComPtr<ID3DBlob> sized, sized_text;
+    CHECK(SUCCEEDED(D3DCompile(kSized, sizeof(kSized) - 1, nullptr, nullptr, nullptr, "main", "ps_5_0", 0, 0, &sized,
+                               &errors)));
+    std::vector<uint8_t> shrunk;
+    CHECK(patch::scale_size_query(sized->GetBufferPointer(), sized->GetBufferSize(), 0.5f, shrunk));
+    patch::container_checksum(shrunk.data(), shrunk.size(), sum);
+    CHECK(std::memcmp(sum, shrunk.data() + 4, 16) == 0);
+    CHECK(SUCCEEDED(D3DDisassemble(shrunk.data(), shrunk.size(), 0, nullptr, &sized_text)));
+    CHECK(std::string(static_cast<const char*>(sized_text->GetBufferPointer())).find("l(0.500000, 0.500000, 0") !=
+          std::string::npos);
+    CHECK(!patch::scale_size_query(original, code->GetBufferSize(), 0.5f, shrunk));  // no resinfo here
+
     // Les nouveaux octets sont acceptés par Direct3D 12 comme pixel shader.
     ComPtr<ID3D12Device> device;
     CHECK(SUCCEEDED(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device))));
@@ -129,6 +148,31 @@ int main(int argc, char** argv) {
         std::ofstream(std::string(argv[1]) + ".vel", std::ios::binary).write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size()));
         CHECK(!patch::signed_object_velocity(out.data(), out.size(), out));  // déjà retouché : plus rien à faire
         std::printf("vitesse des objets : retouchée, %zu octets\n", source.size());
+    }
+    // Optionnel : les deux passes de brouillard de la ville inondée (chemin, puis « brouillard »), écrites en .fog.
+    if (argc == 3 && std::string(argv[2]) == "brouillard") {
+        std::ifstream game(argv[1], std::ios::binary);
+        const std::string source((std::istreambuf_iterator<char>(game)), std::istreambuf_iterator<char>());
+        const uint64_t print = patch::fingerprint(source.data(), source.size());
+        CHECK(print == 0xe3b458cb91dbbcb6ull || print == 0xa90eb2374a204276ull);
+        if (print == 0xe3b458cb91dbbcb6ull) {
+            CHECK(patch::scale_input_uv(source.data(), source.size(), 0.5f, {0, 2, 10}, out, &changed));
+            CHECK(changed == 1);  // only the picture under the fog
+        } else {
+            CHECK(patch::scale_size_query(source.data(), source.size(), 0.5f, out));
+        }
+        std::ofstream(std::string(argv[1]) + ".fog", std::ios::binary).write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size()));
+        std::printf("brouillard : retouche faite, %zu octets\n", out.size());
+    }
+    // Optionnel : la brume éclairée de la Cité engloutie (chemin, puis « brume »), écrite en .mist pour relecture.
+    if (argc == 3 && std::string(argv[2]) == "brume") {
+        std::ifstream game(argv[1], std::ios::binary);
+        const std::string source((std::istreambuf_iterator<char>(game)), std::istreambuf_iterator<char>());
+        CHECK(patch::fingerprint(source.data(), source.size()) == 0x9de3139f2f3c4f15ull);
+        CHECK(!patch::scale_mul_result(source.data(), source.size(), 19, 0.5f, out));  // pas une multiplication utile
+        CHECK(patch::scale_mul_result(source.data(), source.size(), 20, 0.5f, out));
+        std::ofstream(std::string(argv[1]) + ".mist", std::ios::binary).write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size()));
+        std::printf("brume : retouche faite, %zu octets\n", out.size());
     }
     // Optionnel : la vitesse de la caméra et le flou de mouvement du jeu (chemin, puis « camera » ou « flou »).
     if (argc == 3 && (std::string(argv[2]) == "camera" || std::string(argv[2]) == "flou")) {

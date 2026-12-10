@@ -1,0 +1,13 @@
+# Act of the show (SPEC_BENCH.md § 7): reached by a jump, no save.
+id = "desert_camp"
+title = "Desert camp"
+card = "Calm scene: the baseline"
+place = "100 50_AB_Desert_temple"
+settle_s = 2
+
+[[steps]]
+kind = "segment"
+name = "view"
+duration_s = 15
+warmup_s = 4
+camera = "walk"

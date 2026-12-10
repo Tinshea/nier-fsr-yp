@@ -5,6 +5,7 @@
 #include "bench/game_jump.h"
 #include "bench/metrics.h"
 #include "bench/overlay.h"
+#include "bench/stall_sampler.h"
 #endif
 
 #include <windows.h>
@@ -17,6 +18,7 @@
 #include <atomic>
 
 #include "capture/frame_graph.h"
+#include "capture/resource_clock.h"
 #include "diag/bench.h"
 #include "diag/log.h"
 #include "fsr/blur_force.h"
@@ -24,6 +26,7 @@
 #include "fsr/mip_bias.h"
 #include "fsr/region.h"
 #include "menu/menu.h"
+#include "hooks/memory_pool.h"
 #include "hooks/patch.h"
 #include "hooks/slots.h"
 #include "present/proxy.h"
@@ -42,6 +45,7 @@ using SetNameFn = HRESULT(STDMETHODCALLTYPE*)(ID3D12Object*, LPCWSTR);
 using CreateCommittedFn = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, const D3D12_HEAP_PROPERTIES*, D3D12_HEAP_FLAGS,
                                                       const D3D12_RESOURCE_DESC*, D3D12_RESOURCE_STATES,
                                                       const D3D12_CLEAR_VALUE*, REFIID, void**);
+using CreateHeapFn = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, const D3D12_HEAP_DESC*, REFIID, void**);
 using CreatePlacedFn = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, ID3D12Heap*, UINT64, const D3D12_RESOURCE_DESC*,
                                                    D3D12_RESOURCE_STATES, const D3D12_CLEAR_VALUE*, REFIID, void**);
 using CreateSwapChainFn = HRESULT(STDMETHODCALLTYPE*)(IDXGIFactory*, IUnknown*, DXGI_SWAP_CHAIN_DESC*,
@@ -95,12 +99,52 @@ void record_resource(const char* kind, const D3D12_RESOURCE_DESC* desc, void** r
     }
 }
 
+// Essai (nier_fsr_notzero.flag) : la mémoire neuve n'est pas remplie de zéros. Si Direct3D refuse le drapeau, on
+// refait l'appel sans lui et on n'essaie plus.
+std::atomic<bool> g_not_zeroed_refused{false};
+
+bool want_not_zeroed() {
+    return capture::resource_clock::not_zeroed.load(std::memory_order_relaxed) &&
+           !g_not_zeroed_refused.load(std::memory_order_relaxed);
+}
+
+void refuse_not_zeroed(HRESULT result) {
+    if (!g_not_zeroed_refused.exchange(true)) {
+        diag::log("mémoire sans remplissage de zéros refusée (0x%08X) : appels d'origine", static_cast<unsigned>(result));
+    }
+}
+
+uint64_t elapsed_since(const LARGE_INTEGER& before) {
+    LARGE_INTEGER after;
+    QueryPerformanceCounter(&after);
+    return static_cast<uint64_t>(after.QuadPart - before.QuadPart);
+}
+
 HRESULT STDMETHODCALLTYPE create_committed_hook(ID3D12Device* device, const D3D12_HEAP_PROPERTIES* heap,
                                                 D3D12_HEAP_FLAGS heap_flags, const D3D12_RESOURCE_DESC* desc,
                                                 D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE* clear,
                                                 REFIID riid, void** resource) {
-    const HRESULT result = original_of<CreateCommittedFn>(device, slot::kDeviceCreateCommittedResource)(
-        device, heap, heap_flags, desc, state, clear, riid, resource);
+    const auto original = original_of<CreateCommittedFn>(device, slot::kDeviceCreateCommittedResource);
+    // Réserve de mémoire (nier_fsr_pool.flag) : la ressource est placée dans un bloc déjà réservé, comptée par le
+    // hook de CreatePlacedResource.
+    HRESULT pooled = E_FAIL;
+    if (hooks::memory_pool::try_place(device, heap, heap_flags, desc, state, clear, riid, resource, pooled)) {
+        return pooled;
+    }
+    LARGE_INTEGER before;
+    QueryPerformanceCounter(&before);
+    HRESULT result = E_FAIL;
+    if (want_not_zeroed()) {
+        result = original(device, heap, heap_flags | D3D12_HEAP_FLAG_CREATE_NOT_ZEROED, desc, state, clear, riid,
+                          resource);
+        if (result == E_INVALIDARG) {
+            refuse_not_zeroed(result);
+            result = original(device, heap, heap_flags, desc, state, clear, riid, resource);
+        }
+    } else {
+        result = original(device, heap, heap_flags, desc, state, clear, riid, resource);
+    }
+    capture::resource_clock::add(capture::resource_clock::committed, elapsed_since(before));
     if (SUCCEEDED(result)) {
         record_resource("committed", desc, resource);
     }
@@ -110,12 +154,70 @@ HRESULT STDMETHODCALLTYPE create_committed_hook(ID3D12Device* device, const D3D1
 HRESULT STDMETHODCALLTYPE create_placed_hook(ID3D12Device* device, ID3D12Heap* heap, UINT64 offset,
                                              const D3D12_RESOURCE_DESC* desc, D3D12_RESOURCE_STATES state,
                                              const D3D12_CLEAR_VALUE* clear, REFIID riid, void** resource) {
+    LARGE_INTEGER before;
+    QueryPerformanceCounter(&before);
     const HRESULT result = original_of<CreatePlacedFn>(device, slot::kDeviceCreatePlacedResource)(
         device, heap, offset, desc, state, clear, riid, resource);
+    capture::resource_clock::add(capture::resource_clock::placed, elapsed_since(before));
     if (SUCCEEDED(result)) {
         record_resource("placed", desc, resource);
     }
     return result;
+}
+
+HRESULT STDMETHODCALLTYPE create_heap_hook(ID3D12Device* device, const D3D12_HEAP_DESC* desc, REFIID riid,
+                                           void** heap) {
+    const auto original = original_of<CreateHeapFn>(device, slot::kDeviceCreateHeap);
+    LARGE_INTEGER before;
+    QueryPerformanceCounter(&before);
+    HRESULT result = E_FAIL;
+    if (desc && want_not_zeroed()) {
+        D3D12_HEAP_DESC changed = *desc;
+        changed.Flags |= D3D12_HEAP_FLAG_CREATE_NOT_ZEROED;
+        result = original(device, &changed, riid, heap);
+        if (result == E_INVALIDARG) {
+            refuse_not_zeroed(result);
+            result = original(device, desc, riid, heap);
+        }
+    } else {
+        result = original(device, desc, riid, heap);
+    }
+    capture::resource_clock::add(capture::resource_clock::heaps, elapsed_since(before), desc ? desc->SizeInBytes : 0);
+    return result;
+}
+
+// Toutes les 1500 images : ce que le jeu a créé comme mémoire graphique, et le temps passé.
+void report_resources() {
+    static unsigned frames = 0;
+    static diag::Flag flag{L"nier_fsr_notzero.flag"};
+    capture::resource_clock::not_zeroed.store(flag.read(), std::memory_order_relaxed);
+    hooks::memory_pool::update_flag();
+    if (++frames < 1500) {
+        return;
+    }
+    frames = 0;
+    static uint64_t last[3][3] = {};
+    capture::resource_clock::Kind* kinds[3] = {&capture::resource_clock::committed, &capture::resource_clock::placed,
+                                               &capture::resource_clock::heaps};
+    LARGE_INTEGER frequency;
+    QueryPerformanceFrequency(&frequency);
+    double values[3][3];
+    for (int i = 0; i < 3; ++i) {
+        const uint64_t now[3] = {kinds[i]->created.load(), kinds[i]->ticks.load(), kinds[i]->bytes.load()};
+        values[i][0] = static_cast<double>(now[0] - last[i][0]);
+        values[i][1] = static_cast<double>(now[1] - last[i][1]) * 1000.0 / static_cast<double>(frequency.QuadPart);
+        values[i][2] = static_cast<double>(now[2] - last[i][2]) / (1024.0 * 1024.0);
+        for (int j = 0; j < 3; ++j) last[i][j] = now[j];
+    }
+    diag::log("mémoire graphique sur 1500 images : %.0f ressources propres (%.1f ms), %.0f placées (%.1f ms), "
+              "%.0f tas (%.1f ms, %.0f Mo)%s",
+              values[0][0], values[0][1], values[1][0], values[1][1], values[2][0], values[2][1], values[2][2],
+              capture::resource_clock::not_zeroed.load() ? ", sans remplissage de zéros" : "");
+    if (hooks::memory_pool::enabled()) {
+        const auto pool = hooks::memory_pool::stats();
+        diag::log("réserve de mémoire : %llu ressources placées en tout, %llu blocs, %.0f Mo réservés, %.0f Mo occupés",
+                  pool.placed, pool.heaps, pool.reserved_mb, pool.used_mb);
+    }
 }
 
 HRESULT WINAPI create_device_hook(IUnknown* adapter, D3D_FEATURE_LEVEL level, REFIID riid, void** device) {
@@ -126,6 +228,7 @@ HRESULT WINAPI create_device_hook(IUnknown* adapter, D3D_FEATURE_LEVEL level, RE
         capture::on_device(static_cast<ID3D12Device*>(*device));
         patch_vtable(*device, slot::kDeviceCreateCommittedResource, reinterpret_cast<void*>(&create_committed_hook));
         patch_vtable(*device, slot::kDeviceCreatePlacedResource, reinterpret_cast<void*>(&create_placed_hook));
+        patch_vtable(*device, slot::kDeviceCreateHeap, reinterpret_cast<void*>(&create_heap_hook));
         mip_bias::install(static_cast<ID3D12Device*>(*device));
     }
     return result;
@@ -167,6 +270,7 @@ void measure_hitch() {
 
 void count_frame(IDXGISwapChain* chain) {
     measure_hitch();
+    report_resources();
     const unsigned long long frame = ++g_frames;
     const ULONGLONG now = GetTickCount64();
     if (frame == 1) {
@@ -224,7 +328,14 @@ HRESULT STDMETHODCALLTYPE present_hook(IDXGISwapChain* chain, UINT interval, UIN
 #endif
     }
     const diag::watch::Scope scope("Present d'origine");
-    return original_of<PresentFn>(chain, slot::kSwapChainPresent)(chain, interval, flags);
+    const HRESULT result = original_of<PresentFn>(chain, slot::kSwapChainPresent)(chain, interval, flags);
+#if NIER_FSR_BENCH
+    if ((flags & DXGI_PRESENT_TEST) == 0) {
+        bench::metrics::after_present();
+        bench::stall_sampler::after_present();
+    }
+#endif
+    return result;
 }
 
 HRESULT STDMETHODCALLTYPE present1_hook(IDXGISwapChain1* chain, UINT interval, UINT flags,
@@ -244,7 +355,14 @@ HRESULT STDMETHODCALLTYPE present1_hook(IDXGISwapChain1* chain, UINT interval, U
 #endif
     }
     const diag::watch::Scope scope("Present1 d'origine");
-    return original_of<Present1Fn>(chain, slot::kSwapChainPresent1)(chain, interval, flags, parameters);
+    const HRESULT result = original_of<Present1Fn>(chain, slot::kSwapChainPresent1)(chain, interval, flags, parameters);
+#if NIER_FSR_BENCH
+    if ((flags & DXGI_PRESENT_TEST) == 0) {
+        bench::metrics::after_present();
+        bench::stall_sampler::after_present();
+    }
+#endif
+    return result;
 }
 
 // En D3D12, le "device" passé à la création d'une swap chain est la command queue.

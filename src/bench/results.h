@@ -26,6 +26,7 @@ struct Command {
     double warmup_s = 10;
     bool wait_uncapped = true;  // wait for the end of the post-load 60 FPS cap first (§ 8.3)
     double uncap_timeout_s = 240;
+    bool record = false;        // Run: the player plays each act and is recorded (tape.h); no results are written
 };
 
 // False: `code` is a stop code (E_CONFIG_KEY for an unknown key or a bad value) and `message` explains.
@@ -35,6 +36,15 @@ bool parse_command(const std::string& text, Command& out, std::string& code, std
 
 struct SystemInfo {
     std::string gpu, driver, display, game_bin_sha256, nier_fsr_sha256, nams_version, plugin_version, os;
+    std::string cpu;
+    unsigned cpu_threads = 0;
+    double ram_gb = -1, vram_total_mb = -1;
+};
+
+// One reading a second during a segment. < 0: not reported.
+struct SensorSeries {
+    std::vector<double> gpu_temp_c, gpu_core_mhz, gpu_memory_mhz, gpu_power_percent, cpu_percent, vram_mb;
+    std::vector<double> io_read_mb;  // read from files by the game during each second
 };
 
 struct Settings {
@@ -60,17 +70,23 @@ struct SegmentResult {
     SegmentStats stats;
     std::vector<double> frame_ms;  // series for graphs, warm-up included
     std::vector<double> gpu_ms;
+    std::vector<double> game_ms, present_ms, pipeline_ms;  // per frame, see stats.h
+    std::vector<unsigned> pipelines;
     unsigned warmup_frames = 0;
     std::string uncap;              // "detected", "timeout", "not_waited"
     double waited_uncap_s = 0;
     std::vector<ThreadCpu> threads;  // busiest first
+    // Sensors over the segment (mean; temperature: highest). < 0: not reported.
+    double gpu_temp_c = -1, gpu_core_mhz = -1, gpu_memory_mhz = -1, gpu_power_percent = -1, cpu_percent = -1;
     std::string fps_displayed_source = "generation_requests";
+    SensorSeries sensor_series;
 };
 
 struct SceneResult {
     std::string id;
     double spawn_error_m = -1;  // < 0: not checked
     std::vector<SegmentResult> segments;
+    double load_s = -1;         // time to load the place; < 0: not loaded by a jump
 };
 
 struct RunResult {
