@@ -36,6 +36,8 @@ bool start_stroll();
 void start_record(const std::string& scene);
 // `orbit`: instead of the recorded camera, one turning around 2B (the fights).
 bool start_replay(const std::string& scene, bool orbit);
+// Reads and parses the recording of `scene` ahead (when the run starts), so that start_replay does no file work.
+void preload_replay(const std::string& scene);
 // Plays the flight unit (tape.h) until stop_act().
 void start_flight();
 void stop_act();     // the fight, stroll, replay or recording; a recording is written

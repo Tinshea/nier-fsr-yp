@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <fstream>
 #include <memory>
 #include <sstream>
@@ -617,12 +618,38 @@ void start_flight() {
     diag::log("bench: the flight unit is played");
 }
 
-bool start_replay(const std::string& scene, bool orbit) {
+// Recordings read and parsed before the run (preload_replay): reading one when its act starts held the Present
+// thread up to 75 ms inside the measured segment (b4_s38, stall sampler).
+std::map<std::string, Tape> g_tapes;
+
+bool read_tape(const std::string& scene, Tape& tape) {
     std::ifstream file(tape_path(scene), std::ios::binary);
+    if (!file) {
+        return false;
+    }
     std::stringstream text;
     text << file.rdbuf();
+    return parse_tape(text.str(), tape);
+}
+
+void preload_replay(const std::string& scene) {
     Tape tape;
-    if (!parse_tape(text.str(), tape) || !player_bot::available() ||
+    if (read_tape(scene, tape)) {
+        g_tapes[scene] = std::move(tape);
+    } else {
+        g_tapes.erase(scene);
+    }
+}
+
+bool start_replay(const std::string& scene, bool orbit) {
+    Tape tape;
+    const auto cached = g_tapes.find(scene);
+    if (cached != g_tapes.end()) {
+        tape = cached->second;
+    } else if (!read_tape(scene, tape)) {
+        return false;
+    }
+    if (!player_bot::available() ||
         !game_camera::play(orbit ? fight_orbit(tape.duration()) : camera_of(tape))) {
         return false;
     }

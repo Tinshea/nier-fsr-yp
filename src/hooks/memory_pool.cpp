@@ -174,13 +174,33 @@ void update_flag() {
 
 bool enabled() { return g_enabled.load(std::memory_order_relaxed); }
 
+// What the pool lets through while on, for the log: created as usual by the game.
+std::atomic<unsigned long long> g_skipped_kind{0}, g_skipped_large{0};
+
+void note_skipped(const D3D12_RESOURCE_DESC* desc, UINT64 size, const char* reason) {
+    static std::atomic<unsigned> logged{0};
+    if (!desc || logged.fetch_add(1) >= 40) return;
+    diag::log("réserve de mémoire : laissée au jeu (%s) : dim %d, %llux%u, format %d, drapeaux 0x%X, %.1f Mo", reason,
+              static_cast<int>(desc->Dimension), desc->Width, desc->Height, static_cast<int>(desc->Format),
+              static_cast<unsigned>(desc->Flags), static_cast<double>(size) / kMB);
+}
+
 bool try_place(ID3D12Device* device, const D3D12_HEAP_PROPERTIES* heap, D3D12_HEAP_FLAGS heap_flags,
                const D3D12_RESOURCE_DESC* desc, D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE* clear,
                REFIID riid, void** resource, HRESULT& result) {
     int type = 0, kind = 0;
-    if (!enabled() || !eligible(heap, heap_flags, desc, resource, type, kind)) return false;
+    if (!enabled()) return false;
+    if (!eligible(heap, heap_flags, desc, resource, type, kind)) {
+        ++g_skipped_kind;
+        note_skipped(desc, 0, "genre");
+        return false;
+    }
     const D3D12_RESOURCE_ALLOCATION_INFO info = device->GetResourceAllocationInfo(0, 1, desc);
-    if (info.SizeInBytes == UINT64_MAX || info.SizeInBytes == 0 || info.SizeInBytes > kLargest) return false;
+    if (info.SizeInBytes == UINT64_MAX || info.SizeInBytes == 0 || info.SizeInBytes > kLargest) {
+        ++g_skipped_large;
+        note_skipped(desc, info.SizeInBytes, "taille");
+        return false;
+    }
 
     auto allocation = std::make_unique<Allocation>();
     {
@@ -237,6 +257,8 @@ Stats stats() {
     s.placed = g_placed.load();
     s.heaps = g_heaps.load();
     s.used_mb = static_cast<double>(g_used.load()) / kMB;
+    s.skipped_kind = g_skipped_kind.load();
+    s.skipped_large = g_skipped_large.load();
     const std::lock_guard lock(g_mutex);
     for (auto& row : g_pools) {
         for (Pool& p : row) s.reserved_mb += static_cast<double>(p.reserved) / kMB;

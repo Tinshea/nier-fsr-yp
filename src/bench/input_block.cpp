@@ -15,6 +15,7 @@ namespace {
 
 std::atomic<bool> g_blocked{false};
 std::atomic<bool> g_swallow{false};
+std::atomic<bool> g_guard{false};  // a run: the player's pad never reaches the game
 std::atomic<unsigned long long> g_fed{0};  // 0: nothing; bit 63 marks a fed state
 std::atomic<int> g_wheel{0};
 bool g_installed = false;
@@ -46,7 +47,7 @@ DWORD WINAPI xinput_get_state_hook(DWORD user, XINPUT_STATE* state) {
         state->Gamepad.sThumbLY = static_cast<SHORT>(static_cast<WORD>(fed >> 40));
         return ERROR_SUCCESS;
     }
-    if (g_blocked && result == ERROR_SUCCESS && state) {
+    if ((g_blocked || g_guard) && result == ERROR_SUCCESS && state) {
         state->Gamepad = {};  // still connected, nothing pressed
     } else if (g_swallow && result == ERROR_SUCCESS && state) {
         state->Gamepad.wButtons &= static_cast<WORD>(~XINPUT_GAMEPAD_A);
@@ -166,6 +167,13 @@ void feed(bool on, WORD buttons, BYTE right_trigger, SHORT stick_x, SHORT stick_
                 : (1ull << 63) | buttons | static_cast<unsigned long long>(right_trigger) << 16 |
                       static_cast<unsigned long long>(static_cast<WORD>(stick_x)) << 24 |
                       static_cast<unsigned long long>(static_cast<WORD>(stick_y)) << 40;
+}
+
+void guard(bool on) {
+    if (on && !g_installed) {
+        install();
+    }
+    g_guard = on;
 }
 
 void swallow_confirm(bool on) {

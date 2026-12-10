@@ -10,6 +10,9 @@
 
 namespace capture::passtime {
 
+// Appelé à chaque Reset d'une command list : ses horodatages suivants forment un autre enregistrement.
+void on_reset(const void* list);
+
 // Pose un horodatage dans `list`. Sans effet au-delà de la capacité (4096 par image).
 void mark(ID3D12GraphicsCommandList* list, const std::string& label);
 

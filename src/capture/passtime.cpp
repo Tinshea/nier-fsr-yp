@@ -19,7 +19,10 @@ std::mutex g_mutex;
 ID3D12QueryHeap* g_heap = nullptr;
 ID3D12Resource* g_readback = nullptr;
 std::vector<std::string> g_labels;  // indice d'horodatage -> étiquette
-std::vector<const void*> g_owner;   // indice d'horodatage -> command list
+// Indice d'horodatage -> enregistrement : la command list et son nombre de Reset. Une même liste peut être
+// enregistrée et exécutée plusieurs fois dans l'image (b4_s38 : segments de 38 à 91 ms entre deux de ses usages).
+std::vector<std::pair<const void*, unsigned>> g_owner;
+std::map<const void*, unsigned> g_resets;
 
 template <typename T>
 void release(T*& object) {
@@ -56,6 +59,13 @@ bool create(ID3D12Device* device) {
 
 }  // namespace
 
+void on_reset(const void* list) {
+    const std::lock_guard lock(g_mutex);
+    if (!g_labels.empty() || !g_resets.empty()) {
+        ++g_resets[list];
+    }
+}
+
 void mark(ID3D12GraphicsCommandList* list, const std::string& label) {
     const std::lock_guard lock(g_mutex);
     if (g_labels.size() >= kCapacity) {
@@ -75,7 +85,7 @@ void mark(ID3D12GraphicsCommandList* list, const std::string& label) {
     // L'horodatage et son étiquette sont posés sous le même verrou : l'ordre d'enregistrement est celui des indices.
     list->EndQuery(g_heap, D3D12_QUERY_TYPE_TIMESTAMP, static_cast<UINT>(g_labels.size()));
     g_labels.push_back(label);
-    g_owner.push_back(list);
+    g_owner.emplace_back(list, g_resets[list]);
 }
 
 void finish(ID3D12Device* device, ID3D12CommandQueue* queue, const std::wstring& directory, int index) {
@@ -83,8 +93,9 @@ void finish(ID3D12Device* device, ID3D12CommandQueue* queue, const std::wstring&
     const UINT count = static_cast<UINT>(g_labels.size());
     std::vector<std::string> labels;
     labels.swap(g_labels);
-    std::vector<const void*> owners;
+    std::vector<std::pair<const void*, unsigned>> owners;
     owners.swap(g_owner);
+    g_resets.clear();
     if (count == 0 || !g_heap || !g_readback || !device || !queue) {
         return;
     }

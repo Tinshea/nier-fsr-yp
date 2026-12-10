@@ -414,6 +414,9 @@ bool prepare(Run& r, std::string& code, std::string& message) {
             message = "scenes\\" + id + ".toml: " + error;
             return false;
         }
+        if (!r.command.record) {
+            game_jump::preload_replay(id);
+        }
         if (!r.scenes.empty() && r.scenes.front().place.empty() != scene.place.empty()) {
             code = "E_SCENE_FILE";
             message = "a preset cannot mix places and saves";

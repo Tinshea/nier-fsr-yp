@@ -215,8 +215,9 @@ void report_resources() {
               capture::resource_clock::not_zeroed.load() ? ", sans remplissage de zéros" : "");
     if (hooks::memory_pool::enabled()) {
         const auto pool = hooks::memory_pool::stats();
-        diag::log("réserve de mémoire : %llu ressources placées en tout, %llu blocs, %.0f Mo réservés, %.0f Mo occupés",
-                  pool.placed, pool.heaps, pool.reserved_mb, pool.used_mb);
+        diag::log("réserve de mémoire : %llu ressources placées en tout, %llu blocs, %.0f Mo réservés, %.0f Mo occupés, "
+                  "laissées au jeu %llu (genre) et %llu (taille)",
+                  pool.placed, pool.heaps, pool.reserved_mb, pool.used_mb, pool.skipped_kind, pool.skipped_large);
     }
 }
 

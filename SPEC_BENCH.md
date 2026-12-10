@@ -308,10 +308,12 @@ Starting the in-game benchmark loads another save, so the player loses anything 
 
 ### 6.4 Player input
 
-- During a run, the plugin watches for real player input on keyboard, mouse and gamepad. Its own injected input
-  carries a marker (`dwExtraInfo`), so it is not mistaken for the player's.
-- On real input, the run stops cleanly (`E_USER_INPUT`) and the results screen shows which scene was interrupted.
-  This is how the player aborts a run, as in real games; **Esc** shows "Abort benchmark? Yes / No".
+- During a run the player cannot interfere (user request, 2026-12-10): while the game is in front, every physical
+  key and mouse event is swallowed by the plugin's low-level hooks (it reaches neither the game nor another window),
+  and the game's gamepad reads return the fed state or a pad at rest. The plugin's own injected input carries a
+  marker (`dwExtraInfo`) and goes through.
+- Only **Esc**, or **Start held** for 0.7 s on a gamepad, stops the run cleanly (`E_USER_INPUT`); the results screen
+  shows which scene was interrupted. Ctrl+Alt+Del is never caught, and Windows skips a hook that stops answering.
 - In lab mode, `gamectl.py` keeps its foreground check.
 
 ---

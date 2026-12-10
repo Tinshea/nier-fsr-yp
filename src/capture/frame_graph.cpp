@@ -343,6 +343,9 @@ HRESULT STDMETHODCALLTYPE reset_hook(ID3D12GraphicsCommandList* self, ID3D12Comm
                                      ID3D12PipelineState* state) {
     if (recording()) {
         with_list(self, [](ListLog& list) { list = ListLog{}; });
+        if (g_passtime_on.load()) {
+            passtime::on_reset(self);
+        }
     }
     jitter::on_reset(self);
     region::on_reset(self);

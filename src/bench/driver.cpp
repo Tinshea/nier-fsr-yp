@@ -10,6 +10,7 @@
 #include <set>
 #include <thread>
 
+#include "bench/input_block.h"
 #include "diag/log.h"
 
 namespace bench::driver {
@@ -209,53 +210,34 @@ void action_thread() {
     g_playing = false;
 }
 
+// During a run the player's keyboard and mouse are kept from the game (SPEC_BENCH.md § 6.4): while the game is in
+// front, every physical key and mouse event is swallowed here, so it reaches neither the game nor any other window.
+// Only Esc acts: it stops the run. Injected input (ours with the marker, or other software's) goes through.
+// Ctrl+Alt+Del cannot be caught, and Windows skips a hook that stops answering, so the machine is never locked.
+bool physical(ULONG_PTR extra, bool injected) { return extra != kMarker && !injected; }
+
 LRESULT CALLBACK keyboard_hook(int code, WPARAM wparam, LPARAM lparam) {
     if (code == HC_ACTION) {
         const auto* k = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lparam);
-        // Physical keys only: ours carry the marker, other software's (and ours) carry the injected flag.
-        if (k->dwExtraInfo != kMarker && !(k->flags & LLKHF_INJECTED)) {
-            if ((wparam == WM_KEYDOWN || wparam == WM_SYSKEYDOWN) &&
-                (!g_player_plays.load() || k->vkCode == VK_ESCAPE)) {
-                note_user_input("keyboard");
+        if (physical(k->dwExtraInfo, (k->flags & LLKHF_INJECTED) != 0)) {
+            const bool down = wparam == WM_KEYDOWN || wparam == WM_SYSKEYDOWN;
+            if (down && k->vkCode == VK_ESCAPE) {
+                note_user_input("Esc");
             }
-            // "Esc: abort" stops the run only: the game must not also open its pause menu.
-            if (k->vkCode == VK_ESCAPE) {
-                const HWND front = GetForegroundWindow();
-                DWORD process = 0;
-                GetWindowThreadProcessId(front, &process);
-                if (process == GetCurrentProcessId()) {
-                    return 1;
-                }
+            // The game must not see Esc either (its pause menu), nor any other key while it is in front.
+            if (game_in_front() && (!g_player_plays.load() || k->vkCode == VK_ESCAPE)) {
+                return 1;
             }
         }
     }
     return CallNextHookEx(nullptr, code, wparam, lparam);
 }
 
-// A nudge of the desk must not stop a run of several minutes: the player's mouse counts once it has travelled
-// kNudgePixels within a second. Buttons and wheel count at once. Hook thread only.
-constexpr long kNudgePixels = 60;
-bool moved_for_good(const MSLLHOOKSTRUCT& m) {
-    static long travelled = 0;
-    static DWORD since = 0;
-    POINT before{};
-    if (!GetCursorPos(&before)) {
-        return true;
-    }
-    if (m.time - since > 1000) {
-        since = m.time;
-        travelled = 0;
-    }
-    travelled += std::labs(m.pt.x - before.x) + std::labs(m.pt.y - before.y);
-    return travelled > kNudgePixels;
-}
-
 LRESULT CALLBACK mouse_hook(int code, WPARAM wparam, LPARAM lparam) {
     if (code == HC_ACTION) {
         const auto* m = reinterpret_cast<const MSLLHOOKSTRUCT*>(lparam);
-        if (!g_player_plays.load() && m->dwExtraInfo != kMarker && !(m->flags & LLMHF_INJECTED) &&
-            (wparam != WM_MOUSEMOVE || moved_for_good(*m))) {
-            note_user_input(wparam == WM_MOUSEMOVE ? "mouse move" : "mouse button or wheel");
+        if (physical(m->dwExtraInfo, (m->flags & LLMHF_INJECTED) != 0) && !g_player_plays.load() && game_in_front()) {
+            return 1;
         }
     }
     return CallNextHookEx(nullptr, code, wparam, lparam);
@@ -339,6 +321,7 @@ bool start() {
         g_stop = false;
         g_queue.clear();
     }
+    input_block::guard(true);
     g_actions = std::thread(action_thread);
     g_watch = std::thread([] {
         g_watch_id = GetCurrentThreadId();
@@ -366,6 +349,7 @@ void stop() {
     PostThreadMessageW(g_watch_id.load(), WM_QUIT, 0, 0);
     if (g_watch.joinable()) g_watch.join();
     g_watch_id = 0;
+    input_block::guard(false);
 }
 
 bool running() { return g_running.load(); }
@@ -410,7 +394,10 @@ void turn(int dx) {
 
 bool foreground() { return game_in_front(); }
 
-void let_the_player_play() { g_player_plays = true; }
+void let_the_player_play() {
+    g_player_plays = true;
+    input_block::guard(false);
+}
 
 bool user_input(std::string* what) {
     if (!g_user_input.load()) {

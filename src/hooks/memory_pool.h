@@ -29,6 +29,7 @@ bool enabled();
 struct Stats {
     unsigned long long placed = 0, heaps = 0;
     double reserved_mb = 0, used_mb = 0;
+    unsigned long long skipped_kind = 0, skipped_large = 0;  // left to the game: kind, size
 };
 Stats stats();
 
