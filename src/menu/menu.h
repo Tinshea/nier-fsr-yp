@@ -20,6 +20,7 @@ bool bench_row_seen();
 
 // Valeurs des réglages, enregistrées dans <jeu>\nams\_internal\nier_fsr.json, que le launcher YP modifie aussi.
 void refresh();                           // relit le fichier s'il a changé
+void refresh_cached();  // même chose depuis le thread de Present : seulement si diag::file_watch l'a vu changer
 void set_store(const std::wstring& path);  // autre fichier (tests) ; avant refresh() ou install()
 std::wstring store();                      // chemin du fichier de réglages (vide avant install())
 bool fsr_enabled();

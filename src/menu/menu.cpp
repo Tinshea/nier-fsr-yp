@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "diag/log.h"
+#include "diag/file_watch.h"
 
 namespace menu {
 namespace {
@@ -510,6 +511,18 @@ void refresh() {
     if (!g_store.empty()) {
         read_store();
     }
+}
+
+void refresh_cached() {
+    const std::lock_guard lock(g_store_mutex);
+    if (g_store.empty()) {
+        return;
+    }
+    const FILETIME stamp = diag::file_watch::stamp(g_store);
+    if ((stamp.dwLowDateTime == 0 && stamp.dwHighDateTime == 0) || CompareFileTime(&stamp, &g_stamp) == 0) {
+        return;  // inchangé (ou pas encore vu) : aucun accès au disque
+    }
+    read_store();
 }
 
 bool install(std::uint8_t* base) {

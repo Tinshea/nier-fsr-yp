@@ -38,6 +38,7 @@
 #include <vector>
 
 #include "diag/log.h"
+#include "diag/file_watch.h"
 #include "hooks/patch.h"
 #include "hooks/slots.h"
 
@@ -1253,8 +1254,9 @@ bool capture_requested() {
     const ULONGLONG now = GetTickCount64();
     if (now - last_flag_check >= 500) {
         last_flag_check = now;
-        // La suppression réussit seulement si le fichier existe.
-        return DeleteFileW((diag::directory() + L"nier_fsr_capture.flag").c_str()) != 0;
+        // La suppression réussit seulement si le fichier existe ; on ne touche au disque que s'il est là.
+        const std::wstring flag = diag::directory() + L"nier_fsr_capture.flag";
+        return diag::file_watch::exists(flag) && DeleteFileW(flag.c_str()) != 0;
     }
     return false;
 }
@@ -1275,6 +1277,7 @@ void write_report() {
 }  // namespace
 
 void on_device(ID3D12Device* device) {
+    diag::file_watch::exists(diag::directory() + L"nier_fsr_capture.flag");  // surveillé dès maintenant
     g_device = device;
     framegen::set_work_marker(&mark_plugin_work);
     g_rtv_increment = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);

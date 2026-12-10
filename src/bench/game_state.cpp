@@ -7,6 +7,7 @@
 
 #include "camera/camera.h"
 #include "diag/log.h"
+#include "diag/file_watch.h"
 #include "fsr/control.h"
 
 namespace bench::game_state {
@@ -129,7 +130,7 @@ void on_present(double ms) {
     }
 
     if (++g_frames % kCheckEvery == 0) {
-        const bool wanted = GetFileAttributesW((bench_dir() + L"record_states.flag").c_str()) != INVALID_FILE_ATTRIBUTES;
+        const bool wanted = diag::file_watch::exists(bench_dir() + L"record_states.flag");
         if (wanted && !g_file) {
             open_recording();
         } else if (!wanted && g_file) {

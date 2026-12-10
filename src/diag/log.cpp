@@ -1,5 +1,7 @@
 #include "diag/log.h"
 
+#include "diag/file_watch.h"
+
 #include <windows.h>
 #include <tlhelp32.h>
 
@@ -75,7 +77,7 @@ std::wstring directory() { return module_directory(); }
 
 bool Flag::read() {
     if (calls_++ % 60 == 0) {
-        const bool found = GetFileAttributesW((module_directory() + name_).c_str()) != INVALID_FILE_ATTRIBUTES;
+        const bool found = file_watch::exists(module_directory() + name_);
         if (found != on_) {
             on_ = found;
             log("diagnostic : %ls %s", name_, found ? "présent" : "retiré");

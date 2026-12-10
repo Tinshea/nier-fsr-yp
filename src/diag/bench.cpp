@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <string>
 
+#include "diag/file_watch.h"
 #include "diag/log.h"
 
 namespace diag::bench {
@@ -86,7 +87,7 @@ void frame(double ms) {
     // Un appel par image : le fichier n'est regardé que de temps en temps.
     if (g_calls++ % 30 == 0) {
         const std::wstring flag = diag::directory() + L"nier_fsr_bench.flag";
-        const bool present = GetFileAttributesW(flag.c_str()) != INVALID_FILE_ATTRIBUTES;
+        const bool present = file_watch::exists(flag);
         if (present && !g_running) {
             g_running = true;
             g_frames.clear();

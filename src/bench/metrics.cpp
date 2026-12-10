@@ -21,6 +21,7 @@
 #include "bench/stats.h"
 #include "bench/system_info.h"
 #include "diag/log.h"
+#include "diag/file_watch.h"
 #include "fsr/framegen.h"
 #include "fsr/upscaler.h"
 
@@ -411,8 +412,8 @@ void begin_recording(const char* uncap) {
 
 void take_command() {
     const std::wstring path = bench_dir() + L"command.json";
-    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        return;
+    if (!diag::file_watch::exists(path)) {
+        return;  // known without touching the disk (diag::file_watch)
     }
     const std::string text = read_small(path);
     if (!DeleteFileW(path.c_str())) {

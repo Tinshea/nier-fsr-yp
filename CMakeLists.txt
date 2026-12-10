@@ -13,7 +13,7 @@ add_compile_options(/W4 /utf-8 /permissive-)
 
 add_library(nier_fsr SHARED
     src/entry/plugin.cpp
-    src/diag/log.cpp
+    src/diag/log.cpp src/diag/file_watch.cpp
     src/diag/bench.cpp
     src/fsr/blur_force.cpp
     src/hooks/patch.cpp
@@ -64,7 +64,7 @@ add_test(NAME hooks COMMAND hooks_test $<TARGET_FILE:nier_fsr>)
 # Les deux tests écrivent le même journal.
 set_tests_properties(entry hooks PROPERTIES RESOURCE_LOCK log)
 
-add_executable(constants_test tests/constants_test.cpp src/capture/constants.cpp src/diag/log.cpp)
+add_executable(constants_test tests/constants_test.cpp src/capture/constants.cpp src/diag/log.cpp src/diag/file_watch.cpp)
 target_include_directories(constants_test PRIVATE src)
 add_test(NAME constants COMMAND constants_test)
 set_tests_properties(constants PROPERTIES RESOURCE_LOCK log)
@@ -73,7 +73,7 @@ add_executable(camera_test tests/camera_test.cpp src/camera/camera.cpp)
 target_include_directories(camera_test PRIVATE src)
 add_test(NAME camera COMMAND camera_test)
 
-add_executable(view_test tests/view_test.cpp src/view/debug_view.cpp src/diag/log.cpp)
+add_executable(view_test tests/view_test.cpp src/view/debug_view.cpp src/diag/log.cpp src/diag/file_watch.cpp)
 target_include_directories(view_test PRIVATE src)
 target_link_libraries(view_test PRIVATE d3d12 dxgi d3dcompiler user32)
 add_test(NAME view COMMAND view_test)
@@ -81,7 +81,7 @@ set_tests_properties(view PROPERTIES RESOURCE_LOCK log)
 
 # Avec -DNAMS_EXE=<chemin>, le test vérifie aussi la pose du réglage sur le vrai programme (non exécuté).
 set(NAMS_EXE "" CACHE FILEPATH "NAMS.exe, pour le test du menu")
-add_executable(menu_test tests/menu_test.cpp src/menu/menu.cpp src/diag/log.cpp)
+add_executable(menu_test tests/menu_test.cpp src/menu/menu.cpp src/diag/log.cpp src/diag/file_watch.cpp)
 target_include_directories(menu_test PRIVATE src)
 target_link_libraries(menu_test PRIVATE shell32)
 # La ligne « Benchmark » est testée avec les autres.
@@ -94,14 +94,14 @@ target_include_directories(list_state_test PRIVATE src)
 add_test(NAME list_state COMMAND list_state_test)
 
 # FSR réel sur la carte graphique, hors jeu.
-add_executable(upscaler_test tests/upscaler_test.cpp src/fsr/upscaler.cpp src/diag/log.cpp)
+add_executable(upscaler_test tests/upscaler_test.cpp src/fsr/upscaler.cpp src/diag/log.cpp src/diag/file_watch.cpp)
 target_include_directories(upscaler_test PRIVATE src)
 target_include_directories(upscaler_test SYSTEM PRIVATE "${FFX_DIR}/ffx-api/include/ffx_api")
 target_link_libraries(upscaler_test PRIVATE d3d12 dxgi d3dcompiler)
 add_test(NAME upscaler COMMAND upscaler_test "${FFX_DIR}/PrebuiltSignedDLL/amd_fidelityfx_dx12.dll")
 set_tests_properties(upscaler PROPERTIES RESOURCE_LOCK log)
 
-add_executable(framegen_test tests/framegen_test.cpp src/fsr/framegen.cpp src/fsr/hudless.cpp src/diag/log.cpp)
+add_executable(framegen_test tests/framegen_test.cpp src/fsr/framegen.cpp src/fsr/hudless.cpp src/diag/log.cpp src/diag/file_watch.cpp)
 target_include_directories(framegen_test PRIVATE src)
 target_include_directories(framegen_test SYSTEM PRIVATE "${FFX_DIR}/ffx-api/include/ffx_api")
 target_link_libraries(framegen_test PRIVATE d3d12 dxgi d3dcompiler user32)
@@ -109,14 +109,14 @@ add_test(NAME framegen COMMAND framegen_test "${FFX_DIR}/PrebuiltSignedDLL/amd_f
 set_tests_properties(framegen PROPERTIES RESOURCE_LOCK log)
 
 add_executable(proxy_test tests/proxy_test.cpp src/present/proxy.cpp src/fsr/list_state.cpp
-               src/diag/log.cpp)
+               src/diag/log.cpp src/diag/file_watch.cpp)
 target_include_directories(proxy_test PRIVATE src)
 target_include_directories(proxy_test SYSTEM PRIVATE "${FFX_DIR}/ffx-api/include/ffx_api")
 target_link_libraries(proxy_test PRIVATE d3d12 dxgi d3dcompiler user32)
 add_test(NAME proxy COMMAND proxy_test "${FFX_DIR}/PrebuiltSignedDLL/amd_fidelityfx_dx12.dll")
 set_tests_properties(proxy PROPERTIES RESOURCE_LOCK log)
 
-add_executable(mip_test tests/mip_test.cpp src/fsr/mip_bias.cpp src/hooks/patch.cpp src/diag/log.cpp)
+add_executable(mip_test tests/mip_test.cpp src/fsr/mip_bias.cpp src/hooks/patch.cpp src/diag/log.cpp src/diag/file_watch.cpp)
 target_include_directories(mip_test PRIVATE src)
 target_link_libraries(mip_test PRIVATE d3d12)
 add_test(NAME mip COMMAND mip_test)
@@ -124,13 +124,13 @@ set_tests_properties(mip PROPERTIES RESOURCE_LOCK log)
 
 add_executable(inventory_test tests/inventory_test.cpp src/capture/inventory.cpp src/capture/constants.cpp
                src/fsr/list_state.cpp src/fsr/compute_region.cpp src/fsr/region.cpp src/hooks/patch.cpp
-               src/diag/log.cpp)
+               src/diag/log.cpp src/diag/file_watch.cpp)
 target_include_directories(inventory_test PRIVATE src)
 target_link_libraries(inventory_test PRIVATE d3d12 dxgi d3dcompiler)
 add_test(NAME inventory COMMAND inventory_test)
 set_tests_properties(inventory PROPERTIES RESOURCE_LOCK log)
 
-add_executable(bench_test tests/bench_test.cpp src/diag/bench.cpp src/diag/log.cpp)
+add_executable(bench_test tests/bench_test.cpp src/diag/bench.cpp src/diag/log.cpp src/diag/file_watch.cpp)
 target_include_directories(bench_test PRIVATE src)
 add_test(NAME bench COMMAND bench_test)
 set_tests_properties(bench PROPERTIES RESOURCE_LOCK log)
@@ -148,7 +148,7 @@ add_executable(region_test tests/region_test.cpp src/fsr/region.cpp)
 target_include_directories(region_test PRIVATE src)
 add_test(NAME region COMMAND region_test)
 
-add_executable(transparents_test tests/transparents_test.cpp src/fsr/transparents.cpp src/diag/log.cpp)
+add_executable(transparents_test tests/transparents_test.cpp src/fsr/transparents.cpp src/diag/log.cpp src/diag/file_watch.cpp)
 target_include_directories(transparents_test PRIVATE src)
 target_link_libraries(transparents_test PRIVATE d3d12)
 add_test(NAME transparents COMMAND transparents_test)
@@ -157,7 +157,7 @@ add_executable(jitter_test tests/jitter_test.cpp src/fsr/jitter.cpp)
 target_include_directories(jitter_test PRIVATE src)
 add_test(NAME jitter COMMAND jitter_test)
 
-add_executable(blur_force_test tests/blur_force_test.cpp src/fsr/blur_force.cpp src/diag/log.cpp)
+add_executable(blur_force_test tests/blur_force_test.cpp src/fsr/blur_force.cpp src/diag/log.cpp src/diag/file_watch.cpp)
 target_include_directories(blur_force_test PRIVATE src)
 target_link_libraries(blur_force_test PRIVATE shell32 ole32)
 add_test(NAME blur_force COMMAND blur_force_test)
@@ -212,7 +212,7 @@ if(NIER_FSR_BENCH)
     # Le module de mesure sur une vraie file de la carte graphique, hors jeu (images simulées).
     add_executable(bench_metrics_test tests/bench_metrics_test.cpp src/bench/metrics.cpp src/bench/gpu_timer.cpp
                    src/bench/system_info.cpp src/bench/stats.cpp src/bench/json.cpp src/bench/results.cpp
-                   src/fsr/upscaler.cpp src/fsr/framegen.cpp src/fsr/hudless.cpp src/menu/menu.cpp src/diag/log.cpp
+                   src/fsr/upscaler.cpp src/fsr/framegen.cpp src/fsr/hudless.cpp src/menu/menu.cpp src/diag/log.cpp src/diag/file_watch.cpp
                    src/bench/screen_pacing.cpp src/hooks/patch.cpp)
     target_include_directories(bench_metrics_test PRIVATE src)
     target_include_directories(bench_metrics_test SYSTEM PRIVATE "${FFX_DIR}/ffx-api/include/ffx_api")
@@ -227,7 +227,7 @@ if(NIER_FSR_BENCH)
                    src/bench/fight.cpp src/bench/tape.cpp
                    src/bench/run_safety.cpp src/bench/system_info.cpp src/bench/json.cpp src/bench/results.cpp
                    src/bench/stats.cpp src/fsr/upscaler.cpp src/fsr/framegen.cpp src/fsr/hudless.cpp src/menu/menu.cpp
-                   src/diag/log.cpp)
+                   src/diag/log.cpp src/diag/file_watch.cpp)
     target_include_directories(bench_b2_test PRIVATE src)
     target_include_directories(bench_b2_test SYSTEM PRIVATE "${FFX_DIR}/ffx-api/include/ffx_api")
     target_link_libraries(bench_b2_test PRIVATE d3d12 dxgi d3dcompiler user32 shell32 bcrypt version)
@@ -252,7 +252,7 @@ endif()
 # Statistiques, JSON et fichier de commande du benchmark : code pur, compilé même sans le module. Le test écrit un
 # fichier de résultats exemple, que le schéma Python (bench_lab) vérifie ensuite.
 add_executable(bench_stats_test tests/bench_stats_test.cpp src/bench/stats.cpp src/bench/json.cpp
-               src/bench/results.cpp src/diag/bench.cpp src/diag/log.cpp)
+               src/bench/results.cpp src/diag/bench.cpp src/diag/log.cpp src/diag/file_watch.cpp)
 target_include_directories(bench_stats_test PRIVATE src)
 set(BENCH_SAMPLE "${CMAKE_CURRENT_BINARY_DIR}/bench_sample_results.json")
 add_test(NAME bench_stats COMMAND bench_stats_test "${BENCH_SAMPLE}"

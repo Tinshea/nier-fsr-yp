@@ -14,7 +14,8 @@ void log(const char* format, ...);
 // Dossier de la DLL, avec '\\' final.
 std::wstring directory();
 
-// Fichier drapeau de diagnostic, à côté de la DLL : relu tous les 60 appels (un appel par image).
+// Fichier drapeau de diagnostic, à côté de la DLL : regardé tous les 60 appels (un appel par image), dans la réponse
+// gardée par diag::file_watch (aucun accès au disque).
 // Chaque apparition ou disparition est notée dans le journal. Un seul thread à la fois.
 class Flag {
 public:

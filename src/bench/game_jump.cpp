@@ -24,6 +24,7 @@
 #include "bench/tape.h"
 #include "bench/scene.h"
 #include "diag/log.h"
+#include "diag/file_watch.h"
 
 namespace bench::game_jump {
 
@@ -699,6 +700,9 @@ void on_present() {
         return;
     }
     const std::wstring path = diag::directory() + L"nier_fsr_bench\\jump.txt";
+    if (!diag::file_watch::exists(path)) {
+        return;
+    }
     const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     if (file == INVALID_HANDLE_VALUE) {
         return;
