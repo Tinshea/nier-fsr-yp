@@ -12,6 +12,7 @@
 #include "capture/shader_patch.h"
 #include "capture/shaders.h"
 #include "fsr/control.h"
+#include "fsr/framegen.h"
 #include "fsr/jitter.h"
 #include "fsr/list_hooks.h"
 #include "fsr/region.h"
@@ -690,6 +691,13 @@ void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT co
                 backbuffer = found->second.name.rfind("BACKBUFFER", 0) == 0;
             }
         }
+        // Temps par passe : le travail du plugin à ce moment (FSR au bloom) forme son propre segment.
+        const bool timed = g_passtime_on.load() && inventory::active() && g_frame_number.load() == 1 &&
+                           !list_state::ours_active();
+        if (timed) {
+            passtime::mark(self, "plugin : FSR (préparation, agrandissement, recopie)");
+            with_list(self, [](ListLog& list) { list.last_mark = "plugin"; });
+        }
         fsr_control::on_targets(self, target, depth != nullptr, target_resource, backbuffer);
         // P3 : pendant un relevé, le masque généré et la scène copiée partent aussi vers le disque.
         // Ce crochet tourne aussi sur les threads de FidelityFX : jamais de verrou de l'upscaler hors relevé.
@@ -1251,6 +1259,7 @@ void write_report() {
 
 void on_device(ID3D12Device* device) {
     g_device = device;
+    framegen::set_work_marker(&mark_plugin_work);
     g_rtv_increment = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
     hooks::patch_vtable(device, slot::kDeviceCreateGraphicsPipelineState,
                         reinterpret_cast<void*>(&create_pipeline_hook));
@@ -1308,6 +1317,12 @@ void on_buffer(ID3D12Resource* resource, const D3D12_RESOURCE_DESC& desc) {
     D3D12_HEAP_PROPERTIES heap{};
     if (inventory::active() && SUCCEEDED(resource->GetHeapProperties(&heap, nullptr))) {
         inventory::on_buffer(resource->GetGPUVirtualAddress(), desc.Width, heap.Type);
+    }
+}
+
+void mark_plugin_work(ID3D12GraphicsCommandList* list, const char* label) {
+    if (list && g_passtime_on.load() && inventory::active() && g_frame_number.load() == 1) {
+        passtime::mark(list, label);
     }
 }
 

@@ -472,6 +472,7 @@ bool skipped(const void* pipeline) {
 
 std::string label(const void* pipeline) {
     UINT64 ps = 0, cs = 0;
+    bool blend = false, depth_test = false, depth_write = false;
     {
         const std::shared_lock lock(g_objects_mutex);
         const auto found = g_pipelines.find(pipeline);
@@ -480,12 +481,19 @@ std::string label(const void* pipeline) {
         }
         ps = found->second.ps;
         cs = found->second.cs;
+        blend = found->second.blend;
+        depth_test = found->second.depth_test;
+        depth_write = found->second.depth_write;
     }
-    char text[32];
+    char text[48];
     if (cs) {
         std::snprintf(text, sizeof(text), "cs %08llx", static_cast<unsigned long long>(cs >> 32));
     } else {
-        std::snprintf(text, sizeof(text), "ps %08llx", static_cast<unsigned long long>(ps >> 32));
+        // État du pipeline, pour ranger les passes (temps par passe) : écrit la profondeur (géométrie opaque),
+        // la teste seulement, mélange les couleurs (transparents, lumières additionnées).
+        std::snprintf(text, sizeof(text), "ps %08llx [%s%s%s]", static_cast<unsigned long long>(ps >> 32),
+                      depth_write ? "écrit-z " : depth_test ? "teste-z " : "", blend ? "mélange" : "opaque",
+                      "");
     }
     return text;
 }

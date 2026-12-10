@@ -31,6 +31,8 @@ void set_enabled(bool enabled);
 // Profondeur et mouvements de l'image en cours, à enregistrer dans la même command list qu'eux. Change le
 // tas de descripteurs, le pipeline et la signature racine de calcul.
 void prepare(const fsr::Prepared& inputs);
+// Horodatage du temps par passe avant la préparation (capture/passtime.h) ; nul par défaut.
+void set_work_marker(void (*marker)(ID3D12GraphicsCommandList*, const char*));
 
 // Juste avant chaque présentation du jeu. Le verrou rendu se garde pendant la présentation : AMD interdit de
 // préparer une image pendant qu'une autre est présentée.

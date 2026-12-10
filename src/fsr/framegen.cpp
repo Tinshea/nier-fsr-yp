@@ -292,6 +292,11 @@ bool creating() { return t_creating; }
 
 void set_enabled(bool enabled) { g_enabled = enabled; }
 
+// Temps par passe : posé par capture (capture::mark_plugin_work), absent des tests.
+void (*g_marker)(ID3D12GraphicsCommandList*, const char*) = nullptr;
+
+void set_work_marker(void (*marker)(ID3D12GraphicsCommandList*, const char*)) { g_marker = marker; }
+
 void prepare(const fsr::Prepared& in) {
     const auto lock = take_lock("verrou de génération : prepare");
     DXGI_SWAP_CHAIN_DESC1 chain{};
@@ -327,6 +332,7 @@ void prepare(const fsr::Prepared& in) {
         view.cameraForward[axis] = in.camera.forward[axis];
     }
     desc.header.pNext = reinterpret_cast<ffxApiHeader*>(&view.header);
+    if (g_marker) g_marker(in.list, "plugin : préparation de la génération d'images");
     const diag::watch::Scope scope("ffxDispatch préparation", g_frame);
     const ffxReturnCode_t code = g_ffx.Dispatch(&g_context, &desc.header);
     if (code != FFX_API_RETURN_OK) {

@@ -39,7 +39,7 @@ struct Pass {
 // Seulement quand l'inventaire est actif.
 bool skipped(const void* pipeline);
 
-// Étiquette courte d'un pipeline suivi ("ps xxxxxxxx" ou "cs xxxxxxxx", début de l'empreinte), ou vide.
+// Étiquette courte d'un pipeline suivi ("ps xxxxxxxx [état]" ou "cs xxxxxxxx", début de l'empreinte), ou vide.
 std::string label(const void* pipeline);
 
 void begin();

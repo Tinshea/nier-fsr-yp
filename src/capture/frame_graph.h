@@ -13,5 +13,8 @@ void on_swap_chain(IDXGISwapChain* chain);
 void on_texture(ID3D12Resource* resource, const D3D12_RESOURCE_DESC& desc);
 void on_buffer(ID3D12Resource* resource, const D3D12_RESOURCE_DESC& desc);
 void on_present(IDXGISwapChain* chain);
+// Temps par passe (capture/passtime.h) : pose un horodatage étiqueté dans une liste du plugin, seulement pendant
+// l'image mesurée d'un relevé avec nier_fsr_passtime.flag. Sert à séparer FSR de la génération d'images.
+void mark_plugin_work(ID3D12GraphicsCommandList* list, const char* label);
 
 }  // namespace capture

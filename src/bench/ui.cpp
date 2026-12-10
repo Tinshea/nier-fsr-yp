@@ -989,7 +989,28 @@ void draw_hud(const Hud& hud) {
         ImGui::TextColored(kAccent, "%s", hud.title.c_str());
         if (!hud.segment.empty()) ImGui::TextUnformatted(hud.segment.c_str());
         if (hud.fraction >= 0) ImGui::ProgressBar(hud.fraction, ImVec2(g_unit * 15.5f, g_unit * 0.45f), "");
-        if (hud.fps > 0) ImGui::Text("%.0f FPS", hud.fps);
+        if (hud.fps > 0) {
+            if (hud.frame_ms > 0) {
+                ImGui::Text("%.0f FPS  %.1f ms", hud.fps, hud.frame_ms);
+            } else {
+                ImGui::Text("%.0f FPS", hud.fps);
+            }
+        }
+        if (hud.curve && hud.curve_count > 0) {
+            // Fixed scale (0 to 50 ms, 20 FPS) so that a hitch stands out instead of resizing the curve.
+            ImGui::PushStyleColor(ImGuiCol_PlotLines, kAccent);
+            ImGui::PlotLines("##frametimes", hud.curve, hud.curve_count, 0, nullptr, 0.0f, 50.0f,
+                             ImVec2(g_unit * 15.5f, g_unit * 2.2f));
+            ImGui::PopStyleColor();
+        }
+        if (hud.average_fps > 0) {
+            ImGui::Text("Act: %.0f FPS average, %.0f FPS 1%% low", hud.average_fps, hud.low_fps);
+        }
+        if (hud.displayed_fps > 0 && hud.displayed_fps > hud.fps * 1.2f) {
+            ImGui::TextColored(kDim, "Displayed with frame generation: %.0f FPS", hud.displayed_fps);
+        }
+        if (hud.fsr_ms >= 0) ImGui::TextColored(kDim, "FSR: %.2f ms per frame", hud.fsr_ms);
+        if (!hud.pool.empty()) ImGui::TextColored(kDim, "%s", hud.pool.c_str());
         if (!hud.sensors.empty()) ImGui::TextColored(kDim, "%s", hud.sensors.c_str());
         if (!hud.hint.empty()) ImGui::TextColored(kDim, "%s", hud.hint.c_str());
         ImGui::PopTextWrapPos();

@@ -37,6 +37,12 @@ struct Hud {
     float fraction = -1;  // < 0: no progress bar
     float fps = 0;        // 0: not shown
     std::string sensors;  // may be empty
+    // Live statistics of the act being measured (0 or empty: not shown).
+    const float* curve = nullptr;  // frame times in ms, oldest first
+    int curve_count = 0;
+    float frame_ms = 0, average_fps = 0, low_fps = 0, displayed_fps = 0;
+    float fsr_ms = -1;
+    std::string pool;
     float cover_alpha = 1;  // below 1: the cover is fading out
     std::string hint;     // "Esc: abort"
     // The title card of an act, in the middle of the screen (title and one line).

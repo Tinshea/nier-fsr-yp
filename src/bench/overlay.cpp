@@ -26,6 +26,8 @@
 #include "diag/log.h"
 #include "fsr/framegen.h"
 #include "fsr/list_state.h"
+#include "fsr/upscaler.h"
+#include "hooks/memory_pool.h"
 #include "imgui.h"
 
 namespace bench::overlay {
@@ -53,6 +55,69 @@ bool g_registered = false;
 
 LARGE_INTEGER g_frequency{}, g_last{};
 double g_frame_ms = 0;  // smoothed, for the HUD
+
+// Live statistics of the act being measured (HUD): every frame time of the segment, and the last few seconds for
+// the curve. Present thread only.
+struct Live {
+    std::string segment;             // title and segment the times belong to
+    std::vector<float> times;        // ms, since the segment started
+    float curve[240] = {};           // last frame times, oldest first
+    float average_fps = 0, low_fps = 0;
+    unsigned since_stats = 0;
+    // Once a second: FSR's cost and the frames generated (frame generation) over that second.
+    ULONGLONG second_start = 0;
+    fsr::Totals fsr_start;
+    unsigned long long generated_start = 0, frames_start = 0, frames = 0;
+    float fsr_ms = -1, displayed_fps = 0;
+};
+Live g_live;
+double g_last_ms = 0;  // the last frame time, for the segment statistics
+
+void live_frame(double ms) {
+    std::copy(g_live.curve + 1, g_live.curve + 240, g_live.curve);
+    g_live.curve[239] = static_cast<float>(std::min(ms, 100.0));
+    ++g_live.frames;
+}
+
+void live_segment(const controller::Progress& progress, double ms) {
+    const std::string key = progress.title + "|" + progress.segment;
+    if (progress.fraction < 0 || key != g_live.segment) {
+        g_live.segment = progress.fraction < 0 ? std::string() : key;
+        g_live.times.clear();
+        g_live.average_fps = g_live.low_fps = 0;
+        g_live.since_stats = 0;
+        if (progress.fraction < 0) return;
+    }
+    g_live.times.push_back(static_cast<float>(ms));
+    if (++g_live.since_stats >= 30 && g_live.times.size() >= 100) {
+        g_live.since_stats = 0;
+        double sum = 0;
+        for (float t : g_live.times) sum += t;
+        std::vector<float> sorted(g_live.times);
+        const size_t slowest = std::max<size_t>(1, sorted.size() / 100);
+        std::nth_element(sorted.begin(), sorted.end() - slowest, sorted.end());
+        double low = 0;
+        for (auto it = sorted.end() - slowest; it != sorted.end(); ++it) low += *it;
+        g_live.average_fps = static_cast<float>(1000.0 * g_live.times.size() / sum);
+        g_live.low_fps = static_cast<float>(1000.0 * slowest / low);
+    }
+    const ULONGLONG now = GetTickCount64();
+    if (now - g_live.second_start >= 1000) {
+        const fsr::Totals totals = fsr::totals();
+        const unsigned long long generated = framegen::generated_total();
+        if (g_live.second_start) {
+            const double seconds = static_cast<double>(now - g_live.second_start) / 1000.0;
+            const auto samples = totals.samples - g_live.fsr_start.samples;
+            g_live.fsr_ms = samples ? static_cast<float>((totals.ms - g_live.fsr_start.ms) / samples) : -1;
+            g_live.displayed_fps =
+                static_cast<float>((g_live.frames - g_live.frames_start + generated - g_live.generated_start) / seconds);
+        }
+        g_live.second_start = now;
+        g_live.fsr_start = totals;
+        g_live.generated_start = generated;
+        g_live.frames_start = g_live.frames;
+    }
+}
 
 constexpr D3D12_RESOURCE_STATES kRead =
     D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
@@ -336,11 +401,14 @@ void on_present(IDXGISwapChain* chain) {
         const double ms = 1000.0 * static_cast<double>(now.QuadPart - g_last.QuadPart) /
                           static_cast<double>(g_frequency.QuadPart);
         g_frame_ms = g_frame_ms > 0 ? g_frame_ms * 0.95 + std::min(ms, 100.0) * 0.05 : ms;
+        live_frame(ms);
+        g_last_ms = ms;
     }
     g_last = now;
 
     hotkey();
     const controller::Progress progress = controller::progress();
+    if (g_last_ms > 0) live_segment(progress, g_last_ms);
     // The row of the options is a button: the press starts it (outside the title, after a confirmation).
     // The two buttons of the options page. The run closes the game's menus itself.
     switch (menu_press::poll(!progress.active && g_model.page == ui::Page::Hidden && !g_countdown_end)) {
@@ -432,6 +500,22 @@ void on_present(IDXGISwapChain* chain) {
                                   video / 1024, cpu < 0 ? 0 : cpu);
                 }
                 hud.sensors = line;
+            }
+            if (progress.fraction >= 0) {
+                hud.curve = g_live.curve;
+                hud.curve_count = 240;
+                hud.frame_ms = static_cast<float>(g_frame_ms);
+                hud.average_fps = g_live.average_fps;
+                hud.low_fps = g_live.low_fps;
+                hud.displayed_fps = g_live.displayed_fps;
+                hud.fsr_ms = g_live.fsr_ms;
+                if (hooks::memory_pool::enabled()) {
+                    const auto pool = hooks::memory_pool::stats();
+                    char line[96];
+                    std::snprintf(line, sizeof(line), "Memory pool: %.1f GB in use, %llu placed", pool.used_mb / 1024,
+                                  pool.placed);
+                    hud.pool = line;
+                }
             }
             hud.card_line = progress.card;
             hud.act = progress.act;
