@@ -431,12 +431,9 @@ using ComputePipelineFn = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, const D3D12
 
 HRESULT STDMETHODCALLTYPE compute_pipeline_hook(ID3D12Device* self, const D3D12_COMPUTE_PIPELINE_STATE_DESC* desc,
                                                 REFIID riid, void** pipeline) {
-    const HRESULT result =
-        hooks::original_of<ComputePipelineFn>(self, slot::kDeviceCreateComputePipelineState)(self, desc, riid, pipeline);
-    if (SUCCEEDED(result) && desc && pipeline && *pipeline) {
-        compute_region::on_pipeline(*pipeline, desc->CS);
-    }
-    return result;
+    return compute_region::create_pipeline(
+        self, desc, riid, pipeline,
+        hooks::original_of<ComputePipelineFn>(self, slot::kDeviceCreateComputePipelineState));
 }
 
 void STDMETHODCALLTYPE dispatch_hook(ID3D12GraphicsCommandList* self, UINT x, UINT y, UINT z) {
@@ -451,10 +448,19 @@ void STDMETHODCALLTYPE dispatch_hook(ID3D12GraphicsCommandList* self, UINT x, UI
         with_list(self, [](ListLog& list) { ++list.dispatches; });
         note_inventory(self, true);
     }
+    ID3D12PipelineState* version = nullptr;
     if (!list_state::ours_active()) {
-        compute_region::adjust(self, list_state::current_pipeline(self), x, y);
+        version = compute_region::adjust(list_state::current_pipeline(self), x, y);
     }
     cost.stop();
+    if (version) {
+        // Version corrigée pour ce seul calcul, puis le pipeline du jeu est remis.
+        const auto bind = list_state::original_calls(self).pipeline;
+        bind(self, version);
+        ORIGINAL(DispatchFn, slot::kListDispatch)(self, x, y, z);
+        bind(self, list_state::current_pipeline(self));
+        return;
+    }
     ORIGINAL(DispatchFn, slot::kListDispatch)(self, x, y, z);
 }
 

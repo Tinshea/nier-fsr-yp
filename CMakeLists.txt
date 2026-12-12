@@ -145,6 +145,12 @@ add_executable(shader_patch_gpu_test tests/shader_patch_gpu_test.cpp src/capture
 target_include_directories(shader_patch_gpu_test PRIVATE src)
 target_link_libraries(shader_patch_gpu_test PRIVATE d3d12 d3dcompiler)
 
+# Calculs du jeu réécrits, comparés à ceux du jeu si on donne le dossier de ses shaders (voir le test).
+add_executable(compute_shaders_test tests/compute_shaders_test.cpp)
+target_include_directories(compute_shaders_test PRIVATE src)
+target_link_libraries(compute_shaders_test PRIVATE d3d11 d3dcompiler)
+add_test(NAME compute_shaders COMMAND compute_shaders_test)
+
 add_executable(region_test tests/region_test.cpp src/fsr/region.cpp)
 target_include_directories(region_test PRIVATE src)
 add_test(NAME region COMMAND region_test)

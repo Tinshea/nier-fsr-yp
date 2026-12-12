@@ -234,7 +234,8 @@ HRESULT STDMETHODCALLTYPE compute_hook(ID3D12Device* self, const D3D12_COMPUTE_P
         g_pipelines[*pipeline] = entry;
     }
     if (SUCCEEDED(result) && desc && pipeline && *pipeline) {
-        compute_region::on_pipeline(*pipeline, desc->CS);
+        compute_region::on_pipeline(self, static_cast<ID3D12PipelineState*>(*pipeline), *desc,
+                                    ORIGINAL(ComputeFn, slot::kDeviceCreateComputePipelineState));
     }
     return result;
 }
