@@ -90,6 +90,7 @@ bool finish() {
 }  // namespace
 
 int main() {
+    diag::open_log();
     const std::wstring folder = diag::directory() + L"nier_fsr_bench\\";
     ComPtr<IDXGIFactory4> factory;
     ComPtr<IDXGIAdapter> warp;
@@ -211,6 +212,7 @@ int main() {
     // Une image du jeu, interceptions comprises.
     bool wanted = true;  // le réglage du menu
     const shadow_trim::Measured* measured = nullptr;
+    bool late = false;
     const auto frame = [&] {
         if (!open()) return false;
         const void* l = list.Get();
@@ -246,9 +248,12 @@ int main() {
                 shadow_trim::after_draw(list.Get());
             }
         }
-        if (!finish()) return false;
-        shadow_trim::on_present(queue.Get(), wanted, measured);
-        return true;
+        // Le jeu réécrit sa caméra entre l'enregistrement et l'envoi : la carte voit la dernière.
+        if (late) eye[3] = -3;
+        const bool sent = finish();
+        if (sent) shadow_trim::on_present(queue.Get(), wanted, measured);
+        if (late) eye[3] = 0;
+        return sent;
     };
     // Images jusqu'à ce que l'objet soit mesuré.
     const auto settle = [&] {
@@ -348,6 +353,16 @@ int main() {
     std::printf("image : %u hors du champ, %u visibles ; %u gardés, %u visibles\n", image.outside, image.wrong,
                 image.inside, image.shown);
     CHECK(image.outside >= 90 && image.wrong == 0 && image.inside == image.outside && image.shown == image.inside);
+    CHECK(image.late == 0);
+    late = true;
+    CHECK(ask("check"));
+    for (int i = 0; i < 4000 && image.wrong == 0; ++i) {
+        CHECK(frame());
+        image = shadow_trim::last_check(true);
+        Sleep(1);
+    }
+    CHECK(image.wrong >= 90 && image.wrong == image.outside && image.late == image.wrong);
+    late = false;
     CHECK(ask("noview") && frame() && !skipped[0] && !skipped[1]);
     used = pipeline.Get();
     side = 1024;

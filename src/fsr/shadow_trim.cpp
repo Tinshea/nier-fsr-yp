@@ -105,6 +105,7 @@ capture::vertex_input::Buffers g_buffers;
 struct Pipeline {
     Element position;
     bool view = false;  // shader de l'image, sinon des ombres
+    uint64_t print = 0;
 };
 std::unordered_map<const void*, Pipeline> g_pipelines;  // shaders retenus
 std::unordered_map<Key, Mesh, Hash> g_meshes;
@@ -167,10 +168,20 @@ struct Questions {
     ComPtr<ID3D12Fence> fence;
     UINT64 value = 0;
     struct Asked {
-        bool outside, view;
+        bool outside = false, view = false;
+        // Pour expliquer une erreur, seulement si « outside » : ce qui a servi au calcul, et où c'était lu.
+        uint64_t print = 0;
+        Key key;
+        Box box;
+        unsigned age = 0;  // images depuis la mesure de la boîte
+        Address world_address = 0, camera_address = 0;
+        float world[16] = {}, camera[16] = {};
+        bool world_moved = false, camera_moved = false;  // relus au Present suivant : changés
+        bool outside_later = false;                      // le verdict avec les valeurs relues
     };
     std::vector<Asked> asked = std::vector<Asked>(kQueries);
     std::atomic<UINT> used{0};
+    unsigned explained = 0;  // erreurs détaillées dans le journal pour cette vérification
     Phase phase = Phase::Off;
     unsigned since = 0, left = 0;
     Check checks[2];  // ombres, image
@@ -396,10 +407,10 @@ void end_check() {
         std::copy(std::begin(q.checks), std::end(q.checks), g_last_checks);
     }
     for (const Check& check : q.checks) {
-        diag::log("tri %s, vérification sur %u images : %u dessins dehors dont %u visibles (erreurs) ; %u dessins "
-                  "gardés dont %u visibles",
+        diag::log("tri %s, vérification sur %u images : %u dessins dehors dont %u visibles (erreurs, %u par "
+                  "matrice réécrite) ; %u dessins gardés dont %u visibles",
                   &check == q.checks ? "des ombres" : "de l'image", check.frames, check.outside, check.wrong,
-                  check.inside, check.shown);
+                  check.late, check.inside, check.shown);
     }
 }
 
@@ -422,9 +433,61 @@ void start_check() {
     }
     q.checks[0] = q.checks[1] = {};
     q.left = kCheckFrames;
+    q.explained = 0;
     q.used = 0;
     q.phase = Questions::Phase::Asking;
     g_checking = true;
+}
+
+bool read_matrix(Address address, float (&out)[16]) {
+    return address && capture::constants::read(address, out, sizeof(out));
+}
+
+// Projection x vue de la caméra à cette adresse.
+bool read_camera(Address address, float (&out)[16]) {
+    float rows[32];  // vue, puis projection
+    if (!address || !capture::constants::read(address, rows, sizeof(rows))) return false;
+    for (int i = 0; i < 4; ++i) {
+        for (int j = 0; j < 4; ++j) {
+            float sum = 0;
+            for (int k = 0; k < 4; ++k) sum += rows[16 + i * 4 + k] * rows[k * 4 + j];
+            out[i * 4 + j] = sum;
+        }
+    }
+    return true;
+}
+
+// L'image interrogée est enregistrée : les matrices ont-elles changé depuis le calcul ?
+void read_again() {
+    Questions& q = g_questions;
+    const UINT used = (std::min)(q.used.load(), kQueries);
+    for (UINT i = 0; i < used; ++i) {
+        Questions::Asked& a = q.asked[i];
+        if (!a.outside) continue;
+        float world[16], camera[16];
+        if (!read_matrix(a.world_address, world) ||
+            !(a.view ? read_camera(a.camera_address, camera) : read_matrix(a.camera_address, camera))) {
+            continue;
+        }
+        a.world_moved = std::memcmp(world, a.world, sizeof(world)) != 0;
+        a.camera_moved = std::memcmp(camera, a.camera, sizeof(camera)) != 0;
+        a.outside_later = a.view ? capture::mesh_bounds::outside_view(a.box, world, camera, kMargin)
+                                 : capture::mesh_bounds::outside(a.box, world, camera, kMargin);
+    }
+}
+
+void explain(const Questions::Asked& a, UINT64 pixels) {
+    constexpr unsigned kMost = 20;
+    if (g_questions.explained++ >= kMost) return;
+    const auto row = [](const float (&m)[16], int i) { return m + i * 4; };
+    diag::log("tri %s, erreur : shader %016llx, %u indices, %llu pixels ; matrice de l'objet %s, caméra %s, jugé %s avec "
+              "les valeurs finales ; boîte mesurée il y a %u images (%.3g %.3g %.3g)-(%.3g %.3g %.3g) ; objet en %.2f "
+              "%.2f %.2f ; w %.3g %.3g %.3g %.3g",
+              a.view ? "de l'image" : "des ombres", static_cast<unsigned long long>(a.print), a.key.count,
+              static_cast<unsigned long long>(pixels), a.world_moved ? "RÉÉCRITE" : "inchangée",
+              a.camera_moved ? "RÉÉCRITE" : "inchangée", a.outside_later ? "dehors" : "DEDANS", a.age, a.box.low[0],
+              a.box.low[1], a.box.low[2], a.box.high[0], a.box.high[1], a.box.high[2], a.world[3], a.world[7], a.world[11],
+              row(a.camera, 3)[0], row(a.camera, 3)[1], row(a.camera, 3)[2], row(a.camera, 3)[3]);
 }
 
 // Une image interrogée, quelques images d'attente (ses listes sont alors toutes envoyées), puis les réponses.
@@ -433,6 +496,7 @@ void advance_check(ID3D12CommandQueue* queue) {
     using Phase = Questions::Phase;
     if (q.phase == Phase::Asking) {
         g_checking = false;
+        read_again();
         q.phase = Phase::Settling;
         q.since = 0;
     } else if (q.phase == Phase::Settling && ++q.since >= kWait) {
@@ -455,6 +519,10 @@ void advance_check(ID3D12CommandQueue* queue) {
             Check& check = q.checks[q.asked[i].view ? 1 : 0];
             ++(q.asked[i].outside ? check.outside : check.inside);
             if (seen) ++(q.asked[i].outside ? check.wrong : check.shown);
+            if (seen && q.asked[i].outside) {
+                if (!q.asked[i].outside_later) ++check.late;
+                explain(q.asked[i], q.data[i]);
+            }
         }
         for (Check& check : q.checks) ++check.frames;
         if (--q.left == 0) {
@@ -490,23 +558,11 @@ void read_command() {
     }
 }
 
-bool read_matrix(Address address, float (&out)[16]) {
-    return address && capture::constants::read(address, out, sizeof(out));
-}
-
 // Projection x vue de la caméra branchée, gardée tant que l'adresse ne change pas.
 bool read_view(Address address, List& list) {
     if (address && address == list.view_address) return true;
     list.view_address = 0;
-    float rows[32];  // vue, puis projection
-    if (!address || !capture::constants::read(address, rows, sizeof(rows))) return false;
-    for (int i = 0; i < 4; ++i) {
-        for (int j = 0; j < 4; ++j) {
-            float sum = 0;
-            for (int k = 0; k < 4; ++k) sum += rows[16 + i * 4 + k] * rows[k * 4 + j];
-            list.view[i * 4 + j] = sum;
-        }
-    }
+    if (!read_camera(address, list.view)) return false;
     list.view_address = address;
     return true;
 }
@@ -554,7 +610,7 @@ void on_pipeline(const void* pipeline, const D3D12_GRAPHICS_PIPELINE_STATE_DESC&
     const Element position = known ? capture::vertex_input::read_layout(desc.InputLayout).position : Element{};
     const std::unique_lock lock(g_mutex);
     if (position.slot < kSlots && capture::mesh_bounds::known_position(position.format)) {
-        g_pipelines[pipeline] = {position, view};
+        g_pipelines[pipeline] = {position, view, vertex_print};
     } else {
         g_pipelines.erase(pipeline);  // une adresse peut resservir
     }
@@ -620,11 +676,14 @@ bool skip_draw(ID3D12GraphicsCommandList* list, const void* pipeline, UINT count
     UINT vertex_bytes = 0;
     Box box;
     bool known = false, ask = false, view = false;
+    uint64_t print = 0;
+    unsigned age = 0;
     {
         const std::shared_lock lock(g_mutex);
         const auto position = g_pipelines.find(pipeline);
         if (position == g_pipelines.end()) return false;
         view = position->second.view;
+        print = position->second.print;
         if (view ? !learning && !checking : !now.tested) return false;
         const Element& element = position->second.position;
         const D3D12_VERTEX_BUFFER_VIEW& vertices = now.vertices[element.slot];
@@ -648,6 +707,7 @@ bool skip_draw(ID3D12GraphicsCommandList* list, const void* pipeline, UINT count
         } else if (mesh->second.state == Mesh::State::Known) {
             known = true;
             box = mesh->second.box;
+            age = frame - mesh->second.measured;
             unsigned next = g_next_recheck.load(std::memory_order_relaxed);
             ask = !mesh->second.queued && frame - mesh->second.measured > kRecheckAfter && frame >= next &&
                   g_next_recheck.compare_exchange_strong(next, frame + kRecheckEvery);
@@ -678,7 +738,20 @@ bool skip_draw(ID3D12GraphicsCommandList* list, const void* pipeline, UINT count
     if (checking) {
         const UINT query = g_questions.used.fetch_add(1);
         if (query < kQueries) {
-            g_questions.asked[query] = {outside, view};
+            Questions::Asked& asked = g_questions.asked[query];
+            asked = {};
+            asked.outside = outside;
+            asked.view = view;
+            if (outside) {
+                asked.print = print;
+                asked.key = key;
+                asked.box = box;
+                asked.age = age;
+                asked.world_address = world_address;
+                asked.camera_address = view ? now.view_address : now.light_address;
+                std::memcpy(asked.world, world, sizeof(world));
+                std::memcpy(asked.camera, view ? now.view : now.light, sizeof(asked.camera));
+            }
             list->BeginQuery(g_questions.heap.Get(), D3D12_QUERY_TYPE_OCCLUSION, query);
             t_query = query;
         }

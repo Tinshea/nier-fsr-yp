@@ -54,6 +54,7 @@ struct Check {
     unsigned frames = 0;
     unsigned outside = 0;  // dessins jugés hors du carré, ou du champ
     unsigned wrong = 0;    // dont certains pixels se voyaient : une erreur du tri
+    unsigned late = 0;     // erreurs dues à une matrice que le jeu a réécrite après l'enregistrement du dessin
     unsigned inside = 0;   // dessins gardés, pour contrôle
     unsigned shown = 0;    // dont la carte a bien vu des pixels
 };
