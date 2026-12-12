@@ -8,6 +8,7 @@
 #include "capture/constants.h"
 #include "capture/dump.h"
 #include "capture/inventory.h"
+#include "capture/pass_cost.h"
 #include "capture/passtime.h"
 #include "capture/shader_patch.h"
 #include "capture/shaders.h"
@@ -379,7 +380,8 @@ void note_shader(ID3D12GraphicsCommandList* self) {
 
 void STDMETHODCALLTYPE draw_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b, UINT c, UINT d) {
     diag::hook_cost::Scope cost;
-    if (inventory::skipped(list_state::current_pipeline(self)) || shadow_cache::skip_draw(self)) {
+    if (inventory::skipped(list_state::current_pipeline(self)) || pass_cost::skip(list_state::current_pipeline(self)) ||
+        shadow_cache::skip_draw(self)) {
         return;
     }
     list_state::choose_pipeline(self);
@@ -395,7 +397,8 @@ void STDMETHODCALLTYPE draw_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b
 
 void STDMETHODCALLTYPE draw_indexed_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b, UINT c, INT d, UINT e) {
     diag::hook_cost::Scope cost;
-    if (inventory::skipped(list_state::current_pipeline(self)) || shadow_cache::skip_draw(self)) {
+    if (inventory::skipped(list_state::current_pipeline(self)) || pass_cost::skip(list_state::current_pipeline(self)) ||
+        shadow_cache::skip_draw(self)) {
         return;
     }
     list_state::choose_pipeline(self);
@@ -431,14 +434,18 @@ using ComputePipelineFn = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, const D3D12
 
 HRESULT STDMETHODCALLTYPE compute_pipeline_hook(ID3D12Device* self, const D3D12_COMPUTE_PIPELINE_STATE_DESC* desc,
                                                 REFIID riid, void** pipeline) {
-    return compute_region::create_pipeline(
+    const HRESULT result = compute_region::create_pipeline(
         self, desc, riid, pipeline,
         hooks::original_of<ComputePipelineFn>(self, slot::kDeviceCreateComputePipelineState));
+    if (SUCCEEDED(result) && desc && pipeline) {
+        pass_cost::on_pipeline(*pipeline, shader_patch::fingerprint(desc->CS.pShaderBytecode, desc->CS.BytecodeLength));
+    }
+    return result;
 }
 
 void STDMETHODCALLTYPE dispatch_hook(ID3D12GraphicsCommandList* self, UINT x, UINT y, UINT z) {
     diag::hook_cost::Scope cost;
-    if (inventory::skipped(list_state::current_pipeline(self))) {
+    if (inventory::skipped(list_state::current_pipeline(self)) || pass_cost::skip(list_state::current_pipeline(self))) {
         return;
     }
     if (t_prepass_list == self && !list_state::ours_active()) {
@@ -1415,6 +1422,7 @@ HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_G
                                   shader_patch::fingerprint(desc->PS.pShaderBytecode, desc->PS.BytecodeLength));
     }
     if (SUCCEEDED(result) && desc && pipeline && *pipeline) {
+        pass_cost::on_pipeline(*pipeline, print_of(desc->PS.pShaderBytecode ? desc->PS : desc->VS));
         shaders::on_pipeline_created(static_cast<ID3D12PipelineState*>(*pipeline), *desc);
         inventory::on_graphics_pipeline(static_cast<ID3D12PipelineState*>(*pipeline), *desc);
     }
@@ -1645,6 +1653,7 @@ void on_present(IDXGISwapChain* chain) {
     check_view_key();
     fsr_control::on_present(g_queue);
     shadow_cache::on_present();
+    pass_cost::on_present();
     update_list_hooks();
     update_variants();
     camera::end_frame();

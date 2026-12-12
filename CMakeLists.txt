@@ -25,7 +25,7 @@ add_library(nier_fsr SHARED
     src/capture/constants.cpp
     src/capture/shaders.cpp
     src/capture/inventory.cpp
-    src/capture/passtime.cpp
+    src/capture/passtime.cpp src/capture/pass_cost.cpp
     src/camera/camera.cpp
     src/view/debug_view.cpp
     src/menu/menu.cpp
