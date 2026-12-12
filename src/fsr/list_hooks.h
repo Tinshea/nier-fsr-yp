@@ -24,6 +24,8 @@ void set_always_variant(ID3D12PipelineState* original, ID3D12PipelineState* vari
 void replace_variants(std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*> region,
                       std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*> window,
                       std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*> always);
+// Recherche (capture/pass_swap) : versions liées avant toutes les autres pendant une mesure ; table vide : aucune.
+void set_measured(std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*> measured);
 void choose_pipeline(ID3D12GraphicsCommandList* list);
 void on_list_reset(ID3D12GraphicsCommandList* list);
 

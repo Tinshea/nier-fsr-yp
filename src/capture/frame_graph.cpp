@@ -9,7 +9,9 @@
 #include "capture/dump.h"
 #include "capture/inventory.h"
 #include "capture/pass_cost.h"
+#include "capture/pass_swap.h"
 #include "capture/passtime.h"
+#include "capture/pipeline_copy.h"
 #include "capture/shader_patch.h"
 #include "capture/shaders.h"
 #include "fsr/compute_region.h"
@@ -1123,53 +1125,6 @@ struct Made {
     ID3D12PipelineState* always = nullptr;
 };
 
-// Copie complète d'une description de pipeline graphique (les pointeurs du jeu ne restent pas valables).
-struct PipelineCopy {
-    D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
-    std::vector<uint8_t> vs, ps, ds, hs, gs;
-    std::vector<D3D12_INPUT_ELEMENT_DESC> elements;
-    std::vector<std::string> semantics;
-    std::vector<D3D12_SO_DECLARATION_ENTRY> outputs;
-    std::vector<std::string> output_names;
-    std::vector<UINT> strides;
-
-    explicit PipelineCopy(const D3D12_GRAPHICS_PIPELINE_STATE_DESC& d) : desc(d) {
-        const auto code = [](const D3D12_SHADER_BYTECODE& in, std::vector<uint8_t>& keep) {
-            const auto* bytes = static_cast<const uint8_t*>(in.pShaderBytecode);
-            keep.assign(bytes, bytes + (bytes ? in.BytecodeLength : 0));
-            return D3D12_SHADER_BYTECODE{keep.empty() ? nullptr : keep.data(), keep.size()};
-        };
-        desc.VS = code(d.VS, vs);
-        desc.PS = code(d.PS, ps);
-        desc.DS = code(d.DS, ds);
-        desc.HS = code(d.HS, hs);
-        desc.GS = code(d.GS, gs);
-        semantics.reserve(d.InputLayout.NumElements);
-        for (UINT i = 0; i < d.InputLayout.NumElements; ++i) {
-            semantics.emplace_back(d.InputLayout.pInputElementDescs[i].SemanticName);
-        }
-        for (UINT i = 0; i < d.InputLayout.NumElements; ++i) {
-            elements.push_back(d.InputLayout.pInputElementDescs[i]);
-            elements.back().SemanticName = semantics[i].c_str();
-        }
-        desc.InputLayout = {elements.empty() ? nullptr : elements.data(), static_cast<UINT>(elements.size())};
-        output_names.reserve(d.StreamOutput.NumEntries);
-        for (UINT i = 0; i < d.StreamOutput.NumEntries; ++i) {
-            const char* name = d.StreamOutput.pSODeclaration[i].SemanticName;
-            output_names.emplace_back(name ? name : "");
-        }
-        for (UINT i = 0; i < d.StreamOutput.NumEntries; ++i) {
-            outputs.push_back(d.StreamOutput.pSODeclaration[i]);
-            if (outputs.back().SemanticName) outputs.back().SemanticName = output_names[i].c_str();
-        }
-        strides.assign(d.StreamOutput.pBufferStrides, d.StreamOutput.pBufferStrides + d.StreamOutput.NumStrides);
-        desc.StreamOutput.pSODeclaration = outputs.empty() ? nullptr : outputs.data();
-        desc.StreamOutput.pBufferStrides = strides.empty() ? nullptr : strides.data();
-        desc.CachedPSO = {};
-        if (desc.pRootSignature) desc.pRootSignature->AddRef();  // gardée tant que la copie existe (jamais libérée)
-    }
-};
-
 // P4 : les trois shaders du jeu qui font la vitesse et le flou de mouvement (voir notes/passes.md).
 struct VelocityShader {
     uint64_t fingerprint;
@@ -1457,6 +1412,9 @@ HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_G
     }
     if (SUCCEEDED(result) && desc && pipeline && *pipeline) {
         pass_cost::on_pipeline(*pipeline, print_of(desc->PS.pShaderBytecode ? desc->PS : desc->VS));
+        if (pass_swap::enabled() && desc->PS.pShaderBytecode) {
+            pass_swap::on_pipeline(static_cast<ID3D12PipelineState*>(*pipeline), *desc, print_of(desc->PS));
+        }
         shaders::on_pipeline_created(static_cast<ID3D12PipelineState*>(*pipeline), *desc);
         inventory::on_graphics_pipeline(static_cast<ID3D12PipelineState*>(*pipeline), *desc);
     }
@@ -1595,6 +1553,7 @@ void on_device(ID3D12Device* device) {
     }
     read_region_flag();
     inventory::install(device, &tracked_name);
+    pass_swap::on_device(device);  // après l'inventaire, qui garde sa propre interception des vues s'il est actif
     // Sans effet si l'inventaire a déjà pris la case : son accroche prévient compute_region elle aussi.
     hooks::patch_vtable(device, slot::kDeviceCreateComputePipelineState, reinterpret_cast<void*>(&compute_pipeline_hook));
     if (inventory::active()) {

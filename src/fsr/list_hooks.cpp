@@ -42,6 +42,7 @@ std::atomic<bool> g_any_variant{false};
 // P4 : variantes liées dans tous les cas (pas seulement dans la zone réduite).
 std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*> g_always;
 std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*> g_window;
+std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*> g_measured;  // recherche (capture/pass_swap)
 // Pipeline que nous avons lié nous-mêmes (variante), par command list ; le jeu le remplace en liant le sien.
 thread_local std::unordered_map<List*, ID3D12PipelineState*> t_ours;
 
@@ -163,7 +164,14 @@ void replace_variants(std::unordered_map<ID3D12PipelineState*, ID3D12PipelineSta
     g_variant = std::move(region);
     g_window = std::move(window);
     g_always = std::move(always);
-    g_any_variant = !g_variant.empty() || !g_window.empty() || !g_always.empty();
+    g_any_variant = !g_variant.empty() || !g_window.empty() || !g_always.empty() || !g_measured.empty();
+}
+
+void set_measured(std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*> measured) {
+    const std::unique_lock lock(g_variants_mutex);
+    if (measured.empty() && g_measured.empty()) return;
+    g_measured = std::move(measured);
+    g_any_variant = true;  // le reste ensuite : une liste en cours doit pouvoir reprendre le pipeline du jeu
 }
 
 void on_list_reset(ID3D12GraphicsCommandList* list) { t_ours.erase(list); }
@@ -178,8 +186,12 @@ void choose_pipeline(ID3D12GraphicsCommandList* list) {
         const bool reduced = region::reduced(list);
         const bool active = region::active(list);
         const std::shared_lock lock(g_variants_mutex);
+        const auto measured = g_measured.find(game);
+        if (measured != g_measured.end()) {
+            wanted = measured->second;
+        }
         const auto window = g_window.find(game);
-        if (window != g_window.end()) {
+        if (!wanted && window != g_window.end()) {
             static std::atomic<unsigned> seen{0};
             const unsigned n = seen++;
             if (n < 3 || n % 600 == 0) {

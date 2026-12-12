@@ -65,9 +65,11 @@ class Series:
         except OSError:
             return ""
 
-    def start(self) -> None:
+    def start(self, start_flags: dict[str, str] | None = None) -> None:
+        """`start_flags`: flag files (name: content) read by the plugin when the game starts; the caller removes them."""
         previous = self.log_start()
-        if self.session("start", self.name) != 0:
+        extra = [word for name, content in (start_flags or {}).items() for word in ("--flag", name, content)]
+        if self.session("start", self.name, *extra) != 0:
             raise RuntimeError("start refused")
         (self.bench / "record_states.flag").unlink(missing_ok=True)
         started = time.time()

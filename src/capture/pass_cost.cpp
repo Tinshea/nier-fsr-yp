@@ -17,6 +17,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "capture/pass_swap.h"
 #include "diag/file_watch.h"
 #include "diag/log.h"
 
@@ -58,6 +59,7 @@ struct Item {
     std::string name;
     Filter filter;
     std::vector<std::string> prefixes;
+    std::vector<pass_swap::Order> swaps;
     std::vector<double> costs;  // ms, un par tour
 };
 
@@ -66,6 +68,7 @@ struct Run {
     int rounds = 5;
     uint64_t counted_frames = 0;  // images des fenêtres témoins
     std::vector<Item> items;
+    bool waiting = false;       // pipelines de remplacement en préparation
     size_t step = 0;            // pair : témoin, impair : élément step / 2
     double entered = 0;         // début de la fenêtre courante (s)
     double last = 0;            // image précédente
@@ -95,6 +98,11 @@ double trimmed_mean(std::vector<double>& times) {
 
 void choose(const Item* item) {
     char text[17];
+    if (item && !item->swaps.empty()) {
+        pass_swap::use(static_cast<size_t>(item - g_run->items.data()));
+    } else {
+        pass_swap::none();
+    }
     const std::unique_lock lock(g_mutex);
     g_skipped.clear();
     g_filter = item ? item->filter : Filter{};
@@ -123,7 +131,12 @@ std::unique_ptr<Run> read_request() {
         bool shadows = false;
         while (words >> word) {
             if (word[0] != '@') {
-                item.prefixes.push_back(word);
+                const size_t equal = word.find('=');
+                if (equal == std::string::npos) {
+                    item.prefixes.push_back(word);
+                } else {
+                    item.swaps.push_back({word.substr(0, equal), word.substr(equal + 1)});
+                }
                 continue;
             }
             shadows = true;
@@ -252,13 +265,27 @@ void on_present() {
         DeleteFileW((folder() + L"passcost.txt").c_str());
         if (!g_run) return;
         diag::log("coût des passes : mesure de %zu éléments, %d tours", g_run->items.size(), g_run->rounds);
+        std::vector<std::vector<pass_swap::Order>> sets;
+        for (const Item& item : g_run->items) {
+            sets.push_back(item.swaps);
+            g_run->waiting = g_run->waiting || !item.swaps.empty();
+        }
+        if (g_run->waiting) pass_swap::prepare(std::move(sets));
         choose(nullptr);
+        if (g_run->waiting) return;
         g_running = true;
         g_run->entered = g_run->last = now();
         return;
     }
     Run& run = *g_run;
     const double time = now();
+    if (run.waiting) {
+        if (!pass_swap::ready()) return;
+        run.waiting = false;
+        g_running = true;
+        run.entered = run.last = time;
+        return;
+    }
     const double since = time - run.entered;
     if (run.step % 2 == 0) ++run.counted_frames;
     if (since > run.settle) run.times.push_back((time - run.last) * 1000);

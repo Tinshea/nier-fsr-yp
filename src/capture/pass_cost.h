@@ -12,6 +12,8 @@
 // 1x1) : ce qui reste est le travail sur les sommets, ce qui est gagné est le remplissage. Attention : le cadre
 // remis ensuite peut être faux (b4_s55), les cascades suivantes sont alors coupées aussi ; fiable pour @c3 seulement. Le résultat donne aussi,
 // par cascade et par taille, le nombre de dessins et d'indices par image.
+// « empreinte=fichier.cso » : au lieu de couper, dessine avec ce pixel shader (capture/pass_swap, avec son drapeau). Le
+// coût affiché est alors ce que ce remplacement fait gagner.
 // Une passe dont d'autres dépendent (la pré-passe de profondeur) ne se mesure pas ainsi : ce qui suit change aussi.
 #pragma once
 

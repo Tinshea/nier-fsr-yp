@@ -52,6 +52,10 @@ def set_lodmod(path: pathlib.Path, key: str, value: str) -> None:
 
 def start(args) -> int:
     p = paths_mod.load()
+    for name, _ in args.flag or []:
+        if not (name.startswith("nier_fsr_") and name.endswith(".flag")) or "/" in name or "\\" in name:
+            print(f"not a plugin flag: {name}")
+            return 1
     problems = safety.preflight(p.plugins, p.backup_root.path)
     if problems:
         for e in problems:
@@ -87,6 +91,9 @@ def start(args) -> int:
     if not lnk:
         print("desktop shortcut not found")
         return 1
+    for name, content in args.flag or []:  # wanted from the start; the caller removes them after the session
+        (p.plugins / name).write_text(content, encoding="utf-8")
+        print(f"flag: {name}")
     os.startfile(str(lnk))
     print(f"game started at {time.strftime('%H:%M:%S')}")
     return 0
@@ -195,7 +202,7 @@ def wait_status(bench: pathlib.Path, run_id: str, timeout_s: int) -> dict:
 
 
 def run(args) -> int:
-    start_args = argparse.Namespace(name=args.name, slot3_from_slot1=False, lodmod=None)
+    start_args = argparse.Namespace(name=args.name, slot3_from_slot1=False, lodmod=None, flag=None)
     if start(start_args):
         return 1
     p = paths_mod.load()
@@ -232,6 +239,8 @@ def main(argv=None) -> int:
     s.add_argument("name")
     s.add_argument("--slot3-from-slot1", action="store_true")
     s.add_argument("--lodmod", nargs="*")
+    s.add_argument("--flag", nargs=2, action="append", metavar=("NAME", "CONTENT"),
+                   help="flag file the plugin must find at the start, written after the checks")
     m = sub.add_parser("mark")
     m.add_argument("label")
     t = sub.add_parser("stop")
