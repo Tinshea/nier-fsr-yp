@@ -155,6 +155,11 @@ target_include_directories(compute_shaders_test PRIVATE src)
 target_link_libraries(compute_shaders_test PRIVATE d3d11 d3dcompiler)
 add_test(NAME compute_shaders COMMAND compute_shaders_test)
 
+add_executable(keep_awake_test tests/keep_awake_test.cpp)
+target_include_directories(keep_awake_test PRIVATE src)
+target_link_libraries(keep_awake_test PRIVATE powrprof)
+add_test(NAME keep_awake COMMAND keep_awake_test)
+
 add_executable(region_test tests/region_test.cpp src/fsr/region.cpp)
 target_include_directories(region_test PRIVATE src)
 add_test(NAME region COMMAND region_test)

@@ -18,6 +18,7 @@
 #include "bench/game_jump.h"
 #include "bench/game_state.h"
 #include "bench/json.h"
+#include "bench/keep_awake.h"
 #include "bench/metrics.h"
 #include "bench/run_safety.h"
 #include "bench/scene.h"
@@ -255,6 +256,7 @@ void horizontal(const float f[3], double out[2]) {
 }
 
 struct Run {
+    KeepAwake awake;  // the display stays on as long as the run exists
     Command command;
     Preset preset;
     std::vector<Scene> scenes;
@@ -1148,6 +1150,9 @@ void on_command(const Command& command) {
     g_run->command = command;
     g_run->dir = metrics::directory();
     diag::log("bench: run %s: preset %s", command.run_id.c_str(), command.preset.c_str());
+    if (!g_run->awake.active()) {
+        diag::log("bench: Windows refused to keep the display on; it may go to sleep during the run");
+    }
     set_phase(Phase::Preparing);
     start_worker(prepare);
 }
