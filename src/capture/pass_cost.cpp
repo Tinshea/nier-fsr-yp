@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <memory>
 #include <mutex>
@@ -28,8 +29,34 @@ std::unordered_set<const void*> g_skipped;
 // Vrai pendant toute la mesure, fenêtres témoins comprises : la recherche coûte alors pareil partout.
 std::atomic<bool> g_running{false};
 
+// Condition sur les dessins des ombres ; cascades = 0 : aucun dessin visé.
+struct Filter {
+    unsigned cascades = 0;  // un bit par cascade
+    uint64_t least = 0, below = UINT64_MAX;
+    bool point = false;
+};
+Filter g_filter;  // sous g_mutex
+
+// Dessins des ombres pendant les fenêtres témoins, par cascade et par taille.
+constexpr uint64_t kSizes[] = {300, 1500, 6000, 24000, UINT64_MAX};
+constexpr size_t kSizeCount = sizeof(kSizes) / sizeof(kSizes[0]);
+struct Tally {
+    std::atomic<uint64_t> draws{0}, indices{0};
+};
+Tally g_tally[4][kSizeCount];
+std::atomic<bool> g_counting{false};
+
+struct List {
+    float size = 0;  // côté de la texture des cascades, 0 : autre cible
+    D3D12_VIEWPORT viewport{};
+    D3D12_RECT scissor{};
+    bool has_scissor = false;
+};
+thread_local std::unordered_map<const void*, List> t_lists;
+
 struct Item {
     std::string name;
+    Filter filter;
     std::vector<std::string> prefixes;
     std::vector<double> costs;  // ms, un par tour
 };
@@ -37,6 +64,7 @@ struct Item {
 struct Run {
     double window = 0.6, settle = 0.3;
     int rounds = 5;
+    uint64_t counted_frames = 0;  // images des fenêtres témoins
     std::vector<Item> items;
     size_t step = 0;            // pair : témoin, impair : élément step / 2
     double entered = 0;         // début de la fenêtre courante (s)
@@ -69,6 +97,8 @@ void choose(const Item* item) {
     char text[17];
     const std::unique_lock lock(g_mutex);
     g_skipped.clear();
+    g_filter = item ? item->filter : Filter{};
+    g_counting = item == nullptr;
     if (!item) return;
     for (const auto& [pipeline, print] : g_prints) {
         std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(print));
@@ -90,7 +120,24 @@ std::unique_ptr<Run> read_request() {
         Item item;
         std::string word;
         if (!(words >> item.name)) continue;
-        while (words >> word) item.prefixes.push_back(word);
+        bool shadows = false;
+        while (words >> word) {
+            if (word[0] != '@') {
+                item.prefixes.push_back(word);
+                continue;
+            }
+            shadows = true;
+            if (word == "@point") {
+                item.filter.point = true;
+            } else if (word.size() == 3 && word[1] == 'c' && word[2] >= '0' && word[2] <= '3') {
+                item.filter.cascades |= 1u << (word[2] - '0');
+            } else if (word.compare(0, 3, "@lt") == 0) {
+                item.filter.below = std::strtoull(word.c_str() + 3, nullptr, 10);
+            } else if (word.compare(0, 3, "@ge") == 0) {
+                item.filter.least = std::strtoull(word.c_str() + 3, nullptr, 10);
+            }
+        }
+        if (shadows && item.filter.cascades == 0) item.filter.cascades = 0xF;
         run->items.push_back(std::move(item));
     }
     return run->items.empty() ? nullptr : std::move(run);
@@ -114,6 +161,15 @@ void finish(Run& run) {
     for (const Item& item : run.items) {
         out << item.name << " " << median(item.costs);
         for (const double cost : item.costs) out << " " << cost;
+        out << "\n";
+    }
+    const double frames = static_cast<double>((std::max<uint64_t>)(1, run.counted_frames));
+    for (size_t c = 0; c < 4; ++c) {
+        out << "cascade " << c << " draws/indices per frame";
+        for (size_t s = 0; s < kSizeCount; ++s) {
+            out << "  " << static_cast<double>(g_tally[c][s].draws.exchange(0)) / frames << "/"
+                << static_cast<double>(g_tally[c][s].indices.exchange(0)) / frames;
+        }
         out << "\n";
     }
     // Écrit par un fil à part : le fil d'affichage ne touche pas au disque.
@@ -142,6 +198,52 @@ bool skip(const void* pipeline) {
     return g_skipped.count(pipeline) != 0;
 }
 
+bool running() { return g_running.load(std::memory_order_relaxed); }
+
+void on_targets(const void* list, ID3D12Resource* color, ID3D12Resource* depth) {
+    List& state = t_lists[list];
+    state.size = 0;
+    if (!color || !depth) return;
+    const D3D12_RESOURCE_DESC desc = color->GetDesc();
+    if (desc.Format == DXGI_FORMAT_R32_FLOAT && desc.Width == desc.Height && desc.Width >= 2048 &&
+        depth->GetDesc().Format == DXGI_FORMAT_R32_TYPELESS) {
+        state.size = static_cast<float>(desc.Width);
+    }
+}
+
+void on_viewport(const void* list, const D3D12_VIEWPORT& viewport) { t_lists[list].viewport = viewport; }
+
+void on_scissor(const void* list, const D3D12_RECT& rect) {
+    List& state = t_lists[list];
+    state.scissor = rect;
+    state.has_scissor = true;
+}
+
+void on_list_reset(const void* list) { t_lists.erase(list); }
+
+Shadow shadow_draw(const void* list, uint64_t indices, D3D12_RECT& rect) {
+    const auto found = t_lists.find(list);
+    if (found == t_lists.end() || found->second.size == 0) return Shadow::Draw;
+    const List& state = found->second;
+    const float half = state.size / 2;
+    if (state.viewport.Width != half || state.viewport.Height != half) return Shadow::Draw;
+    const unsigned cascade = (state.viewport.TopLeftX >= half ? 1u : 0u) + (state.viewport.TopLeftY >= half ? 2u : 0u);
+    if (g_counting.load(std::memory_order_relaxed)) {
+        size_t size = 0;
+        while (indices >= kSizes[size] && size + 1 < kSizeCount) ++size;
+        g_tally[cascade][size].draws.fetch_add(1, std::memory_order_relaxed);
+        g_tally[cascade][size].indices.fetch_add(indices, std::memory_order_relaxed);
+    }
+    const std::shared_lock lock(g_mutex);
+    if (!(g_filter.cascades & (1u << cascade)) || indices < g_filter.least || indices >= g_filter.below) {
+        return Shadow::Draw;
+    }
+    if (!g_filter.point) return Shadow::Skip;
+    if (!state.has_scissor) return Shadow::Draw;
+    rect = state.scissor;
+    return Shadow::Point;
+}
+
 void on_present() {
     if (!g_run) {
         static unsigned frames = 0;
@@ -158,6 +260,7 @@ void on_present() {
     Run& run = *g_run;
     const double time = now();
     const double since = time - run.entered;
+    if (run.step % 2 == 0) ++run.counted_frames;
     if (since > run.settle) run.times.push_back((time - run.last) * 1000);
     run.last = time;
     if (since < run.settle + run.window) return;
@@ -169,6 +272,7 @@ void on_present() {
     if (run.step > 2 * run.items.size() * static_cast<size_t>(run.rounds)) {
         g_running = false;
         choose(nullptr);
+        g_counting = false;
         finish(run);
         g_run.reset();
         return;

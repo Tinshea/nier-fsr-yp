@@ -365,6 +365,9 @@ HRESULT STDMETHODCALLTYPE reset_hook(ID3D12GraphicsCommandList* self, ID3D12Comm
     list_state::on_reset(self, state);
     fsr_control::on_reset(self);
     shadow_cache::on_list_reset(self);
+    if (pass_cost::running()) {
+        pass_cost::on_list_reset(self);
+    }
     cost.stop();
     return ORIGINAL(ResetFn, slot::kListReset)(self, allocator, state);
 }
@@ -375,6 +378,25 @@ thread_local const void* t_velocity_list = nullptr;
 void note_shader(ID3D12GraphicsCommandList* self) {
     if (recording() && t_velocity_list == self) {
         shaders::write(list_state::current_pipeline(self));
+    }
+}
+
+// Mesure du coût des ombres (pass_cost) : dessin sauté, ou réduit à un pixel.
+template <class Draw>
+void draw_measured(ID3D12GraphicsCommandList* list, uint64_t indices, const Draw& draw) {
+    D3D12_RECT rect{};
+    switch (pass_cost::running() ? pass_cost::shadow_draw(list, indices, rect) : pass_cost::Shadow::Draw) {
+        case pass_cost::Shadow::Skip:
+            return;
+        case pass_cost::Shadow::Point: {
+            const D3D12_RECT point{0, 0, 1, 1};
+            hooks::original_cached<ScissorFn>(list, slot::kListRSSetScissorRects)(list, 1, &point);
+            draw();
+            hooks::original_cached<ScissorFn>(list, slot::kListRSSetScissorRects)(list, 1, &rect);
+            return;
+        }
+        case pass_cost::Shadow::Draw:
+            draw();
     }
 }
 
@@ -392,7 +414,8 @@ void STDMETHODCALLTYPE draw_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b
         note_inventory(self, false);
     }
     cost.stop();
-    ORIGINAL(DrawFn, slot::kListDrawInstanced)(self, a, b, c, d);
+    draw_measured(self, static_cast<uint64_t>(a) * b,
+                  [&] { ORIGINAL(DrawFn, slot::kListDrawInstanced)(self, a, b, c, d); });
 }
 
 void STDMETHODCALLTYPE draw_indexed_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b, UINT c, INT d, UINT e) {
@@ -409,7 +432,8 @@ void STDMETHODCALLTYPE draw_indexed_hook(ID3D12GraphicsCommandList* self, UINT a
         note_inventory(self, false);
     }
     cost.stop();
-    ORIGINAL(DrawIndexedFn, slot::kListDrawIndexedInstanced)(self, a, b, c, d, e);
+    draw_measured(self, static_cast<uint64_t>(a) * b,
+                  [&] { ORIGINAL(DrawIndexedFn, slot::kListDrawIndexedInstanced)(self, a, b, c, d, e); });
 }
 
 // Le moteur peut brancher la caméra avant les cibles de la pré-passe et ne pas la rebrancher ensuite (liste reprise,
@@ -534,6 +558,9 @@ void STDMETHODCALLTYPE viewports_hook(ID3D12GraphicsCommandList* self, UINT coun
     diag::hook_cost::Scope cost;
     if (count && viewports) {
         shadow_cache::on_viewport(self, viewports[0]);
+        if (pass_cost::running()) {
+            pass_cost::on_viewport(self, viewports[0]);
+        }
     }
     if (recording() && count && viewports) {
         const D3D12_VIEWPORT& v = viewports[0];
@@ -568,6 +595,9 @@ void STDMETHODCALLTYPE scissor_hook(ID3D12GraphicsCommandList* self, UINT count,
     if (region::enabled() && rects && count && count <= D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE) {
         region::scale_scissors(self, count, rects, reduced);
         rects = reduced;
+    }
+    if (pass_cost::running() && count && rects) {
+        pass_cost::on_scissor(self, rects[0]);
     }
     cost.stop();
     ORIGINAL(ScissorFn, slot::kListRSSetScissorRects)(self, count, rects);
@@ -695,11 +725,14 @@ void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT co
     if (depth && g_search.load(std::memory_order_relaxed)) {
         note_binding(count, targets, *depth);
     }
-    if (shadow_cache::enabled()) {
-        shadow_cache::on_targets(
-            self,
-            count == 1 && targets ? static_cast<ID3D12Resource*>(const_cast<void*>(view_resource(targets[0]))) : nullptr,
-            depth ? static_cast<ID3D12Resource*>(const_cast<void*>(view_resource(*depth))) : nullptr);
+    if (shadow_cache::enabled() || pass_cost::running()) {
+        auto* color =
+            count == 1 && targets ? static_cast<ID3D12Resource*>(const_cast<void*>(view_resource(targets[0]))) : nullptr;
+        auto* depth_buffer = depth ? static_cast<ID3D12Resource*>(const_cast<void*>(view_resource(*depth))) : nullptr;
+        shadow_cache::on_targets(self, color, depth_buffer);
+        if (pass_cost::running()) {
+            pass_cost::on_targets(self, color, depth_buffer);
+        }
     }
     if (count == 1 && targets && depth) {
         const void* color = view_resource(targets[0]);

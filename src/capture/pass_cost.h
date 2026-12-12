@@ -6,8 +6,16 @@
 // shader pour un pipeline sans pixel shader, ou de compute shader). Chaque élément est coupé entre deux fenêtres où
 // rien ne l'est ; son coût est la différence avec leur moyenne. Les images suivant chaque bascule (calage) ne
 // comptent pas. Résultat ajouté à nier_fsr_bench\passcost_result.txt ; le fichier de demande est effacé au début.
+// Ombres : un élément fait de mots en « @ » vise les dessins de la texture des cascades qui remplissent toutes ses
+// conditions : « @c0 » à « @c3 » (cascade, de la plus proche à la plus lointaine ; plusieurs possibles), « @lt600 » ou
+// « @ge600 » (indices du dessin, instances comprises). « @point » les garde mais les réduit à un pixel (cadre de
+// 1x1) : ce qui reste est le travail sur les sommets, ce qui est gagné est le remplissage. Attention : le cadre
+// remis ensuite peut être faux (b4_s55), les cascades suivantes sont alors coupées aussi ; fiable pour @c3 seulement. Le résultat donne aussi,
+// par cascade et par taille, le nombre de dessins et d'indices par image.
 // Une passe dont d'autres dépendent (la pré-passe de profondeur) ne se mesure pas ainsi : ce qui suit change aussi.
 #pragma once
+
+#include <d3d12.h>
 
 #include <cstdint>
 
@@ -18,6 +26,17 @@ void on_pipeline(const void* pipeline, uint64_t print);
 
 // Vrai si ce dessin ou ce calcul du jeu doit être ignoré en ce moment.
 bool skip(const void* pipeline);
+
+// Vrai pendant une mesure : les appels ci-dessous ne servent qu'alors.
+bool running();
+void on_targets(const void* list, ID3D12Resource* color, ID3D12Resource* depth);
+void on_viewport(const void* list, const D3D12_VIEWPORT& viewport);
+void on_scissor(const void* list, const D3D12_RECT& rect);
+void on_list_reset(const void* list);
+
+enum class Shadow { Draw, Skip, Point };
+// Dessin de `indices` indices (instances comprises). Point : le dessiner avec un cadre de 1x1, puis remettre `rect`.
+Shadow shadow_draw(const void* list, uint64_t indices, D3D12_RECT& rect);
 
 // À chaque Present du jeu.
 void on_present();
