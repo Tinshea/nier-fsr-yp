@@ -10,6 +10,7 @@
 #include "capture/inventory.h"
 #include "capture/pass_cost.h"
 #include "capture/pass_swap.h"
+#include "capture/hidden_census.h"
 #include "capture/shadow_census.h"
 #include "capture/passtime.h"
 #include "capture/pipeline_copy.h"
@@ -373,6 +374,9 @@ HRESULT STDMETHODCALLTYPE reset_hook(ID3D12GraphicsCommandList* self, ID3D12Comm
         pass_cost::on_list_reset(self);
     }
     shadow_census::on_list_reset(self);
+    if (hidden_census::busy()) {
+        hidden_census::on_list_reset(self);
+    }
     shadow_trim::on_list_reset(self);
     cost.stop();
     return ORIGINAL(ResetFn, slot::kListReset)(self, allocator, state);
@@ -431,8 +435,15 @@ void STDMETHODCALLTYPE draw_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b
         note_inventory(self, false);
     }
     cost.stop();
+    const bool counted = hidden_census::busy();
+    if (counted) {
+        hidden_census::before_draw(self, list_state::current_pipeline(self), false, a, b, 0, static_cast<INT>(c));
+    }
     draw_measured(self, static_cast<uint64_t>(a) * b,
                   [&] { ORIGINAL(DrawFn, slot::kListDrawInstanced)(self, a, b, c, d); });
+    if (counted) {
+        hidden_census::after_draw(self);
+    }
 }
 
 void STDMETHODCALLTYPE draw_indexed_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b, UINT c, INT d, UINT e) {
@@ -453,8 +464,15 @@ void STDMETHODCALLTYPE draw_indexed_hook(ID3D12GraphicsCommandList* self, UINT a
         note_inventory(self, false);
     }
     cost.stop();
+    const bool counted = hidden_census::busy();
+    if (counted) {
+        hidden_census::before_draw(self, list_state::current_pipeline(self), true, a, b, c, d);
+    }
     draw_measured(self, static_cast<uint64_t>(a) * b,
                   [&] { ORIGINAL(DrawIndexedFn, slot::kListDrawIndexedInstanced)(self, a, b, c, d, e); });
+    if (counted) {
+        hidden_census::after_draw(self);
+    }
     shadow_trim::after_draw(self);
 }
 
@@ -786,6 +804,11 @@ void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT co
             t_velocity_list = nullptr;
         }
     }
+    if (hidden_census::busy()) {
+        hidden_census::on_targets(self, prepass ? hidden_census::Pass::Prepass
+                                        : scene ? hidden_census::Pass::Scene
+                                                : hidden_census::Pass::None);
+    }
     if (prepass) {
         t_prepass_list = self;
     } else if (t_prepass_list == self) {
@@ -1040,6 +1063,9 @@ void STDMETHODCALLTYPE vertex_buffers_hook(ID3D12GraphicsCommandList* self, UINT
 void STDMETHODCALLTYPE index_buffer_hook(ID3D12GraphicsCommandList* self, const D3D12_INDEX_BUFFER_VIEW* view) {
     diag::hook_cost::Scope cost;
     shadow_census::on_index_buffer(self, view);
+    if (hidden_census::busy()) {
+        hidden_census::on_index_buffer(self, view);
+    }
     shadow_trim::on_index_buffer(self, view);
     cost.stop();
     ORIGINAL(IndexBufferFn, slot::kListIASetIndexBuffer)(self, view);
@@ -1467,6 +1493,7 @@ HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_G
     }
     if (SUCCEEDED(result) && desc && pipeline && *pipeline) {
         pass_cost::on_pipeline(*pipeline, print_of(desc->PS.pShaderBytecode ? desc->PS : desc->VS));
+        hidden_census::on_pipeline(*pipeline, *desc, print_of(desc->VS), print_of(desc->PS));
         if (shadow_census::enabled()) {
             shadow_census::on_pipeline(*pipeline, *desc, print_of(desc->VS));
         }
@@ -1614,6 +1641,7 @@ void on_device(ID3D12Device* device) {
     }
     read_region_flag();
     shadow_census::on_device(device);
+    hidden_census::on_device(device);
     shadow_trim::on_device(device, menu::shadow_trim_enabled());
     inventory::install(device, &tracked_name);
     pass_swap::on_device(device);  // après l'inventaire, qui garde sa propre interception des vues s'il est actif
@@ -1685,7 +1713,7 @@ void update_list_hooks() {
     static unsigned frames = 0;
     const bool wanted = fsr_control::needed() || recording() || inventory::active() ||
                         view::mode() != view::Mode::Off || g_keep_hooks.read() || pass_cost::running() ||
-                        shadow_census::enabled() ||
+                        shadow_census::enabled() || hidden_census::busy() ||
                         diag::file_watch::exists(diag::directory() + L"nier_fsr_capture.flag");
     if (wanted != on) {
         const hooks::GroupSwitch done = hooks::set_group_active(hooks::kListGroup, wanted);
@@ -1724,6 +1752,7 @@ void on_present(IDXGISwapChain* chain) {
     shadow_cache::on_present(menu::half_rate_shadows_enabled());
     pass_cost::on_present();
     shadow_census::on_present(g_queue);
+    hidden_census::on_present(g_queue);
     const bool trimming = pass_cost::trimming();
     shadow_trim::on_present(g_queue, menu::shadow_trim_enabled(), pass_cost::running() ? &trimming : nullptr);
     update_list_hooks();

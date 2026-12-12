@@ -26,7 +26,7 @@ add_library(nier_fsr SHARED
     src/capture/shaders.cpp
     src/capture/inventory.cpp
     src/capture/passtime.cpp src/capture/pass_cost.cpp src/capture/pass_swap.cpp
-    src/capture/shadow_census.cpp
+    src/capture/shadow_census.cpp src/capture/hidden_census.cpp
     src/camera/camera.cpp
     src/view/debug_view.cpp
     src/menu/menu.cpp
@@ -168,6 +168,14 @@ target_include_directories(shadow_census_test PRIVATE src)
 target_link_libraries(shadow_census_test PRIVATE d3d12 dxgi)
 add_test(NAME shadow_census COMMAND shadow_census_test)
 set_tests_properties(shadow_census PROPERTIES RESOURCE_LOCK log)
+
+# Objets dessinés mais cachés, sur de vrais dessins de la carte graphique logicielle, hors jeu.
+add_executable(hidden_census_test tests/hidden_census_test.cpp src/capture/hidden_census.cpp src/capture/constants.cpp
+               src/fsr/list_state.cpp src/diag/log.cpp src/diag/file_watch.cpp)
+target_include_directories(hidden_census_test PRIVATE src)
+target_link_libraries(hidden_census_test PRIVATE d3d12 dxgi d3dcompiler)
+add_test(NAME hidden_census COMMAND hidden_census_test)
+set_tests_properties(hidden_census PROPERTIES RESOURCE_LOCK log)
 
 # Tri des ombres sur de vrais dessins de la carte graphique logicielle, hors jeu.
 add_executable(shadow_trim_test tests/shadow_trim_test.cpp src/fsr/shadow_trim.cpp src/capture/constants.cpp
