@@ -37,7 +37,9 @@ using capture::vertex_input::kSlots;
 // Vertex shaders du décor fixe : position = cb5 (monde -> cascade) x cb11 (objet) x sommet, rien d'autre.
 constexpr uint64_t kShaders[] = {0x86c1ddecf74acb7e, 0x34f08d2d870d4606};
 constexpr UINT kWorldRoot = 11, kLightRoot = 5;
-constexpr UINT kLeast = 1500;             // indices : en dessous, un dessin ne coûte presque rien
+// Chaque dessin testé coûte du temps de processeur. Les dessins plus petits et la cascade la plus lointaine (où
+// presque tout est dans le carré) font la moitié des tests pour un dixième du gain : pas testés (notes/bench/b4.md).
+constexpr UINT kLeast = 3000;  // indices
 constexpr float kMargin = 0.05f;          // en demi-largeurs de cascade
 constexpr unsigned kWait = 3;             // images entre le premier dessin d'un objet et sa recopie : il est alors rempli
 constexpr unsigned kRecheckEvery = 10;    // images entre deux remesures
@@ -105,13 +107,15 @@ std::atomic<uint64_t> g_tested{0}, g_skipped{0}, g_indices{0};
 
 struct List {
     float size = 0;  // côté de la texture des cascades, 0 : autre cible
-    bool quarter = false;
+    bool tested = false;  // une des trois premières cascades
     std::array<D3D12_VERTEX_BUFFER_VIEW, kSlots> vertices{};
     D3D12_INDEX_BUFFER_VIEW indices{};
     Address light_address = 0;  // matrice de cascade déjà lue sur cette liste
     float light[16] = {};
 };
 thread_local std::unordered_map<const void*, List> t_lists;
+thread_local const void* t_last_list = nullptr;  // la dernière servie est gardée sous la main
+thread_local List* t_last = nullptr;
 thread_local UINT t_query = kQueries;  // question ouverte autour du dessin en cours
 
 // Recopie en cours : au fil d'affichage, puis au fil de calcul tant que g_busy.
@@ -153,6 +157,14 @@ struct Questions {
 };
 Questions g_questions;
 bool g_on = true;  // mode demandé par shadowtrim.txt
+
+List& list_of(const void* list) {
+    if (list != t_last_list) {
+        t_last = &t_lists[list];
+        t_last_list = list;
+    }
+    return *t_last;
+}
 
 // Les fonctions « _locked » : g_mutex est tenu en écriture.
 void forget_users_locked(Address buffer, Address begin, Address end) {
@@ -506,14 +518,14 @@ void forget_all() {
 }
 
 void on_list_reset(const void* list) {
-    if (g_ready) t_lists.erase(list);
+    if (g_ready) list_of(list) = List{};
 }
 
 void on_targets(const void* list, ID3D12Resource* color, ID3D12Resource* depth) {
     if (!g_ready) return;
-    List& state = t_lists[list];
+    List& state = list_of(list);
     state.size = 0;
-    state.quarter = false;  // le jeu pose le viewport après les cibles
+    state.tested = false;  // le jeu pose le viewport après les cibles
     if (!color || !depth) return;
     const D3D12_RESOURCE_DESC desc = color->GetDesc();
     if (desc.Format == DXGI_FORMAT_R32_FLOAT && desc.Width == desc.Height && desc.Width >= 2048 &&
@@ -524,17 +536,17 @@ void on_targets(const void* list, ID3D12Resource* color, ID3D12Resource* depth) 
 
 void on_viewport(const void* list, const D3D12_VIEWPORT& viewport) {
     if (!g_ready) return;
-    const auto found = t_lists.find(list);
-    if (found == t_lists.end() || found->second.size == 0) return;
-    const float half = found->second.size / 2;
-    found->second.quarter = viewport.Width == half && viewport.Height == half &&
-                            (viewport.TopLeftX == 0 || viewport.TopLeftX == half) &&
-                            (viewport.TopLeftY == 0 || viewport.TopLeftY == half);
+    List& state = list_of(list);
+    if (state.size == 0) return;
+    const float half = state.size / 2;
+    const bool right = viewport.TopLeftX == half, low = viewport.TopLeftY == half;
+    state.tested = viewport.Width == half && viewport.Height == half && (right || viewport.TopLeftX == 0) &&
+                   (low || viewport.TopLeftY == 0) && !(right && low);
 }
 
 void on_vertex_buffers(const void* list, UINT first, UINT count, const D3D12_VERTEX_BUFFER_VIEW* views) {
     if (!g_ready || list_state::ours_active()) return;
-    List& state = t_lists[list];
+    List& state = list_of(list);
     for (UINT i = 0; i < count && first + i < kSlots; ++i) {
         state.vertices[first + i] = views ? views[i] : D3D12_VERTEX_BUFFER_VIEW{};
     }
@@ -542,7 +554,7 @@ void on_vertex_buffers(const void* list, UINT first, UINT count, const D3D12_VER
 
 void on_index_buffer(const void* list, const D3D12_INDEX_BUFFER_VIEW* view) {
     if (!g_ready || list_state::ours_active()) return;
-    t_lists[list].indices = view ? *view : D3D12_INDEX_BUFFER_VIEW{};
+    list_of(list).indices = view ? *view : D3D12_INDEX_BUFFER_VIEW{};
 }
 
 bool skip_draw(ID3D12GraphicsCommandList* list, const void* pipeline, UINT count, UINT instances, UINT first, INT base) {
@@ -550,9 +562,8 @@ bool skip_draw(ID3D12GraphicsCommandList* list, const void* pipeline, UINT count
         list_state::ours_active()) {
         return false;
     }
-    const auto state = t_lists.find(list);
-    if (state == t_lists.end() || !state->second.quarter) return false;
-    List& now = state->second;
+    List& now = list_of(list);
+    if (!now.tested) return false;
     const unsigned frame = g_frame.load(std::memory_order_relaxed);
     Key key;
     UINT vertex_bytes = 0;
@@ -594,12 +605,8 @@ bool skip_draw(ID3D12GraphicsCommandList* list, const void* pipeline, UINT count
     }
     const bool checking = g_checking.load(std::memory_order_relaxed);
     if (!known || (!checking && !g_active.load(std::memory_order_relaxed))) return false;
-    Address world_address = 0, light_address = 0;
-    list_state::for_each_root(list, list_state::kGraphics, [&](const list_state::Param& param) {
-        if (param.kind != list_state::Kind::Cbv) return;
-        if (param.root == kWorldRoot) world_address = param.value;
-        if (param.root == kLightRoot) light_address = param.value;
-    });
+    const Address world_address = list_state::current_cbv(list, list_state::kGraphics, kWorldRoot);
+    const Address light_address = list_state::current_cbv(list, list_state::kGraphics, kLightRoot);
     if (light_address != now.light_address || !light_address) {
         now.light_address = 0;
         if (!read_matrix(light_address, now.light)) return false;

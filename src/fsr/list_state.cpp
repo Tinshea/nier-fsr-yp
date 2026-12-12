@@ -180,6 +180,15 @@ void for_each_root(const void* list, Bind bind, const std::function<void(const P
     }
 }
 
+D3D12_GPU_VIRTUAL_ADDRESS current_cbv(const void* list, Bind bind, UINT root) {
+    const State* state = state_of(list);
+    if (state == nullptr || root >= state->bindings[bind].used) {
+        return 0;
+    }
+    const Root& entry = state->bindings[bind].roots[root];
+    return entry.kind == Kind::Cbv ? entry.value : 0;
+}
+
 bool ours_active() { return t_ours != 0; }
 
 void restore(ID3D12GraphicsCommandList* list, const Calls& calls) {

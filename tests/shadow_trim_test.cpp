@@ -28,7 +28,7 @@ using Microsoft::WRL::ComPtr;
 
 namespace {
 
-constexpr UINT kIndices = 1500;
+constexpr UINT kIndices = 3000;
 constexpr UINT64 kSize = 65536;
 constexpr uint64_t kShader = 0x86c1ddecf74acb7e;
 
@@ -195,7 +195,7 @@ int main() {
 
     ID3D12Resource* source = mesh.Get();
     ID3D12PipelineState* used = pipeline.Get();
-    float corner = 1024;  // quart en bas à droite
+    float corner = 0;  // quart en haut à gauche, la cascade la plus proche
     float side = 1024;
     bool skipped[2] = {};
     // Une image du jeu, interceptions comprises.
@@ -265,9 +265,11 @@ int main() {
     used = other.Get();  // shader inconnu
     CHECK(frame() && !skipped[0] && !skipped[1]);
     used = pipeline.Get();
-    corner = 0, side = 2048;  // pas un quart de la texture
+    side = 2048;  // pas un quart de la texture
     CHECK(frame() && !skipped[0] && !skipped[1]);
-    corner = side = 1024;
+    side = corner = 1024;  // la cascade la plus lointaine : pas testée
+    CHECK(frame() && !skipped[0] && !skipped[1]);
+    corner = 0;
     values[128 + 3] = -3;  // la cascade suit le second objet : les rôles s'échangent
     CHECK(frame() && skipped[0] && !skipped[1]);
     values[128 + 3] = 0;

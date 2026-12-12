@@ -58,6 +58,8 @@ struct Param {
 
 ID3D12RootSignature* current_signature(const void* list, Bind bind);
 void for_each_root(const void* list, Bind bind, const std::function<void(const Param&)>& action);
+// Adresse du bloc de constantes branché sur ce paramètre, 0 si aucun. Bien plus rapide que for_each_root.
+D3D12_GPU_VIRTUAL_ADDRESS current_cbv(const void* list, Bind bind, UINT root);
 // Vrai pendant nos propres appels (voir Ours).
 bool ours_active();
 

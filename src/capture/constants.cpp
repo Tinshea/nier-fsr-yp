@@ -9,6 +9,7 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <shared_mutex>
 #include <vector>
 
 #include "diag/log.h"
@@ -26,8 +27,10 @@ struct Buffer {
     const unsigned char* data;
 };
 
-std::mutex g_mutex;
+// Lu par tous les fils du jeu à la fois (tri et tour de rôle des ombres) : lecture partagée.
+std::shared_mutex g_buffers_mutex;
 std::map<D3D12_GPU_VIRTUAL_ADDRESS, Buffer> g_buffers;
+std::mutex g_mutex;  // protège le relevé ; pris avant g_buffers_mutex
 std::set<size_t> g_seen;
 std::vector<char> g_output;
 size_t g_records = 0;
@@ -54,7 +57,7 @@ void on_buffer(ID3D12Resource* buffer, const D3D12_RESOURCE_DESC& desc) {
 }
 
 void track(D3D12_GPU_VIRTUAL_ADDRESS address, UINT64 size, const void* data) {
-    const std::lock_guard lock(g_mutex);
+    const std::unique_lock lock(g_buffers_mutex);
     // Les libérations ne nous sont pas signalées : un nouveau tampon remplace tout ce qu'il recouvre,
     // sinon un ancien placé à une adresse plus haute serait choisi à sa place.
     auto first = g_buffers.lower_bound(address);
@@ -69,14 +72,22 @@ void track(D3D12_GPU_VIRTUAL_ADDRESS address, UINT64 size, const void* data) {
 }
 
 bool read(D3D12_GPU_VIRTUAL_ADDRESS address, void* out, size_t size) {
-    const std::lock_guard lock(g_mutex);
-    auto found = g_buffers.upper_bound(address);
-    if (found == g_buffers.begin()) {
-        return false;
+    const unsigned char* data = nullptr;
+    {
+        const std::shared_lock lock(g_buffers_mutex);
+        auto found = g_buffers.upper_bound(address);
+        if (found == g_buffers.begin()) {
+            return false;
+        }
+        --found;
+        const UINT64 offset = address - found->first;
+        if (offset + size > found->second.size) {
+            return false;
+        }
+        data = found->second.data + offset;
     }
-    --found;
-    const UINT64 offset = address - found->first;
-    return offset + size <= found->second.size && safe_copy(out, found->second.data + offset, size);
+    // Hors du verrou : la copie est la partie lente, et elle supporte un tampon libéré entre-temps.
+    return safe_copy(out, data, size);
 }
 
 void begin() {
@@ -95,6 +106,7 @@ void record(int frame, const std::string& context, const char* kind, unsigned ro
     if (g_records >= kMaxRecords || g_reads >= kMaxReads) {
         return;
     }
+    const std::shared_lock buffers(g_buffers_mutex);
     auto found = g_buffers.upper_bound(address);
     if (found == g_buffers.begin()) {
         ++g_unreadable;
@@ -134,6 +146,7 @@ void record(int frame, const std::string& context, const char* kind, unsigned ro
 
 void write(int capture_index) {
     const std::lock_guard lock(g_mutex);
+    const std::shared_lock buffers(g_buffers_mutex);
     const std::wstring path = diag::directory() + L"nier_fsr_cb_" + std::to_wstring(capture_index) + L".bin";
     FILE* file = nullptr;
     if (_wfopen_s(&file, path.c_str(), L"wb") == 0 && file != nullptr) {
