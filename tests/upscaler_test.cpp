@@ -41,6 +41,15 @@ float channel(UINT value, int bits) {
     return exponent == 0 ? std::ldexp(mantissa, -14) : std::ldexp(1 + mantissa, exponent - 15);
 }
 
+int g_prepared = 0;
+UINT g_prepared_width = 0;
+bool g_prepared_maps = false;
+void on_prepared(const fsr::Prepared& in) {
+    ++g_prepared;
+    g_prepared_width = in.width;
+    g_prepared_maps = in.depth && in.motion && in.jitter_x == 0 && in.jitter_y == 0;
+}
+
 bool close_to(float value, float expected) { return std::fabs(value - expected) < 0.05f * expected + 0.01f; }
 
 }  // namespace
@@ -140,10 +149,14 @@ int main(int argc, char** argv) {
     UINT64 frequency = 0;
     CHECK(SUCCEEDED(queue->GetTimestampFrequency(&frequency)));
     fsr::set_timestamp_frequency(frequency);
-    // FSR 3.1 puis FSR 4 : le second remplace le contexte du premier en cours de route.
-    const int versions[] = {3, 4};
-    for (int pass = 0; pass < 2; ++pass) {
-    fsr::set_version(versions[pass]);
+    fsr::set_prepared_callback(&on_prepared);
+    // Préparation seule (génération d'images sans FSR), puis FSR 3.1, puis FSR 4, qui remplace le contexte du premier en
+    // cours de route, puis la préparation seule de nouveau.
+    const int versions[] = {0, 3, 4, 0};
+    for (int pass = 0; pass < 4; ++pass) {
+    const bool alone = versions[pass] == 0;
+    if (!alone) fsr::set_version(versions[pass]);
+    g_prepared = 0;
     for (int frame = 0; frame < kFrames; ++frame) {
         transition(kColorState, D3D12_RESOURCE_STATE_RENDER_TARGET);
         const D3D12_RECT left{0, 0, static_cast<LONG>(kWidth / 2), static_cast<LONG>(kHeight)};
@@ -155,7 +168,7 @@ int main(int argc, char** argv) {
         motion.continuous = frame > 0;
         const fsr::Inputs inputs{list.Get(), color.Get(), kColorState, depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE,
                                  0, 0, motion, 16.7f, frame == 0};
-        CHECK(fsr::dispatch(inputs));
+        CHECK(alone ? fsr::prepare_only(inputs) : fsr::dispatch(inputs));
         CHECK(!fsr::failed());
         CHECK(run());
     }
@@ -163,6 +176,11 @@ int main(int argc, char** argv) {
     std::printf("FSR %d en %ux%u : %.2f ms (preparation %.2f, FSR %.2f, recopie %.2f), %u mesures\n",
                 versions[pass], kWidth, kHeight, cost.total(), cost.prepare, cost.fsr, cost.copy, cost.samples);
     CHECK(cost.samples > 0);
+    CHECK(g_prepared == kFrames && g_prepared_width == kWidth && g_prepared_maps);
+    ID3D12Resource* upscaled = nullptr;
+    D3D12_RESOURCE_STATES upscaled_state{};
+    CHECK(fsr::take_upscaled(list.Get(), upscaled, upscaled_state) == !alone);  // seul FSR réécrit la scène
+    CHECK(!alone || cost.fsr < 0.05);
     // Les ratios des modes, tels que FidelityFX les donne (region::ratio_for_mode doit être identique).
     {
         const float expected[5] = {1.0f, 1.5f, 1.7f, 2.0f, 3.0f};

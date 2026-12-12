@@ -1,4 +1,5 @@
-// Décide quand lancer FSR : une fois par image, au moment où le jeu quitte la scène pour le bloom.
+// Décide quand lancer FSR : une fois par image, au moment où le jeu quitte la scène pour le bloom. Sans FSR mais avec
+// la génération d'images, le même moment sert à préparer la profondeur et les mouvements, sans toucher à la scène.
 // Le réglage « FSR 3.1 » du menu active à la fois le jitter et FSR.
 #pragma once
 
@@ -24,6 +25,10 @@ void on_targets(ID3D12GraphicsCommandList* list, const D3D12_RESOURCE_DESC& targ
                 const void* resource, bool backbuffer);
 void on_present(ID3D12CommandQueue* queue);
 
+// Le plugin a du travail dans la scène : FSR, ou la génération d'images seule. Faux : les interceptions des command
+// lists ne servent à rien.
+bool needed();
+
 // Réglages changés (zone de rendu, vitesse des objets) : FSR repart sans les images accumulées.
 void request_reset();
 
@@ -31,7 +36,7 @@ void request_reset();
 struct Totals {
     unsigned long long prepasses = 0;   // pré-passes de profondeur vues (une par image de scène 3D)
     unsigned long long blooms = 0;      // fins de scène reconnues (passage au bloom)
-    unsigned long long dispatches = 0;  // lancements de FSR
+    unsigned long long dispatches = 0;  // lancements de FSR, ou préparations de la génération d'images seule
 };
 Totals totals();
 

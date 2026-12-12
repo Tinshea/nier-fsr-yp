@@ -129,6 +129,7 @@ struct Pending {
 };
 Pending g_pending;
 std::atomic<float> g_sharpness{0.5f};
+bool g_upscaling = true;  // dernier passage : avec FSR, ou préparation seule (mesures à ne pas mélanger)
 bool g_split[8]{};  // mesure faite en deux temps : le reste de l'image est entre les deux
 int g_messages = 0;
 bool g_debug_refused = false;  // vue de débogage, par le dernier contexte créé
@@ -278,16 +279,17 @@ uint64_t find_version(int major, const char*& name) {
 
 // `output_format` inconnu : agrandissement, la sortie appartient à l'appelant et l'entrée est l'image finale
 // (couleurs déjà corrigées pour l'écran) et non la scène HDR.
+// `upscale` faux : seulement les textures de préparation, sans contexte FSR (un contexte déjà là est gardé).
 bool create_sized(Sized& current, Sized& retired, UINT width, UINT height, UINT out_width, UINT out_height,
-                  DXGI_FORMAT output_format) {
+                  DXGI_FORMAT output_format, bool upscale) {
     if (current.width == width && current.height == height && current.out_width == out_width &&
-        current.out_height == out_height && current.major == g_major) {
+        current.out_height == out_height && (!upscale || (current.context && current.major == g_major))) {
         return true;
     }
     release(retired);
     retired = current;
     current = Sized{};
-    const bool native = output_format != DXGI_FORMAT_UNKNOWN;
+    const bool native = upscale && output_format != DXGI_FORMAT_UNKNOWN;
     Sized sized;
     sized.width = width;
     sized.height = height;
@@ -304,7 +306,10 @@ bool create_sized(Sized& current, Sized& retired, UINT width, UINT height, UINT 
         sized.output = create_texture(width, height, output_format, kUav, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     }
     // Facultatif : sans lui, FSR tourne sans masque réactif.
-    sized.reactive = create_texture(width, height, DXGI_FORMAT_R8_UNORM, kUav, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    if (upscale) {
+        sized.reactive =
+            create_texture(width, height, DXGI_FORMAT_R8_UNORM, kUav, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    }
     const D3D12_DESCRIPTOR_HEAP_DESC heap{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 4,
                                           D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0};
     g_device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&sized.heap));
@@ -329,6 +334,11 @@ bool create_sized(Sized& current, Sized& retired, UINT width, UINT height, UINT 
     g_device->CreateUnorderedAccessView(sized.depth, nullptr, nullptr, handle);
     handle.ptr += step;
     g_device->CreateUnorderedAccessView(sized.motion, nullptr, nullptr, handle);
+    if (!upscale) {
+        current = sized;
+        diag::log("préparation sans FSR : textures %ux%u (génération d'images seule)", width, height);
+        return true;
+    }
 
     ffxCreateBackendDX12Desc backend{};
     backend.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_DX12;
@@ -457,8 +467,12 @@ void read_timing(UINT slot) {
     ++g_totals.samples;
     if (++g_sum.samples >= kReport) {
         const Cost cost = average(g_sum);
-        diag::log("FSR : coût %.2f ms en moyenne (préparation %.2f, FSR %.2f, recopie %.2f), %.2f ms au pire",
-                  cost.total(), cost.prepare, cost.fsr, cost.copy, g_worst);
+        if (g_upscaling) {
+            diag::log("FSR : coût %.2f ms en moyenne (préparation %.2f, FSR %.2f, recopie %.2f), %.2f ms au pire",
+                      cost.total(), cost.prepare, cost.fsr, cost.copy, g_worst);
+        } else {
+            diag::log("préparation sans FSR : %.2f ms en moyenne, %.2f ms au pire", cost.total(), g_worst);
+        }
         g_sum = Cost{};
         g_worst = 0;
     }
@@ -635,6 +649,10 @@ void prepare_inputs(const Inputs& in, Sized& sized) {
 
 void set_prepared_callback(void (*callback)(const Prepared&)) { g_prepared_callback = callback; }
 
+namespace {
+bool record(const Inputs& in, bool upscale);
+}
+
 void set_library(const std::wstring& path) {
     const std::lock_guard lock(g_mutex);
     g_library = path;
@@ -642,6 +660,18 @@ void set_library(const std::wstring& path) {
 
 bool dispatch(const Inputs& in) {
     const std::lock_guard lock(g_mutex);
+    return record(in, true);
+}
+
+bool prepare_only(const Inputs& in) {
+    const std::lock_guard lock(g_mutex);
+    return record(in, false);
+}
+
+namespace {
+
+// Sous g_mutex.
+bool record(const Inputs& in, bool upscale) {
     if (g_failed || !in.list || !in.color || !in.depth) {
         return false;
     }
@@ -666,10 +696,17 @@ bool dispatch(const Inputs& in) {
     }
     const UINT width = static_cast<UINT>(color.Width);
     if (!create_shared() ||
-        !create_sized(g_current, g_retired, width, color.Height, width, color.Height, color.Format)) {
+        !create_sized(g_current, g_retired, width, color.Height, width, color.Height, color.Format,
+                      upscale)) {
         return false;
     }
     Sized& sized = g_current;
+    if (upscale != g_upscaling) {
+        g_upscaling = upscale;
+        g_count = 0;  // les mesures en attente sont celles de l'autre mode
+        g_sum = Cost{};
+        g_worst = 0;
+    }
     if (g_frequency && !g_queries) {
         create_timer();
     }
@@ -688,7 +725,21 @@ bool dispatch(const Inputs& in) {
             in.list->EndQuery(g_queries, D3D12_QUERY_TYPE_TIMESTAMP, slot * kStamps + index);
         }
     };
+    const auto finish = [&] {
+        if (timed) {
+            stamp(3);
+            in.list->ResolveQueryData(g_queries, D3D12_QUERY_TYPE_TIMESTAMP, slot * kStamps, kStamps, g_times,
+                                      slot * kStamps * sizeof(UINT64));
+        }
+    };
     prepare_inputs(in, sized);
+    if (!upscale) {
+        g_opaque_ready = false;
+        stamp(1);
+        stamp(2);
+        finish();
+        return true;
+    }
 
     D3D12_RESOURCE_BARRIER barrier = transition(in.color, in.color_state, kRead);
     in.list->ResourceBarrier(1, &barrier);
@@ -750,13 +801,11 @@ bool dispatch(const Inputs& in) {
     g_upscaled_state.store(in.color_state);
     g_upscaled_list.store(in.list);
     g_upscaled_color.store(in.color);
-    if (timed) {
-        stamp(3);
-        in.list->ResolveQueryData(g_queries, D3D12_QUERY_TYPE_TIMESTAMP, slot * kStamps, kStamps, g_times,
-                                  slot * kStamps * sizeof(UINT64));
-    }
+    finish();
     return true;
 }
+
+}  // namespace
 
 bool capture_opaque(ID3D12GraphicsCommandList* list, ID3D12Resource* color, UINT width, UINT height) {
     const std::lock_guard lock(g_mutex);

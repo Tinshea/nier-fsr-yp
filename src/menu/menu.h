@@ -34,14 +34,17 @@ int mode();
 bool reactive_mask_wanted();
 // Vitesse des objets du jeu envoyée à FSR (P4). Demande l'option Blur du jeu ; lu au lancement du jeu.
 bool object_velocity_enabled();
+// La même, seulement si elle sert : avec FSR ou la génération d'images. Sinon le plugin ne force pas Blur dans le jeu,
+// dont il ne pourrait plus retirer le flou.
+bool object_velocity_needed();
 // Réserve de mémoire graphique (hooks/memory_pool.h). On par défaut ; vaut pour les créations suivantes.
 bool memory_pool_enabled();
 // Mise en veille des ouvriers de NAMS sans travail (hooks/spin_fix.h). On par défaut ; s'applique aussitôt.
 bool worker_sleep_enabled();
-// Ombres lointaines à tour de rôle (fsr/shadow_cache.h). On par défaut ; s'applique aussitôt, avec FSR seulement.
+// Ombres lointaines à tour de rôle (fsr/shadow_cache.h). On par défaut ; s'applique aussitôt, avec FSR ou la génération d'images.
 bool half_rate_shadows_enabled();
 // Tri des ombres (fsr/shadow_trim.h). On par défaut ; coupé aussitôt, mais remis au lancement suivant si le jeu a démarré
-// sans. Avec FSR seulement.
+// sans. Avec FSR ou la génération d'images seulement.
 bool shadow_trim_enabled();
 
 }  // namespace menu

@@ -45,7 +45,7 @@ struct Prepared {
     bool reset;
 };
 
-// Appelé par dispatch() après cette préparation, dans la même command list. Nul : personne.
+// Appelé par dispatch() et prepare_only() après cette préparation, dans la même command list. Nul : personne.
 void set_prepared_callback(void (*callback)(const Prepared&));
 
 // Chemin complet de amd_fidelityfx_dx12.dll.
@@ -73,6 +73,9 @@ Totals totals();
 
 // Faux : rien n'a été enregistré (bibliothèque absente, échec de création) ; la scène est intacte.
 bool dispatch(const Inputs& inputs);
+// Génération d'images sans FSR : prépare seulement la profondeur et les mouvements, et les donne à la fonction de
+// set_prepared_callback(). La scène n'est pas touchée et aucun contexte FSR n'est créé. Mêmes règles que dispatch().
+bool prepare_only(const Inputs& inputs);
 
 // P3 : au début des effets transparents, copie la zone de rendu (width x height) de `color`, alors en
 // RENDER_TARGET, dans une texture du plugin. dispatch() génère ensuite le masque réactif d'après cette copie et

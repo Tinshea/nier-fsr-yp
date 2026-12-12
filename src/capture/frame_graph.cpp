@@ -1374,7 +1374,7 @@ VariantKey wanted_key() {
     if (mode >= 1 && menu::fsr_enabled() && !region::blocked()) {
         key.ratio_milli = static_cast<int>(std::lround(region::ratio_for_mode(mode - 1) * 1000.0f));
     }
-    key.velocity = menu::object_velocity_enabled();
+    key.velocity = menu::object_velocity_needed();
     return key;
 }
 
@@ -1674,7 +1674,7 @@ void mark_plugin_work(ID3D12GraphicsCommandList* list, const char* label) {
     }
 }
 
-// Sans FSR (ni génération d'images, qui en dépend), les interceptions des command lists du jeu ne servent à rien :
+// Sans FSR ni génération d'images, les interceptions des command lists du jeu ne servent à rien :
 // elles sont rendues au jeu, dont les appels ne passent plus par nous (notes/bench/b4.md, « The plugin's own CPU
 // cost »). Elles restent pour la recherche (inventaire, capture, vue de diagnostic) et avec nier_fsr_keephooks.flag,
 // pour comparer. Une capture lancée pendant qu'elles sont rendues commence par une image incomplète.
@@ -1683,7 +1683,7 @@ diag::Flag g_keep_hooks{L"nier_fsr_keephooks.flag"};
 void update_list_hooks() {
     static bool on = true;
     static unsigned frames = 0;
-    const bool wanted = (menu::fsr_enabled() && !fsr::failed()) || recording() || inventory::active() ||
+    const bool wanted = fsr_control::needed() || recording() || inventory::active() ||
                         view::mode() != view::Mode::Off || g_keep_hooks.read() || pass_cost::running() ||
                         shadow_census::enabled() ||
                         diag::file_watch::exists(diag::directory() + L"nier_fsr_capture.flag");

@@ -76,7 +76,9 @@ bool contains(const void* const* items, unsigned count, const void* item) {
     return false;
 }
 
-std::atomic<bool> g_active{false};
+std::atomic<bool> g_active{false};   // FSR
+std::atomic<bool> g_working{false};  // FSR, ou génération d'images sans FSR
+bool g_alone = false;  // génération d'images seule ; thread de Present
 std::atomic<unsigned> g_dispatches{0};
 std::atomic<bool> g_reset{true};
 std::atomic<long long> g_last_time{0};
@@ -157,7 +159,7 @@ void run(ID3D12GraphicsCommandList* list) {
     bool recorded;
     {
         const list_state::Ours ours;
-        recorded = fsr::dispatch(sized_inputs);
+        recorded = g_active.load() ? fsr::dispatch(sized_inputs) : fsr::prepare_only(sized_inputs);
     }
     if (recorded) {
         list_state::restore(list, list_state::original_calls(list));
@@ -312,7 +314,7 @@ void on_targets(ID3D12GraphicsCommandList* list, const D3D12_RESOURCE_DESC& targ
         }
     }
     if (t_scene.list != list || t_scene.color == nullptr || has_depth ||
-        !g_active.load(std::memory_order_relaxed)) {
+        !g_working.load(std::memory_order_relaxed)) {
         return;
     }
     // Début du bloom : première cible HDR plus petite que la scène, aux proportions de l'écran (1920x1080 pour une
@@ -329,6 +331,11 @@ void on_targets(ID3D12GraphicsCommandList* list, const D3D12_RESOURCE_DESC& targ
 }
 
 void request_reset() { g_reset = true; }
+
+bool needed() {
+    return !fsr::failed() &&
+           (menu::fsr_enabled() || (menu::frame_generation_enabled() && framegen::has_swap_chain()));
+}
 
 void on_present(ID3D12CommandQueue* queue) {
     framegen::submit_hudless(queue);
@@ -416,10 +423,16 @@ void on_present(ID3D12CommandQueue* queue) {
     const bool active = menu::fsr_enabled() && !fsr::failed();
     if (active != g_active.exchange(active)) {
         diag::log("FSR : %s", active ? "activé" : "coupé");
+        g_reset = true;
+    }
+    const bool working = needed();
+    if (working != g_working.exchange(working) || (working && !active) != g_alone) {
+        g_alone = working && !active;
+        if (g_alone) diag::log("génération d'images sans FSR : image du jeu en pleine résolution, sans décalage");
     }
     // Sans FSR, le jitter ferait trembler l'image : il ne s'active que si FSR vient réellement de tourner.
     jitter::set_enabled(active && ran);
-    framegen::set_enabled(menu::frame_generation_enabled() && active && ran);
+    framegen::set_enabled(menu::frame_generation_enabled() && working && ran);
 }
 
 Totals totals() {

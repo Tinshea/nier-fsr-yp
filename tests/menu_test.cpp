@@ -161,6 +161,15 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(write_store("{\n  \"shadow_trim\": false\n}"));
     menu::refresh();
     CHECK(!menu::shadow_trim_enabled() && menu::half_rate_shadows_enabled());
+    // Vitesse des objets : utile avec FSR ou la génération d'images, pas sans les deux.
+    CHECK(write_store("{\n  \"fsr\": false,\n  \"frame_generation\": false\n}"));
+    menu::refresh();
+    CHECK(menu::object_velocity_enabled() && !menu::object_velocity_needed());
+    CHECK(write_store("{\n  \"fsr\": false,\n  \"frame_generation\": true\n}"));
+    menu::refresh();
+    CHECK(menu::object_velocity_needed());
+    CHECK(write_store("{}"));
+    menu::refresh();
     DeleteFileA("menu_store.json");
 
     auto* self = reinterpret_cast<std::uint8_t*>(GetModuleHandleW(nullptr));

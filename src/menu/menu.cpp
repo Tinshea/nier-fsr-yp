@@ -66,8 +66,10 @@ constexpr Setting kSettings[kOurRows] = {
     {"nier_sharpness", "FSR Sharpness", "Detail sharpening applied by FSR.",
      "Renforcement des détails appliqué par FSR.", R"(["0%", "25%", "50%", "75%", "100%"])", 5, 2},
     {"nier_fg", "Frame Generation",
-     "FSR frame generation (experimental). Applies right away. Keep AFMF off.",
-     "Génération d'images FSR (expérimental). Appliqué tout de suite. Laisser AFMF coupé.", nullptr, 2, 1},
+     "AMD frame generation (experimental), with or without FSR. With FSR off, the game keeps its own full-resolution "
+     "image. Applies right away. Keep AFMF off.",
+     "Génération d'images AMD (expérimental), avec ou sans FSR. Sans FSR, le jeu garde son image d'origine en pleine "
+     "résolution. Appliqué tout de suite. Laisser AFMF coupé.", nullptr, 2, 1},
     {"nier_mode", "FSR Mode",
      "Render resolution mode, applied within a second. Off keeps the NAMS render scale; the others render a smaller area "
      "and need the NAMS render scale at 1.",
@@ -102,17 +104,18 @@ constexpr Setting kSettings[kOurRows] = {
      nullptr, 2, 0},
     {"nier_shadows", "Half-Rate Distant Shadows",
      "Redraws the two farthest shadow areas in turn, one per frame: more FPS. Still shadows stay in place; the distant "
-     "shadow of something moving is one frame late. Near shadows are not changed. Works with FSR on. Applied right "
-     "away.",
+     "shadow of something moving is one frame late. Near shadows are not changed. Works with FSR or frame generation "
+     "on. Applied right away.",
      "Redessine les deux zones d'ombre les plus lointaines à tour de rôle, une par image : plus de FPS. Les ombres "
      "fixes restent en place ; au loin, l'ombre de ce qui bouge a une image de retard. Les ombres proches ne changent "
-     "pas. Fonctionne avec FSR actif. Appliqué tout de suite.",
+     "pas. Fonctionne avec FSR ou la génération d'images. Appliqué tout de suite.",
      nullptr, 2, 0},
     {"nier_trim", "Skip Unseen Shadow Objects",
      "Does not draw scenery that lies entirely outside a shadow area, where it cannot be seen: about 2% more FPS, same "
-     "image. Works with FSR on. Off applies right away; On applies at the next launch if the game started with it off.",
+     "image. Works with FSR or frame generation on. Off applies right away; On applies at the next launch if the game "
+     "started with it off.",
      "Ne dessine pas le décor entièrement en dehors d'une zone d'ombre, où il ne peut pas se voir : environ 2 % de FPS "
-     "en plus, même image. Fonctionne avec FSR actif. Désactivé tout de suite ; activé au prochain lancement si le jeu "
+     "en plus, même image. Fonctionne avec FSR ou la génération d'images. Désactivé tout de suite ; activé au prochain lancement si le jeu "
      "a démarré sans.",
      nullptr, 2, 0},
 #if NIER_FSR_BENCH
@@ -678,6 +681,10 @@ bool shadow_trim_enabled() {
 
 bool object_velocity_enabled() {
     return g_values[6] == 0;
+}
+
+bool object_velocity_needed() {
+    return object_velocity_enabled() && (fsr_enabled() || frame_generation_enabled());
 }
 
 float sharpness() {
