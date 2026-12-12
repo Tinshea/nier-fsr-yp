@@ -129,6 +129,37 @@ inline bool outside(const Box& box, const float (&world)[16], const float (&ligh
     return out;
 }
 
+// Même question pour une caméra : vrai si la boîte du modèle est entièrement au-delà d'un même bord de l'image, élargie
+// de `margin`, ou derrière la caméra. `view_projection` : monde -> position à l'écran avant division. Le proche et le
+// lointain ne sont pas regardés. Au moindre doute (nombre invalide), faux.
+inline bool outside_view(const Box& box, const float (&world)[16], const float (&view_projection)[16], float margin) {
+    float centre[4] = {}, slope[4][3] = {};  // x, y et w de la position, linéaires dans la boîte
+    for (const int row : {0, 1, 3}) {
+        const float* v = view_projection + row * 4;
+        centre[row] = v[0] * world[3] + v[1] * world[7] + v[2] * world[11] + v[3] * world[15];
+        for (int i = 0; i < 3; ++i) {
+            const float m = v[0] * world[i] + v[1] * world[4 + i] + v[2] * world[8 + i] + v[3] * world[12 + i];
+            centre[row] += m * (box.low[i] + box.high[i]) / 2;
+            slope[row][i] = m * (box.high[i] - box.low[i]) / 2;
+        }
+    }
+    // Plus petite valeur dans la boîte de `sign` x ligne - `scale` x w : positive, tout est au-delà de ce bord.
+    const auto least = [&](int row, float sign, float scale) {
+        float value = sign * centre[row] - scale * centre[3];
+        for (int i = 0; i < 3; ++i) value -= std::fabs(sign * slope[row][i] - scale * slope[3][i]);
+        return value;
+    };
+    bool out = least(3, 0, 1) > 0;  // w négatif partout : derrière
+    for (const int row : {0, 1}) {
+        for (const float sign : {1.0f, -1.0f}) {
+            const float value = least(row, sign, 1 + margin);
+            if (!std::isfinite(value)) return false;
+            out = out || value > 0;
+        }
+    }
+    return out;
+}
+
 // `light` : matrice monde -> cascade (4 lignes, sans perspective). `exact` : chaque sommet transformé. `loose` : les
 // huit coins de la boîte du modèle, ce qu'un tri rapide utiliserait (vide pour Skinned).
 // Faux si un sommet, un indice ou une matrice manque, ou si un format est inconnu.

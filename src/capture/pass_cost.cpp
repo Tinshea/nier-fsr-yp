@@ -29,7 +29,7 @@ std::unordered_map<const void*, uint64_t> g_prints;
 std::unordered_set<const void*> g_skipped;
 // Vrai pendant toute la mesure, fenêtres témoins comprises : la recherche coûte alors pareil partout.
 std::atomic<bool> g_running{false};
-std::atomic<bool> g_trimming{false};
+std::atomic<bool> g_trimming{false}, g_trimming_view{false};
 
 // Condition sur les dessins des ombres ; cascades = 0 : aucun dessin visé.
 struct Filter {
@@ -59,7 +59,7 @@ thread_local std::unordered_map<const void*, List> t_lists;
 struct Item {
     std::string name;
     Filter filter;
-    bool trim = false;
+    bool trim = false, view = false;
     std::vector<std::string> prefixes;
     std::vector<pass_swap::Order> swaps;
     std::vector<double> costs;  // ms, un par tour
@@ -110,6 +110,7 @@ void choose(const Item* item) {
     g_filter = item ? item->filter : Filter{};
     g_counting = item == nullptr;
     g_trimming = item && item->trim;
+    g_trimming_view = item && item->view;
     if (!item) return;
     for (const auto& [pipeline, print] : g_prints) {
         std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(print));
@@ -144,6 +145,10 @@ std::unique_ptr<Run> read_request() {
             }
             if (word == "@trim") {
                 item.trim = true;
+                continue;
+            }
+            if (word == "@view") {
+                item.view = true;
                 continue;
             }
             shadows = true;
@@ -220,6 +225,7 @@ bool skip(const void* pipeline) {
 
 bool running() { return g_running.load(std::memory_order_relaxed); }
 bool trimming() { return g_trimming.load(std::memory_order_relaxed); }
+bool trimming_view() { return g_trimming_view.load(std::memory_order_relaxed); }
 
 void on_targets(const void* list, ID3D12Resource* color, ID3D12Resource* depth) {
     List& state = t_lists[list];

@@ -30,12 +30,14 @@ namespace {
 
 constexpr UINT kIndices = 3000;
 constexpr UINT64 kSize = 65536;
-constexpr uint64_t kShader = 0x86c1ddecf74acb7e;
+constexpr uint64_t kShader = 0x86c1ddecf74acb7e, kViewShader = 0xc05732486f769013;
 
 const char kSource[] =
     "cbuffer W : register(b11) { row_major float4x4 world; };"
     "cbuffer L : register(b5) { row_major float4x4 light; };"
     "float4 vs(float3 p : POSITION) : SV_Position { return mul(light, mul(world, float4(p, 1))); }"
+    "cbuffer C : register(b0) { row_major float4x4 view, projection; };"
+    "float4 seen(float3 p : POSITION) : SV_Position { return mul(projection, mul(view, mul(world, float4(p, 1)))); }"
     "float ps(float4 p : SV_Position) : SV_Target { return p.z; }";
 
 ComPtr<ID3D12Device> device;
@@ -117,7 +119,7 @@ int main() {
     }
     const D3D12_ROOT_SIGNATURE_DESC signature_desc{12, parameters, 0, nullptr,
                                                    D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
-    ComPtr<ID3DBlob> blob, vs, ps;
+    ComPtr<ID3DBlob> blob, vs, ps, seen;
     ComPtr<ID3D12RootSignature> signature;
     CHECK(SUCCEEDED(D3D12SerializeRootSignature(&signature_desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, nullptr)));
     CHECK(SUCCEEDED(device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(),
@@ -125,6 +127,8 @@ int main() {
     CHECK(SUCCEEDED(D3DCompile(kSource, sizeof(kSource) - 1, nullptr, nullptr, nullptr, "vs", "vs_5_0", 0, 0, &vs,
                                nullptr)));
     CHECK(SUCCEEDED(D3DCompile(kSource, sizeof(kSource) - 1, nullptr, nullptr, nullptr, "ps", "ps_5_0", 0, 0, &ps,
+                               nullptr)));
+    CHECK(SUCCEEDED(D3DCompile(kSource, sizeof(kSource) - 1, nullptr, nullptr, nullptr, "seen", "vs_5_0", 0, 0, &seen,
                                nullptr)));
     const D3D12_INPUT_ELEMENT_DESC element{"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0,
                                            D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0};
@@ -142,12 +146,16 @@ int main() {
     desc.NumRenderTargets = 1;
     desc.RTVFormats[0] = DXGI_FORMAT_R32_FLOAT;
     desc.SampleDesc.Count = 1;
-    ComPtr<ID3D12PipelineState> pipeline, other;
+    ComPtr<ID3D12PipelineState> pipeline, other, camera;
     CHECK(SUCCEEDED(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&pipeline))));
     desc.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
     CHECK(SUCCEEDED(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&other))));
     shadow_trim::on_pipeline(pipeline.Get(), desc, kShader);
     shadow_trim::on_pipeline(other.Get(), desc, 0x1234);
+    desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    desc.VS = {seen->GetBufferPointer(), seen->GetBufferSize()};
+    CHECK(SUCCEEDED(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&camera))));
+    shadow_trim::on_pipeline(camera.Get(), desc, kViewShader);
 
     const auto color = square(DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
                               D3D12_RESOURCE_STATE_RENDER_TARGET);
@@ -184,6 +192,12 @@ int main() {
     const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     for (int i = 0; i < 3; ++i) std::memcpy(values + i * 64, identity, sizeof(identity));
     values[64 + 3] = 3;  // second objet : 3 sur x, hors du carré
+    // La caméra : recule de 2,5, puis perspective (le bord de l'image est à 2 du centre, à la profondeur des objets).
+    float* const eye = values + 256;
+    std::memcpy(eye, identity, sizeof(identity));
+    eye[11] = -2.5f;
+    const float projection[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0.1f, 0, 0, -1, 0};
+    std::memcpy(eye + 16, projection, sizeof(projection));
     for (const auto& b : {upload, mesh, constants}) {
         capture::constants::on_buffer(b.Get(), b->GetDesc());
         shadow_trim::on_buffer(b.Get(), b->GetDesc());
@@ -196,6 +210,7 @@ int main() {
     bool skipped[2] = {};
     // Une image du jeu, interceptions comprises.
     bool wanted = true;  // le réglage du menu
+    const shadow_trim::Measured* measured = nullptr;
     const auto frame = [&] {
         if (!open()) return false;
         const void* l = list.Get();
@@ -211,6 +226,7 @@ int main() {
         shadow_trim::on_vertex_buffers(l, 0, 1, &vertices);
         shadow_trim::on_index_buffer(l, &indices);
         list_state::on_cbv(l, list_state::kGraphics, 5, c + 512);
+        list_state::on_cbv(l, list_state::kGraphics, 0, c + 1024);
         list->SetPipelineState(used);
         list->SetGraphicsRootSignature(signature.Get());
         list->OMSetRenderTargets(1, &target, FALSE, nullptr);
@@ -220,6 +236,7 @@ int main() {
         list->IASetVertexBuffers(0, 1, &vertices);
         list->IASetIndexBuffer(&indices);
         list->SetGraphicsRootConstantBufferView(5, c + 512);
+        list->SetGraphicsRootConstantBufferView(0, c + 1024);
         for (int i = 0; i < 2; ++i) {
             list_state::on_cbv(l, list_state::kGraphics, 11, c + i * 256);
             list->SetGraphicsRootConstantBufferView(11, c + i * 256);
@@ -230,7 +247,7 @@ int main() {
             }
         }
         if (!finish()) return false;
-        shadow_trim::on_present(queue.Get(), wanted, nullptr);
+        shadow_trim::on_present(queue.Get(), wanted, measured);
         return true;
     };
     // Images jusqu'à ce que l'objet soit mesuré.
@@ -239,6 +256,19 @@ int main() {
             if (!frame()) return false;
             const shadow_trim::Counts counts = shadow_trim::take();
             if (counts.known + counts.refused == 1 && counts.waiting == 0) return frame();
+            Sleep(1);
+        }
+        return false;
+    };
+    // Demande, puis assez d'images pour qu'elle soit lue.
+    const auto ask = [&](const char* word) {
+        {
+            std::ofstream request(folder + L"shadowtrim.txt");
+            request << word;
+        }
+        for (int i = 0; i < 4000; ++i) {
+            if (!frame()) return false;
+            if (GetFileAttributesW((folder + L"shadowtrim.txt").c_str()) == INVALID_FILE_ATTRIBUTES) return frame();
             Sleep(1);
         }
         return false;
@@ -280,6 +310,48 @@ int main() {
     std::printf("juste : %u hors du carré, %u visibles ; %u gardés, %u visibles\n", result.outside, result.wrong,
                 result.inside, result.shown);
     CHECK(result.outside >= 90 && result.wrong == 0 && result.inside == result.outside && result.shown == result.inside);
+    CHECK(shadow_trim::last_check(true).outside == 0 && shadow_trim::last_check(true).inside == 0);
+
+    // Tri de l'image : coupé tant qu'on ne le demande pas, sans rapport avec les cascades, et coupé par le réglage.
+    used = camera.Get();
+    side = 256;
+    CHECK(frame() && !skipped[0] && !skipped[1]);
+    CHECK(ask("view") && frame() && !skipped[0] && skipped[1]);
+    wanted = false;
+    CHECK(frame() && frame() && !skipped[0] && !skipped[1]);
+    wanted = true;
+    CHECK(frame() && frame() && skipped[1]);
+    eye[3] = -3;  // la caméra va vers la droite : les rôles s'échangent
+    CHECK(frame() && skipped[0] && !skipped[1]);
+    eye[3] = 0, eye[11] = 2.5f;  // elle leur tourne le dos
+    CHECK(frame() && skipped[0] && skipped[1]);
+    eye[11] = -2.5f;
+    shadow_trim::Measured order;  // une mesure passe avant la demande
+    measured = &order;
+    CHECK(frame() && frame() && !skipped[0] && !skipped[1]);
+    order.view = true;
+    CHECK(frame() && frame() && !skipped[0] && skipped[1]);
+    used = pipeline.Get();  // et ne touche pas aux ombres
+    side = 1024;
+    CHECK(frame() && !skipped[0] && !skipped[1]);
+    measured = nullptr;
+    CHECK(frame() && frame() && skipped[1]);
+    used = camera.Get();
+    side = 256;
+    CHECK(ask("check"));
+    shadow_trim::Check image;
+    for (int i = 0; i < 4000 && image.outside == 0; ++i) {
+        CHECK(frame());
+        image = shadow_trim::last_check(true);
+        Sleep(1);
+    }
+    std::printf("image : %u hors du champ, %u visibles ; %u gardés, %u visibles\n", image.outside, image.wrong,
+                image.inside, image.shown);
+    CHECK(image.outside >= 90 && image.wrong == 0 && image.inside == image.outside && image.shown == image.inside);
+    CHECK(ask("noview") && frame() && !skipped[0] && !skipped[1]);
+    used = pipeline.Get();
+    side = 1024;
+    CHECK(frame() && frame() && skipped[1]);
 
     // L'objet grandit et le jeu l'écrit : oublié aussitôt, puis remesuré ; il touche maintenant le carré.
     CHECK(fill(4, true));

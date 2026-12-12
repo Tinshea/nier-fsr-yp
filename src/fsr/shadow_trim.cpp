@@ -36,11 +36,16 @@ using capture::vertex_input::kSlots;
 
 // Vertex shaders du décor fixe : position = cb5 (monde -> cascade) x cb11 (objet) x sommet, rien d'autre.
 constexpr uint64_t kShaders[] = {0x86c1ddecf74acb7e, 0x34f08d2d870d4606};
-constexpr UINT kWorldRoot = 11, kLightRoot = 5;
+// Et de l'image : position = cb0[4..7] (projection) x cb0[0..3] (vue) x cb11 (objet) x sommet, rien d'autre
+// (tools/re/position_check.py). Les deux premiers sont ceux de la pré-passe.
+constexpr uint64_t kViewShaders[] = {0xa395e0e4bbd7e477, 0x32374c8e8fe4b83c, 0xc05732486f769013,
+                                     0x05d2f2ad2d009380, 0x7f0385d58edcf0df, 0x928c33ba001de920,
+                                     0x238a5d88d890e403, 0x147f9bc35ade258a, 0xc1963e1ba0adcb59};
+constexpr UINT kWorldRoot = 11, kLightRoot = 5, kViewRoot = 0;
 // Chaque dessin testé coûte du temps de processeur. Les dessins plus petits et la cascade la plus lointaine (où
 // presque tout est dans le carré) font la moitié des tests pour un dixième du gain : pas testés (notes/bench/b4.md).
 constexpr UINT kLeast = 3000;  // indices
-constexpr float kMargin = 0.05f;          // en demi-largeurs de cascade
+constexpr float kMargin = 0.05f;          // en demi-largeurs de cascade, ou d'image
 constexpr unsigned kWait = 3;             // images entre le premier dessin d'un objet et sa recopie : il est alors rempli
 constexpr unsigned kRecheckEvery = 10;    // images entre deux remesures
 constexpr unsigned kRecheckAfter = 1800;  // images avant de remesurer un objet
@@ -52,7 +57,9 @@ constexpr unsigned kCheckFrames = 100;
 
 bool g_ready = false;
 ComPtr<ID3D12Device> g_device;
-std::atomic<bool> g_active{false};    // saute les dessins
+std::atomic<bool> g_active{false};    // saute les dessins des ombres
+std::atomic<bool> g_view{false};      // saute ceux de l'image
+std::atomic<bool> g_learning{false};  // suit les objets de l'image, pour les sauter ou s'y préparer
 std::atomic<bool> g_checking{false};  // les compte sans les sauter
 std::atomic<bool> g_broken{false};
 std::atomic<unsigned> g_frame{0};
@@ -95,15 +102,23 @@ struct Mesh {
 
 std::shared_mutex g_mutex;  // protège ce qui suit
 capture::vertex_input::Buffers g_buffers;
-std::unordered_map<const void*, Element> g_pipelines;  // position, pour les shaders retenus
+struct Pipeline {
+    Element position;
+    bool view = false;  // shader de l'image, sinon des ombres
+};
+std::unordered_map<const void*, Pipeline> g_pipelines;  // shaders retenus
 std::unordered_map<Key, Mesh, Hash> g_meshes;
 std::unordered_map<Address, std::vector<Key>> g_users;  // début d'un tampon -> objets qui s'en servent
 std::vector<Key> g_waiting;
 uint64_t g_next_id = 1;
 unsigned g_forgotten = 0, g_rechecked = 0;
-Check g_last_check;
+Check g_last_checks[2];  // ombres, image
 
-std::atomic<uint64_t> g_tested{0}, g_skipped{0}, g_indices{0};
+struct Tally {
+    std::atomic<uint64_t> tested{0}, skipped{0}, indices{0};
+    Counts::Sort take() { return {tested.exchange(0), skipped.exchange(0), indices.exchange(0)}; }
+};
+Tally g_tallies[2];  // ombres, image
 
 struct List {
     float size = 0;  // côté de la texture des cascades, 0 : autre cible
@@ -112,6 +127,8 @@ struct List {
     D3D12_INDEX_BUFFER_VIEW indices{};
     Address light_address = 0;  // matrice de cascade déjà lue sur cette liste
     float light[16] = {};
+    Address view_address = 0;  // de même pour la caméra : projection x vue
+    float view[16] = {};
 };
 thread_local std::unordered_map<const void*, List> t_lists;
 thread_local const void* t_last_list = nullptr;  // la dernière servie est gardée sous la main
@@ -149,14 +166,17 @@ struct Questions {
     ComPtr<ID3D12GraphicsCommandList> list;
     ComPtr<ID3D12Fence> fence;
     UINT64 value = 0;
-    std::vector<unsigned char> outside = std::vector<unsigned char>(kQueries);
+    struct Asked {
+        bool outside, view;
+    };
+    std::vector<Asked> asked = std::vector<Asked>(kQueries);
     std::atomic<UINT> used{0};
     Phase phase = Phase::Off;
     unsigned since = 0, left = 0;
-    Check check;
+    Check checks[2];  // ombres, image
 };
 Questions g_questions;
-bool g_on = true;  // mode demandé par shadowtrim.txt
+bool g_on = true, g_view_on = false;  // modes demandés par shadowtrim.txt
 
 List& list_of(const void* list) {
     if (list != t_last_list) {
@@ -373,11 +393,14 @@ void end_check() {
     g_checking = false;
     {
         const std::unique_lock lock(g_mutex);
-        g_last_check = q.check;
+        std::copy(std::begin(q.checks), std::end(q.checks), g_last_checks);
     }
-    diag::log("tri des ombres, vérification sur %u images : %u dessins hors du carré dont %u visibles (erreurs) ; %u "
-              "dessins gardés dont %u visibles",
-              q.check.frames, q.check.outside, q.check.wrong, q.check.inside, q.check.shown);
+    for (const Check& check : q.checks) {
+        diag::log("tri %s, vérification sur %u images : %u dessins dehors dont %u visibles (erreurs) ; %u dessins "
+                  "gardés dont %u visibles",
+                  &check == q.checks ? "des ombres" : "de l'image", check.frames, check.outside, check.wrong,
+                  check.inside, check.shown);
+    }
 }
 
 void start_check() {
@@ -397,7 +420,7 @@ void start_check() {
             return;
         }
     }
-    q.check = {};
+    q.checks[0] = q.checks[1] = {};
     q.left = kCheckFrames;
     q.used = 0;
     q.phase = Questions::Phase::Asking;
@@ -429,10 +452,11 @@ void advance_check(ID3D12CommandQueue* queue) {
         const UINT used = (std::min)(q.used.load(), kQueries);
         for (UINT i = 0; i < used; ++i) {
             const bool seen = q.data[i] != 0;
-            ++(q.outside[i] ? q.check.outside : q.check.inside);
-            if (seen) ++(q.outside[i] ? q.check.wrong : q.check.shown);
+            Check& check = q.checks[q.asked[i].view ? 1 : 0];
+            ++(q.asked[i].outside ? check.outside : check.inside);
+            if (seen) ++(q.asked[i].outside ? check.wrong : check.shown);
         }
-        ++q.check.frames;
+        for (Check& check : q.checks) ++check.frames;
         if (--q.left == 0) {
             end_check();
             return;
@@ -454,10 +478,13 @@ void read_command() {
     }
     if (!DeleteFileW(path.c_str())) return;  // déjà prise : la surveillance répond avec un peu de retard
     const bool check = word == "check";
-    if (word != "on" && word != "off" && !check) return;
+    const bool view = word == "view" || word == "noview";
+    if (word != "on" && word != "off" && !check && !view) return;
     diag::log("tri des ombres : demande « %s »", word.c_str());
     if (check) {
         start_check();
+    } else if (view) {
+        g_view_on = word == "view";
     } else {
         g_on = word == "on";
     }
@@ -465,6 +492,23 @@ void read_command() {
 
 bool read_matrix(Address address, float (&out)[16]) {
     return address && capture::constants::read(address, out, sizeof(out));
+}
+
+// Projection x vue de la caméra branchée, gardée tant que l'adresse ne change pas.
+bool read_view(Address address, List& list) {
+    if (address && address == list.view_address) return true;
+    list.view_address = 0;
+    float rows[32];  // vue, puis projection
+    if (!address || !capture::constants::read(address, rows, sizeof(rows))) return false;
+    for (int i = 0; i < 4; ++i) {
+        for (int j = 0; j < 4; ++j) {
+            float sum = 0;
+            for (int k = 0; k < 4; ++k) sum += rows[16 + i * 4 + k] * rows[k * 4 + j];
+            list.view[i * 4 + j] = sum;
+        }
+    }
+    list.view_address = address;
+    return true;
 }
 
 }  // namespace
@@ -500,11 +544,17 @@ void on_copy(ID3D12Resource* target, UINT64 offset, UINT64 size) {
 
 void on_pipeline(const void* pipeline, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc, uint64_t vertex_print) {
     if (!g_ready) return;
-    const bool known = std::find(std::begin(kShaders), std::end(kShaders), vertex_print) != std::end(kShaders);
+    const bool view =
+        std::find(std::begin(kViewShaders), std::end(kViewShaders), vertex_print) != std::end(kViewShaders);
+    // Un étage entre les sommets et les pixels pourrait déplacer l'objet, ou écrire ailleurs.
+    const bool plain = !desc.HS.pShaderBytecode && !desc.DS.pShaderBytecode && !desc.GS.pShaderBytecode &&
+                       desc.StreamOutput.NumEntries == 0;
+    const bool known =
+        plain && (view || std::find(std::begin(kShaders), std::end(kShaders), vertex_print) != std::end(kShaders));
     const Element position = known ? capture::vertex_input::read_layout(desc.InputLayout).position : Element{};
     const std::unique_lock lock(g_mutex);
     if (position.slot < kSlots && capture::mesh_bounds::known_position(position.format)) {
-        g_pipelines[pipeline] = position;
+        g_pipelines[pipeline] = {position, view};
     } else {
         g_pipelines.erase(pipeline);  // une adresse peut resservir
     }
@@ -562,30 +612,35 @@ bool skip_draw(ID3D12GraphicsCommandList* list, const void* pipeline, UINT count
         return false;
     }
     List& now = list_of(list);
-    if (!now.tested) return false;
+    const bool checking = g_checking.load(std::memory_order_relaxed);
+    const bool learning = g_learning.load(std::memory_order_relaxed);
+    if (!now.tested && !learning && !checking) return false;
     const unsigned frame = g_frame.load(std::memory_order_relaxed);
     Key key;
     UINT vertex_bytes = 0;
     Box box;
-    bool known = false, ask = false;
+    bool known = false, ask = false, view = false;
     {
         const std::shared_lock lock(g_mutex);
         const auto position = g_pipelines.find(pipeline);
         if (position == g_pipelines.end()) return false;
-        const D3D12_VERTEX_BUFFER_VIEW& view = now.vertices[position->second.slot];
-        vertex_bytes = view.SizeInBytes;
+        view = position->second.view;
+        if (view ? !learning && !checking : !now.tested) return false;
+        const Element& element = position->second.position;
+        const D3D12_VERTEX_BUFFER_VIEW& vertices = now.vertices[element.slot];
+        vertex_bytes = vertices.SizeInBytes;
         key.wide = now.indices.Format == DXGI_FORMAT_R32_UINT;
         const UINT64 width = key.wide ? 4 : 2;
-        if (!view.BufferLocation || !now.indices.BufferLocation ||
+        if (!vertices.BufferLocation || !now.indices.BufferLocation ||
             (static_cast<UINT64>(first) + count) * width > now.indices.SizeInBytes) {
             return false;
         }
         key.indices = now.indices.BufferLocation + first * width;
-        key.vertices = view.BufferLocation;
+        key.vertices = vertices.BufferLocation;
         key.count = count;
-        key.stride = view.StrideInBytes;
-        key.offset = position->second.offset;
-        key.format = position->second.format;
+        key.stride = vertices.StrideInBytes;
+        key.offset = element.offset;
+        key.format = element.format;
         key.base = base;
         const auto mesh = g_meshes.find(key);
         if (mesh == g_meshes.end()) {
@@ -602,31 +657,36 @@ bool skip_draw(ID3D12GraphicsCommandList* list, const void* pipeline, UINT count
         const std::unique_lock lock(g_mutex);
         ask_locked(key, vertex_bytes);
     }
-    const bool checking = g_checking.load(std::memory_order_relaxed);
-    if (!known || (!checking && !g_active.load(std::memory_order_relaxed))) return false;
+    if (!known || (!checking && !(view ? g_view : g_active).load(std::memory_order_relaxed))) return false;
     const Address world_address = list_state::current_cbv(list, list_state::kGraphics, kWorldRoot);
-    const Address light_address = list_state::current_cbv(list, list_state::kGraphics, kLightRoot);
-    if (light_address != now.light_address || !light_address) {
-        now.light_address = 0;
-        if (!read_matrix(light_address, now.light)) return false;
-        now.light_address = light_address;
+    if (view) {
+        if (!read_view(list_state::current_cbv(list, list_state::kGraphics, kViewRoot), now)) return false;
+    } else {
+        const Address light_address = list_state::current_cbv(list, list_state::kGraphics, kLightRoot);
+        if (light_address != now.light_address || !light_address) {
+            now.light_address = 0;
+            if (!read_matrix(light_address, now.light)) return false;
+            now.light_address = light_address;
+        }
     }
     float world[16];
     if (!read_matrix(world_address, world)) return false;
-    const bool outside = capture::mesh_bounds::outside(box, world, now.light, kMargin);
-    g_tested.fetch_add(1, std::memory_order_relaxed);
+    const bool outside = view ? capture::mesh_bounds::outside_view(box, world, now.view, kMargin)
+                              : capture::mesh_bounds::outside(box, world, now.light, kMargin);
+    Tally& tally = g_tallies[view ? 1 : 0];
+    tally.tested.fetch_add(1, std::memory_order_relaxed);
     if (checking) {
         const UINT query = g_questions.used.fetch_add(1);
         if (query < kQueries) {
-            g_questions.outside[query] = outside;
+            g_questions.asked[query] = {outside, view};
             list->BeginQuery(g_questions.heap.Get(), D3D12_QUERY_TYPE_OCCLUSION, query);
             t_query = query;
         }
         return false;
     }
     if (!outside) return false;
-    g_skipped.fetch_add(1, std::memory_order_relaxed);
-    g_indices.fetch_add(count, std::memory_order_relaxed);
+    tally.skipped.fetch_add(1, std::memory_order_relaxed);
+    tally.indices.fetch_add(count, std::memory_order_relaxed);
     return true;
 }
 
@@ -636,13 +696,16 @@ void after_draw(ID3D12GraphicsCommandList* list) {
     t_query = kQueries;
 }
 
-void on_present(ID3D12CommandQueue* queue, bool wanted, const bool* measured) {
+void on_present(ID3D12CommandQueue* queue, bool wanted, const Measured* measured) {
     if (!g_ready || !queue) return;
     ++g_frame;
     advance_check(queue);
     read_command();
     const bool checking = g_questions.phase != Questions::Phase::Off;
-    g_active = (measured ? *measured : wanted && g_on) && !checking && !g_broken && !g_job.failed;
+    const bool possible = !checking && !g_broken && !g_job.failed;
+    g_active = (measured ? measured->shadows : wanted && g_on) && possible;
+    g_view = (measured ? measured->view : wanted && g_view_on) && possible;
+    g_learning = measured != nullptr || (wanted && g_view_on) || checking;
     if (g_job.failed || g_busy) return;
     if (g_job.pending) {
         if (g_job.fence->GetCompletedValue() < g_job.value) return;
@@ -655,16 +718,15 @@ void on_present(ID3D12CommandQueue* queue, bool wanted, const bool* measured) {
     start_job(queue);
 }
 
-Check last_check() {
+Check last_check(bool view) {
     const std::shared_lock lock(g_mutex);
-    return g_last_check;
+    return g_last_checks[view ? 1 : 0];
 }
 
 Counts take() {
     Counts counts;
-    counts.tested = g_tested.exchange(0);
-    counts.skipped = g_skipped.exchange(0);
-    counts.indices = g_indices.exchange(0);
+    counts.shadows = g_tallies[0].take();
+    counts.view = g_tallies[1].take();
     counts.broken = g_broken;
     const std::unique_lock lock(g_mutex);
     counts.forgotten = std::exchange(g_forgotten, 0);

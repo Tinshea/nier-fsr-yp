@@ -135,6 +135,54 @@ int main() {
         world[3] = NAN;
         CHECK(!outside(box, world, light, 0));
     }
+    {
+        // Caméra en perspective, placée et tournée au hasard : jamais « dehors » pour une boîte dont un point est à
+        // l'écran, et presque toujours « dehors » pour les autres.
+        Box box;
+        CHECK(model_box(mesh, box));
+        unsigned seed = 1;
+        const auto random = [&](float low, float high) {
+            seed = seed * 1664525u + 1013904223u;
+            return low + (high - low) * static_cast<float>(seed >> 8) / 16777216.0f;
+        };
+        int out_count = 0, seen_count = 0;
+        for (int i = 0; i < 4000; ++i) {
+            const float a = random(0, 6.28f), b = random(-1, 1), c = std::cos(a), s = std::sin(a), n = std::cos(b),
+                        u = std::sin(b);
+            const float world[16] = {c,  0, s, random(-40, 40), 0, 1, 0, random(-20, 20),
+                                     -s, 0, c, random(-60, 20), 0, 0, 0, 1};
+            const float view[16] = {1, 0, 0, 0, 0, n, -u, 0, 0, u, n, 0, 0, 0, 0, 1};
+            const float projection[16] = {1, 0, 0, 0, 0, 1.8f, 0, 0, 0, 0, 0, 0.1f, 0, 0, -1, 0};
+            float both[16] = {};
+            for (int row = 0; row < 4; ++row) {
+                for (int column = 0; column < 4; ++column) {
+                    for (int k = 0; k < 4; ++k) both[row * 4 + column] += projection[row * 4 + k] * view[k * 4 + column];
+                }
+            }
+            const bool out = outside_view(box, world, both, 0);
+            bool seen = false;
+            for (int k = 0; k < 1000; ++k) {  // points de la boîte, bords compris
+                const int at[3] = {k % 10, k / 10 % 10, k / 100};
+                float p[3], q[3], clip[4];
+                for (int j = 0; j < 3; ++j) {
+                    p[j] = box.low[j] + (box.high[j] - box.low[j]) * static_cast<float>(at[j]) / 9;
+                }
+                transform(world, p, q);
+                for (int j = 0; j < 4; ++j) {
+                    clip[j] = both[j * 4] * q[0] + both[j * 4 + 1] * q[1] + both[j * 4 + 2] * q[2] + both[j * 4 + 3];
+                }
+                seen = seen || (clip[3] > 0 && std::fabs(clip[0]) < clip[3] && std::fabs(clip[1]) < clip[3]);
+            }
+            CHECK(!(out && seen));
+            CHECK(!outside_view(box, world, both, 0.05f) || out);  // la marge ne fait que garder plus
+            out_count += out;
+            seen_count += seen;
+        }
+        std::printf("caméra : %d dehors, %d visibles sur 4000\n", out_count, seen_count);
+        CHECK(seen_count > 400 && out_count > 2000 && out_count + seen_count > 3600);
+        const float zero[16] = {}, lost[16] = {NAN};
+        CHECK(!outside_view(box, identity, zero, 0.05f) && !outside_view(box, identity, lost, 0.05f));
+    }
     Box exact, loose;
     Mesh m = mesh;
     m.base = 2;  // dépasse la fin des sommets

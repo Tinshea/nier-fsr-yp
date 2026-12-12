@@ -1738,9 +1738,13 @@ void update_list_hooks() {
         if (shadow_trim::ready()) {
             const shadow_trim::Counts trim = shadow_trim::take();
             diag::log("tri des ombres sur 1500 images, par image : %.0f dessins testés, %.0f sautés (%.2f M indices) ; "
+                      "tri de l'image : %.0f testés, %.0f sautés (%.2f M indices) ; "
                       "objets : %zu connus, %zu refusés, %zu en attente, %u oubliés, %u remesurés%s",
-                      static_cast<double>(trim.tested) / 1500.0, static_cast<double>(trim.skipped) / 1500.0,
-                      static_cast<double>(trim.indices) / 1.5e9, trim.known, trim.refused, trim.waiting, trim.forgotten,
+                      static_cast<double>(trim.shadows.tested) / 1500.0,
+                      static_cast<double>(trim.shadows.skipped) / 1500.0,
+                      static_cast<double>(trim.shadows.indices) / 1.5e9, static_cast<double>(trim.view.tested) / 1500.0,
+                      static_cast<double>(trim.view.skipped) / 1500.0, static_cast<double>(trim.view.indices) / 1.5e9,
+                      trim.known, trim.refused, trim.waiting, trim.forgotten,
                       trim.rechecked, trim.broken ? " ; TRI COUPÉ" : "");
         }
     }
@@ -1753,7 +1757,7 @@ void on_present(IDXGISwapChain* chain) {
     pass_cost::on_present();
     shadow_census::on_present(g_queue);
     hidden_census::on_present(g_queue);
-    const bool trimming = pass_cost::trimming();
+    const shadow_trim::Measured trimming{pass_cost::trimming(), pass_cost::trimming_view()};
     shadow_trim::on_present(g_queue, menu::shadow_trim_enabled(), pass_cost::running() ? &trimming : nullptr);
     update_list_hooks();
     update_variants();
