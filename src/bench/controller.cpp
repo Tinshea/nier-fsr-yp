@@ -922,7 +922,8 @@ void tick() {
             // One Esc at a time until the world is back. On the title screen the menus cannot be told apart from
             // "Press Any Button": three Esc close whatever is open there.
             const ULONGLONG now = GetTickCount64();
-            if (driver::busy() || now - r.menu_tap_at < 2500) {
+            const ULONGLONG wait = screen.screen() == Screen::Title ? 1500 : 2500;
+            if (driver::busy() || now - r.menu_tap_at < wait) {
                 return;
             }
             if ((screen.screen() == Screen::World && screen.stable_s() >= 1.5) ||
@@ -1019,7 +1020,7 @@ void tick() {
             return;
         case Phase::Settle: {
             if (r.exiting) {
-                if (in_phase_s() >= 4.0) {
+                if (in_phase_s() >= 2.5) {
                     start_title_path();
                 }
                 return;
@@ -1064,7 +1065,7 @@ void tick() {
             return;
         case Phase::WaitBackTitle:
             if (r.places) {
-                if (screen.screen() == Screen::Title && screen.stable_s() >= 3.0) {
+                if (screen.screen() == Screen::Title && screen.stable_s() >= 1.5) {
                     r.jumped = false;
                     game_jump::set_no_damage(false);
                     finish();

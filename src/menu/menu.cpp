@@ -52,11 +52,11 @@ struct Setting {
 };
 
 #if NIER_FSR_BENCH
-constexpr std::size_t kOurRows = 11;
+constexpr std::size_t kOurRows = 12;
 #else
-constexpr std::size_t kOurRows = 9;
+constexpr std::size_t kOurRows = 10;
 #endif
-constexpr std::size_t kBenchRow = 9;
+constexpr std::size_t kBenchRow = 10;
 static_assert(kBenchRowIndex == kOriginalRows + kBenchRow);
 constexpr Setting kSettings[kOurRows] = {
     {"nier_fsr", "FSR", "AMD FSR anti-aliasing and upscaling from the nier_fsr plugin.",
@@ -100,6 +100,14 @@ constexpr Setting kSettings[kOurRows] = {
      "Laisse deux fils de rendu de NAMS dormir quand ils n'ont pas de travail au lieu de tourner en boucle : "
      "libère environ un cœur du processeur (moins de chaleur et de consommation). Aucun changement de FPS mesuré.",
      nullptr, 2, 0},
+    {"nier_shadows", "Half-Rate Distant Shadows",
+     "Redraws the two farthest shadow areas in turn, one per frame: more FPS. Still shadows stay in place; the distant "
+     "shadow of something moving is one frame late. Near shadows are not changed. Works with FSR on. Applied right "
+     "away.",
+     "Redessine les deux zones d'ombre les plus lointaines à tour de rôle, une par image : plus de FPS. Les ombres "
+     "fixes restent en place ; au loin, l'ombre de ce qui bouge a une image de retard. Les ombres proches ne changent "
+     "pas. Fonctionne avec FSR actif. Appliqué tout de suite.",
+     nullptr, 2, 0},
 #if NIER_FSR_BENCH
     {"nier_bench", "Benchmark",
      "Press to start the benchmark (about five minutes, no save needed).",
@@ -114,7 +122,7 @@ constexpr Setting kSettings[kOurRows] = {
 // Dernière ligne de la page : l'« Échelle de rendu » de NAMS elle-même (qualité de l'agrandissement FSR).
 constexpr std::size_t kRenderScaleRow = 0x8048d0;
 constexpr std::size_t kPageRows = kOriginalRows + kOurRows + 1;
-static_assert(kOurRows != 11 || kBenchPageRows == kPageRows);
+static_assert(kOurRows != 12 || kBenchPageRows == kPageRows);
 
 struct RowList {
     std::size_t capacity;
@@ -157,10 +165,11 @@ std::atomic<bool> g_bench_row_seen{false};
 // Numéro du choix de chaque ligne.
 std::atomic<std::uint32_t> g_values[kOurRows] = {kSettings[0].standard, kSettings[1].standard, kSettings[2].standard,
                                                kSettings[3].standard, kSettings[4].standard, kSettings[5].standard,
-                                               kSettings[6].standard, kSettings[7].standard, kSettings[8].standard
+                                               kSettings[6].standard, kSettings[7].standard, kSettings[8].standard,
+                                               kSettings[9].standard
 #if NIER_FSR_BENCH
                                                ,
-                                               kSettings[9].standard, kSettings[10].standard
+                                               kSettings[10].standard, kSettings[11].standard
 #endif
 };
 void (*g_benchmark_action)() = nullptr;
@@ -259,6 +268,9 @@ void apply(const char* text) {
     if (const char* v = value_of(text, "worker_sleep")) {
         values[8] = std::strncmp(v, "true", 4) == 0 ? 0u : 1u;
     }
+    if (const char* v = value_of(text, "half_rate_shadows")) {
+        values[9] = std::strncmp(v, "true", 4) == 0 ? 0u : 1u;
+    }
     for (std::size_t i = 0; i < kOurRows; ++i) {
         g_values[i] = values[i];
     }
@@ -295,12 +307,12 @@ void save_value() {
         return;
     }
     std::fprintf(file,
-                 "{\n  \"fsr\": %s,\n  \"upscaler\": \"%s\",\n  \"sharpness\": \"%u\",\n  \"frame_generation\": %s,\n  \"mode\": \"%s\",\n  \"reactive_mask\": \"%s\",\n  \"object_velocity\": %s,\n  \"memory_pool\": %s,\n  \"worker_sleep\": %s\n}\n",
+                 "{\n  \"fsr\": %s,\n  \"upscaler\": \"%s\",\n  \"sharpness\": \"%u\",\n  \"frame_generation\": %s,\n  \"mode\": \"%s\",\n  \"reactive_mask\": \"%s\",\n  \"object_velocity\": %s,\n  \"memory_pool\": %s,\n  \"worker_sleep\": %s,\n  \"half_rate_shadows\": %s\n}\n",
                  g_values[0] == 0 ? "true" : "false", g_values[1] == 0 ? "4" : "3.1", g_values[2].load() * 25,
                  g_values[3] == 0 ? "true" : "false", kModeNames[g_values[4].load() < kModeCount ? g_values[4].load() : 0],
                  kMaskNames[g_values[5].load() < kMaskCount ? g_values[5].load() : 0],
                  g_values[6] == 0 ? "true" : "false", g_values[7] == 0 ? "true" : "false",
-                 g_values[8] == 0 ? "true" : "false");
+                 g_values[8] == 0 ? "true" : "false", g_values[9] == 0 ? "true" : "false");
     std::fclose(file);
     if (!MoveFileExW(temporary.c_str(), g_store.c_str(), MOVEFILE_REPLACE_EXISTING)) {
         diag::log("menu : impossible d'écrire les réglages (0x%08lX)", GetLastError());
@@ -556,17 +568,17 @@ bool install(std::uint8_t* base) {
     using Get = std::uint32_t (*)(const void*);
     using Set = void (*)(const void*, std::uint32_t);
     const Get gets[kOurRows] = {&row_get<0>, &row_get<1>, &row_get<2>, &row_get<3>, &row_get<4>, &row_get<5>, &row_get<6>,
-                                &row_get<7>, &row_get<8>
+                                &row_get<7>, &row_get<8>, &row_get<9>
 #if NIER_FSR_BENCH
                                 ,
-                                &row_get<9>, &row_get<10>
+                                &row_get<10>, &row_get<11>
 #endif
     };
     const Set sets[kOurRows] = {&row_set<0>, &row_set<1>, &row_set<2>, &row_set<3>, &row_set<4>, &row_set<5>, &row_set<6>,
-                                &row_set<7>, &row_set<8>
+                                &row_set<7>, &row_set<8>, &row_set<9>
 #if NIER_FSR_BENCH
                                 ,
-                                &row_set<9>, &row_set<10>
+                                &row_set<10>, &row_set<11>
 #endif
     };
     for (std::size_t i = 0; i < kOurRows; ++i) {
@@ -643,6 +655,10 @@ bool memory_pool_enabled() {
 
 bool worker_sleep_enabled() {
     return g_values[8] == 0;
+}
+
+bool half_rate_shadows_enabled() {
+    return g_values[9] == 0;
 }
 
 bool object_velocity_enabled() {

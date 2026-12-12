@@ -103,6 +103,15 @@
       "default": true,
       "group": "graphics",
       "description": "Lets two NAMS rendering threads sleep when they have no work instead of spinning: frees about one CPU core (less heat and power). No change in FPS measured."
+    },
+    {
+      "key": "half_rate_shadows",
+      "label": "Half-rate distant shadows",
+      "type": "bool",
+      "default": true,
+      "restart_required": false,
+      "group": "graphics",
+      "description": "Redraws the two farthest shadow areas in turn, one per frame: more FPS. Still shadows stay in place; the distant shadow of something moving is one frame late. Near shadows are not changed. Works with FSR on."
     }
   ]
 }

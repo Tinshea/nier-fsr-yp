@@ -123,6 +123,10 @@ target_link_libraries(mip_test PRIVATE d3d12)
 add_test(NAME mip COMMAND mip_test)
 set_tests_properties(mip PROPERTIES RESOURCE_LOCK log)
 
+add_executable(shadow_schedule_test tests/shadow_schedule_test.cpp)
+target_include_directories(shadow_schedule_test PRIVATE src)
+add_test(NAME shadow_schedule COMMAND shadow_schedule_test)
+
 add_executable(inventory_test tests/inventory_test.cpp src/capture/inventory.cpp src/capture/constants.cpp
                src/fsr/list_state.cpp src/fsr/compute_region.cpp src/fsr/region.cpp src/hooks/patch.cpp
                src/diag/log.cpp src/diag/file_watch.cpp)

@@ -153,6 +153,10 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(write_store("{}"));
     menu::refresh();
     CHECK(!menu::reactive_mask_wanted() && menu::object_velocity_enabled());
+    CHECK(menu::half_rate_shadows_enabled());  // actif par défaut
+    CHECK(write_store("{\n  \"half_rate_shadows\": false\n}"));
+    menu::refresh();
+    CHECK(!menu::half_rate_shadows_enabled() && menu::worker_sleep_enabled());
     DeleteFileA("menu_store.json");
 
     auto* self = reinterpret_cast<std::uint8_t*>(GetModuleHandleW(nullptr));
@@ -184,13 +188,14 @@ int wmain(int argc, wchar_t** argv) {
     const std::uint16_t ids_before = *reinterpret_cast<const std::uint16_t*>(base + 0x930b60);
 
     CHECK(menu::install(base));
-    CHECK(*reinterpret_cast<const std::uint16_t*>(base + 0x930b60) == ids_before + 11);
+    CHECK(*reinterpret_cast<const std::uint16_t*>(base + 0x930b60) == ids_before + 12);
     CHECK(find_text(base, "nier_fsr") != nullptr);
     CHECK(find_text(base, "nier_fsr4") != nullptr);
     CHECK(find_text(base, "nier_sharpness") != nullptr);
     CHECK(find_text(base, "nier_fg") != nullptr);
     CHECK(find_text(base, "nier_mask") != nullptr);
     CHECK(find_text(base, "nier_velocity") != nullptr);
+    CHECK(find_text(base, "nier_shadows") != nullptr);
     CHECK(find_text(base, "nier_bench") != nullptr);
     CHECK(!menu::frame_generation_enabled());
     CHECK(find_text(base, "fxaa") != nullptr);
@@ -211,7 +216,7 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(added.find("name.fr = \"FSR 4\"") != std::string::npos);
     CHECK(added.find("[nier_sharpness.labels]\nall = [\"0%\"") != std::string::npos);
 
-    // La page contient les 4 lignes de NAMS, les 10 nôtres et son échelle de rendu.
+    // La page contient les 4 lignes de NAMS, les 12 nôtres et son échelle de rendu.
     struct Item {
         const std::uint8_t* row;
         const void* const* vtable;
@@ -222,14 +227,14 @@ int wmain(int argc, wchar_t** argv) {
         std::size_t count;
     } list{};
     (*reinterpret_cast<void* (**)(RowList*)>(base + 0x808590))(&list);
-    CHECK(list.count == 16);
+    CHECK(list.count == 17);
     CHECK(list.items[0].row == base + 0x804be8);
-    CHECK(list.items[15].row == base + 0x8048d0);
+    CHECK(list.items[16].row == base + 0x8048d0);
     // La ligne Benchmark est un bouton, jamais enregistré.
     static int opened = 0;
     menu::set_benchmark_action([] { ++opened; });
-    const std::uint8_t* bench = list.items[13].row;
-    const auto set = reinterpret_cast<void (*)(const void*, std::uint32_t)>(list.items[13].vtable[7]);
+    const std::uint8_t* bench = list.items[14].row;
+    const auto set = reinterpret_cast<void (*)(const void*, std::uint32_t)>(list.items[14].vtable[7]);
     const auto read = *reinterpret_cast<std::uint32_t (* const*)(const void*)>(bench + 0x20);
     CHECK(*reinterpret_cast<const std::uint64_t*>(bench + 8) == 2);
     CHECK(read(nullptr) == 0);

@@ -962,6 +962,7 @@ void STDMETHODCALLTYPE graphics_cbv_hook(ID3D12GraphicsCommandList* self, UINT r
     if (recording()) {
         record_constants(self, "graphics", root, address);
     }
+    address = shadow_cache::on_cbv(self, root, address);
     list_state::on_cbv(self, list_state::kGraphics, root, address);
     cost.stop();
     ORIGINAL(RootCbvFn, slot::kListSetGraphicsRootCbv)(self, root, address);
@@ -1659,7 +1660,7 @@ void update_list_hooks() {
     static bool on = true;
     static unsigned frames = 0;
     const bool wanted = (menu::fsr_enabled() && !fsr::failed()) || recording() || inventory::active() ||
-                        view::mode() != view::Mode::Off || g_keep_hooks.read() || shadow_cache::enabled() ||
+                        view::mode() != view::Mode::Off || g_keep_hooks.read() || pass_cost::running() ||
                         diag::file_watch::exists(diag::directory() + L"nier_fsr_capture.flag");
     if (wanted != on) {
         const hooks::GroupSwitch done = hooks::set_group_active(hooks::kListGroup, wanted);
@@ -1675,9 +1676,10 @@ void update_list_hooks() {
                   static_cast<double>(cost.calls) / 1500.0, cost.sampled_ms / 1500.0,
                   on ? "actives" : "rendues au jeu");
         const shadow_cache::Counts shadows = shadow_cache::take();
-        if (shadows.skipped_frames) {
-            diag::log("ombres : cascade lointaine sautée dans %u images sur 1500 (%u dessins en moins)",
-                      shadows.skipped_frames, shadows.skipped_draws);
+        if (shadows.skipped_frames || shadows.moving_frames || shadows.failed) {
+            diag::log("ombres : une cascade lointaine gardée dans %u images sur 1500 (%u dessins en moins) ; caméra trop "
+                      "rapide %u fois, matrices non remplacées %u fois",
+                      shadows.skipped_frames, shadows.skipped_draws, shadows.moving_frames, shadows.failed);
         }
     }
 }
@@ -1685,7 +1687,7 @@ void update_list_hooks() {
 void on_present(IDXGISwapChain* chain) {
     check_view_key();
     fsr_control::on_present(g_queue);
-    shadow_cache::on_present();
+    shadow_cache::on_present(menu::half_rate_shadows_enabled());
     pass_cost::on_present();
     update_list_hooks();
     update_variants();
