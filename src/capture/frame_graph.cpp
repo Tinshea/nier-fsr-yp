@@ -10,6 +10,7 @@
 #include "capture/inventory.h"
 #include "capture/pass_cost.h"
 #include "capture/pass_swap.h"
+#include "capture/shadow_census.h"
 #include "capture/passtime.h"
 #include "capture/pipeline_copy.h"
 #include "capture/shader_patch.h"
@@ -370,6 +371,7 @@ HRESULT STDMETHODCALLTYPE reset_hook(ID3D12GraphicsCommandList* self, ID3D12Comm
     if (pass_cost::running()) {
         pass_cost::on_list_reset(self);
     }
+    shadow_census::on_list_reset(self);
     cost.stop();
     return ORIGINAL(ResetFn, slot::kListReset)(self, allocator, state);
 }
@@ -412,6 +414,9 @@ bool left_out(const void* list) {
 
 void STDMETHODCALLTYPE draw_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b, UINT c, UINT d) {
     diag::hook_cost::Scope cost;
+    if (shadow_census::enabled()) {
+        shadow_census::on_draw(self, list_state::current_pipeline(self), false, a, b, 0, static_cast<INT>(c));
+    }
     if (left_out(self) ||
         shadow_cache::skip_draw(self)) {
         return;
@@ -430,6 +435,9 @@ void STDMETHODCALLTYPE draw_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b
 
 void STDMETHODCALLTYPE draw_indexed_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b, UINT c, INT d, UINT e) {
     diag::hook_cost::Scope cost;
+    if (shadow_census::enabled()) {
+        shadow_census::on_draw(self, list_state::current_pipeline(self), true, a, b, c, d);
+    }
     if (left_out(self) ||
         shadow_cache::skip_draw(self)) {
         return;
@@ -459,6 +467,7 @@ void read_camera_at_dispatch(ID3D12GraphicsCommandList* self) {
     camera::Block block;
     if (address && constants::read(address, bytes, sizeof(bytes)) && camera::parse(bytes, sizeof(bytes), block)) {
         camera::submit(block);
+        shadow_census::on_camera(block);
         ++g_camera_at_dispatch;
     }
 }
@@ -568,6 +577,7 @@ void STDMETHODCALLTYPE viewports_hook(ID3D12GraphicsCommandList* self, UINT coun
     diag::hook_cost::Scope cost;
     if (count && viewports) {
         shadow_cache::on_viewport(self, viewports[0]);
+        shadow_census::on_viewport(self, viewports[0]);
         if (pass_cost::running()) {
             pass_cost::on_viewport(self, viewports[0]);
         }
@@ -735,11 +745,12 @@ void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT co
     if (depth && g_search.load(std::memory_order_relaxed)) {
         note_binding(count, targets, *depth);
     }
-    if (shadow_cache::enabled() || pass_cost::running()) {
+    if (shadow_cache::enabled() || pass_cost::running() || shadow_census::enabled()) {
         auto* color =
             count == 1 && targets ? static_cast<ID3D12Resource*>(const_cast<void*>(view_resource(targets[0]))) : nullptr;
         auto* depth_buffer = depth ? static_cast<ID3D12Resource*>(const_cast<void*>(view_resource(*depth))) : nullptr;
         shadow_cache::on_targets(self, color, depth_buffer);
+        shadow_census::on_targets(self, color, depth_buffer);
         if (pass_cost::running()) {
             pass_cost::on_targets(self, color, depth_buffer);
         }
@@ -972,6 +983,7 @@ void STDMETHODCALLTYPE graphics_cbv_hook(ID3D12GraphicsCommandList* self, UINT r
     if (recording()) {
         record_constants(self, "graphics", root, address);
     }
+    shadow_census::on_cbv(root, address);
     address = shadow_cache::on_cbv(self, root, address);
     list_state::on_cbv(self, list_state::kGraphics, root, address);
     cost.stop();
@@ -992,6 +1004,7 @@ void STDMETHODCALLTYPE compute_cbv_hook(ID3D12GraphicsCommandList* self, UINT ro
             ++g_camera_rejected;
         } else {
             camera::submit(block);
+            shadow_census::on_camera(block);
         }
     }
     if (recording()) {
@@ -1000,6 +1013,22 @@ void STDMETHODCALLTYPE compute_cbv_hook(ID3D12GraphicsCommandList* self, UINT ro
     list_state::on_cbv(self, list_state::kCompute, root, address);
     cost.stop();
     ORIGINAL(RootCbvFn, slot::kListSetComputeRootCbv)(self, root, address);
+}
+
+// Relevé des ombres seulement : sommets et indices branchés.
+using VertexBuffersFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, UINT, UINT,
+                                                 const D3D12_VERTEX_BUFFER_VIEW*);
+using IndexBufferFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, const D3D12_INDEX_BUFFER_VIEW*);
+
+void STDMETHODCALLTYPE vertex_buffers_hook(ID3D12GraphicsCommandList* self, UINT first, UINT count,
+                                           const D3D12_VERTEX_BUFFER_VIEW* views) {
+    shadow_census::on_vertex_buffers(self, first, count, views);
+    ORIGINAL(VertexBuffersFn, slot::kListIASetVertexBuffers)(self, first, count, views);
+}
+
+void STDMETHODCALLTYPE index_buffer_hook(ID3D12GraphicsCommandList* self, const D3D12_INDEX_BUFFER_VIEW* view) {
+    shadow_census::on_index_buffer(self, view);
+    ORIGINAL(IndexBufferFn, slot::kListIASetIndexBuffer)(self, view);
 }
 
 void patch_list(void* list) {
@@ -1026,6 +1055,10 @@ void patch_list(void* list) {
     patch(slot::kListClearDepthStencilView, &clear_depth_hook);
     patch(slot::kListClearRenderTargetView, &clear_target_hook);
     patch(slot::kListBeginEvent, &begin_event_hook);
+    if (shadow_census::enabled()) {
+        patch(slot::kListIASetVertexBuffers, &vertex_buffers_hook);
+        patch(slot::kListIASetIndexBuffer, &index_buffer_hook);
+    }
     list_state::patch_list(list);
 }
 
@@ -1420,6 +1453,9 @@ HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_G
     }
     if (SUCCEEDED(result) && desc && pipeline && *pipeline) {
         pass_cost::on_pipeline(*pipeline, print_of(desc->PS.pShaderBytecode ? desc->PS : desc->VS));
+        if (shadow_census::enabled()) {
+            shadow_census::on_pipeline(*pipeline, *desc, print_of(desc->VS));
+        }
         if (pass_swap::enabled() && desc->PS.pShaderBytecode) {
             pass_swap::on_pipeline(static_cast<ID3D12PipelineState*>(*pipeline), *desc, print_of(desc->PS));
         }
@@ -1560,6 +1596,7 @@ void on_device(ID3D12Device* device) {
         device4->Release();
     }
     read_region_flag();
+    shadow_census::on_device(device);
     inventory::install(device, &tracked_name);
     pass_swap::on_device(device);  // après l'inventaire, qui garde sa propre interception des vues s'il est actif
     // Sans effet si l'inventaire a déjà pris la case : son accroche prévient compute_region elle aussi.
@@ -1605,6 +1642,7 @@ void on_texture(ID3D12Resource* resource, const D3D12_RESOURCE_DESC& desc) {
 
 void on_buffer(ID3D12Resource* resource, const D3D12_RESOURCE_DESC& desc) {
     constants::on_buffer(resource, desc);
+    shadow_census::on_buffer(resource, desc);
     D3D12_HEAP_PROPERTIES heap{};
     if (inventory::active() && SUCCEEDED(resource->GetHeapProperties(&heap, nullptr))) {
         inventory::on_buffer(resource->GetGPUVirtualAddress(), desc.Width, heap.Type);
@@ -1628,6 +1666,7 @@ void update_list_hooks() {
     static unsigned frames = 0;
     const bool wanted = (menu::fsr_enabled() && !fsr::failed()) || recording() || inventory::active() ||
                         view::mode() != view::Mode::Off || g_keep_hooks.read() || pass_cost::running() ||
+                        shadow_census::enabled() ||
                         diag::file_watch::exists(diag::directory() + L"nier_fsr_capture.flag");
     if (wanted != on) {
         const hooks::GroupSwitch done = hooks::set_group_active(hooks::kListGroup, wanted);
@@ -1656,6 +1695,7 @@ void on_present(IDXGISwapChain* chain) {
     fsr_control::on_present(g_queue);
     shadow_cache::on_present(menu::half_rate_shadows_enabled());
     pass_cost::on_present();
+    shadow_census::on_present(g_queue);
     update_list_hooks();
     update_variants();
     camera::end_frame();

@@ -26,6 +26,7 @@ add_library(nier_fsr SHARED
     src/capture/shaders.cpp
     src/capture/inventory.cpp
     src/capture/passtime.cpp src/capture/pass_cost.cpp src/capture/pass_swap.cpp
+    src/capture/shadow_census.cpp
     src/camera/camera.cpp
     src/view/debug_view.cpp
     src/menu/menu.cpp
@@ -154,6 +155,18 @@ add_executable(compute_shaders_test tests/compute_shaders_test.cpp)
 target_include_directories(compute_shaders_test PRIVATE src)
 target_link_libraries(compute_shaders_test PRIVATE d3d11 d3dcompiler)
 add_test(NAME compute_shaders COMMAND compute_shaders_test)
+
+add_executable(mesh_bounds_test tests/mesh_bounds_test.cpp)
+target_include_directories(mesh_bounds_test PRIVATE src)
+add_test(NAME mesh_bounds COMMAND mesh_bounds_test)
+
+# Relevé des ombres sur de vrais tampons de la carte graphique, hors jeu.
+add_executable(shadow_census_test tests/shadow_census_test.cpp src/capture/shadow_census.cpp src/capture/constants.cpp
+               src/fsr/list_state.cpp src/diag/log.cpp src/diag/file_watch.cpp)
+target_include_directories(shadow_census_test PRIVATE src)
+target_link_libraries(shadow_census_test PRIVATE d3d12 dxgi)
+add_test(NAME shadow_census COMMAND shadow_census_test)
+set_tests_properties(shadow_census PROPERTIES RESOURCE_LOCK log)
 
 add_executable(keep_awake_test tests/keep_awake_test.cpp)
 target_include_directories(keep_awake_test PRIVATE src)
