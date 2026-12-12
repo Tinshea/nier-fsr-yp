@@ -8,10 +8,12 @@
 #include <dxgi1_6.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <string>
+#include <vector>
 
 #include "capture/constants.h"
 #include "diag/log.h"
@@ -89,7 +91,9 @@ bool finish() {
 
 }  // namespace
 
-int main() {
+// « unseen » : s'arrête après la réécriture, non vue, d'un objet qui a un modèle allégé.
+int main(int argc, char** argv) {
+    const bool unseen = argc > 1 && std::string(argv[1]) == "unseen";
     diag::open_log();
     const std::wstring folder = diag::directory() + L"nier_fsr_bench\\";
     ComPtr<IDXGIFactory4> factory;
@@ -151,12 +155,12 @@ int main() {
     CHECK(SUCCEEDED(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&pipeline))));
     desc.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
     CHECK(SUCCEEDED(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&other))));
-    shadow_trim::on_pipeline(pipeline.Get(), desc, kShader);
-    shadow_trim::on_pipeline(other.Get(), desc, 0x1234);
+    shadow_trim::on_pipeline(pipeline.Get(), desc, kShader, 0);
+    shadow_trim::on_pipeline(other.Get(), desc, 0x1234, 0);
     desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
     desc.VS = {seen->GetBufferPointer(), seen->GetBufferSize()};
     CHECK(SUCCEEDED(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&camera))));
-    shadow_trim::on_pipeline(camera.Get(), desc, kViewShader);
+    shadow_trim::on_pipeline(camera.Get(), desc, kViewShader, 0);
 
     const auto color = square(DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
                               D3D12_RESOURCE_STATE_RENDER_TARGET);
@@ -174,11 +178,11 @@ int main() {
     unsigned char* bytes = nullptr;
     CHECK(SUCCEEDED(upload->Map(0, nullptr, reinterpret_cast<void**>(&bytes))));
     // Un carré de demi-côté `half`, répété. Le premier sommet, très loin, n'est désigné par aucun indice.
-    const auto fill = [&](float half, bool told) {
+    const auto fill = [&](float half, bool told, bool turned = false) {
         const float points[] = {900, 900, 900, -half, -half, 0.5f, half, -half, 0.5f, -half, half, 0.5f, half, half, 0.5f};
         const UINT16 quad[6] = {1, 2, 3, 3, 2, 4};
         UINT16 indices[kIndices];
-        for (UINT i = 0; i < kIndices; ++i) indices[i] = quad[i % 6];
+        for (UINT i = 0; i < kIndices; ++i) indices[i] = quad[(i + (turned ? 3 : 0)) % 6];  // même boîte
         std::memcpy(bytes, points, sizeof(points));
         std::memcpy(bytes + 1024, indices, sizeof(indices));
         if (!open()) return false;
@@ -213,6 +217,9 @@ int main() {
     bool wanted = true;  // le réglage du menu
     const shadow_trim::Measured* measured = nullptr;
     bool late = false;
+    shadow_trim::Swap swaps[2];  // modèles allégés de la dernière image
+    bool second_plain = false;   // le second dessin ne les accepte pas
+    D3D12_PRIMITIVE_TOPOLOGY topology = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
     const auto frame = [&] {
         if (!open()) return false;
         const void* l = list.Get();
@@ -227,11 +234,14 @@ int main() {
         shadow_trim::on_viewport(l, viewport);
         shadow_trim::on_vertex_buffers(l, 0, 1, &vertices);
         shadow_trim::on_index_buffer(l, &indices);
+        shadow_trim::on_topology(l, topology);
         list_state::on_cbv(l, list_state::kGraphics, 5, c + 512);
         list_state::on_cbv(l, list_state::kGraphics, 0, c + 1024);
         list->SetPipelineState(used);
         list->SetGraphicsRootSignature(signature.Get());
         list->OMSetRenderTargets(1, &target, FALSE, nullptr);
+        const float background[4] = {9, 9, 9, 9};
+        list->ClearRenderTargetView(target, background, 0, nullptr);
         list->RSSetViewports(1, &viewport);
         list->RSSetScissorRects(1, &scissor);
         list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -242,9 +252,19 @@ int main() {
         for (int i = 0; i < 2; ++i) {
             list_state::on_cbv(l, list_state::kGraphics, 11, c + i * 256);
             list->SetGraphicsRootConstantBufferView(11, c + i * 256);
-            skipped[i] = shadow_trim::skip_draw(list.Get(), used, kIndices, 1, 0, 0);
+            shadow_trim::Swap& swap = swaps[i] = {};
+            skipped[i] = shadow_trim::skip_draw(list.Get(), used, kIndices, 1, 0, 0,
+                                                i == 1 && second_plain ? nullptr : &swap);
             if (!skipped[i]) {
-                list->DrawIndexedInstanced(kIndices, 1, 0, 0, 0);
+                if (swap.count) {  // comme capture/frame_graph
+                    list->IASetVertexBuffers(swap.slot, 1, &swap.vertices);
+                    list->IASetIndexBuffer(&swap.indices);
+                    list->DrawIndexedInstanced(swap.count, 1, 0, 0, 0);
+                    list->IASetVertexBuffers(swap.slot, 1, &swap.game_vertices);
+                    list->IASetIndexBuffer(&swap.game_indices);
+                } else {
+                    list->DrawIndexedInstanced(kIndices, 1, 0, 0, 0);
+                }
                 shadow_trim::after_draw(list.Get());
             }
         }
@@ -334,7 +354,7 @@ int main() {
     shadow_trim::Measured order;  // une mesure passe avant la demande
     measured = &order;
     CHECK(frame() && frame() && !skipped[0] && !skipped[1]);
-    order.view = true;
+    order.view = order.learn_view = true;
     CHECK(frame() && frame() && !skipped[0] && skipped[1]);
     used = pipeline.Get();  // et ne touche pas aux ombres
     side = 1024;
@@ -367,6 +387,98 @@ int main() {
     used = pipeline.Get();
     side = 1024;
     CHECK(frame() && frame() && skipped[1]);
+
+    // Modèles allégés : la même image, au bit près, et les tampons du jeu remis après chaque dessin.
+    const auto picture = [&](std::vector<UINT>& out) {
+        static const ComPtr<ID3D12Resource> back = [] {
+            D3D12_RESOURCE_DESC d{};
+            d.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+            d.Width = 2048ull * 2048 * 4;
+            d.Height = d.DepthOrArraySize = d.MipLevels = 1;
+            d.SampleDesc.Count = 1;
+            d.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+            return make(D3D12_HEAP_TYPE_READBACK, d, D3D12_RESOURCE_STATE_COPY_DEST);
+        }();
+        if (!back || !open()) return false;
+        D3D12_RESOURCE_BARRIER barrier{};
+        barrier.Transition = {color.Get(), 0, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE};
+        list->ResourceBarrier(1, &barrier);
+        D3D12_TEXTURE_COPY_LOCATION to{back.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
+        to.PlacedFootprint.Footprint = {DXGI_FORMAT_R32_FLOAT, 2048, 2048, 1, 2048 * 4};
+        const D3D12_TEXTURE_COPY_LOCATION from{color.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
+        list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+        std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
+        list->ResourceBarrier(1, &barrier);
+        void* data = nullptr;
+        if (!finish() || FAILED(back->Map(0, nullptr, &data))) return false;
+        const UINT* pixels = static_cast<const UINT*>(data);
+        out.assign(pixels, pixels + 2048 * 2048);
+        back->Unmap(0, nullptr);
+        return true;
+    };
+    const auto lean_ready = [&] {
+        for (int i = 0; i < 4000; ++i) {
+            if (!frame()) return false;
+            if (swaps[0].count) return true;
+            Sleep(1);
+        }
+        return false;
+    };
+    values[64 + 3] = 0.7f;  // le second dépasse du carré : les deux se dessinent
+    std::vector<UINT> plain, lean;
+    CHECK(frame() && !skipped[0] && !skipped[1] && swaps[0].count == 0 && picture(plain));
+    CHECK(std::count_if(plain.begin(), plain.end(), [&](UINT v) { return v != plain.back(); }) > 10000);
+    CHECK(ask("lean") && lean_ready());
+    CHECK(swaps[0].count == kIndices && swaps[1].count == kIndices && swaps[0].vertices.SizeInBytes == 4 * 12 &&
+          swaps[0].indices.Format == DXGI_FORMAT_R16_UINT);
+    CHECK(picture(lean) && plain == lean);
+    second_plain = true;  // le second reprend les tampons du jeu
+    CHECK(frame() && swaps[0].count && !swaps[1].count && picture(lean) && plain == lean);
+    second_plain = false;
+    corner = 1024;  // la cascade la plus lointaine, jamais triée, a aussi ses modèles allégés
+    CHECK(frame() && swaps[0].count && swaps[1].count);
+    corner = 0;
+    topology = D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP;  // des bandes : jamais
+    CHECK(frame() && !swaps[0].count);
+    topology = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+    used = camera.Get();  // ce shader lit autre chose que la position
+    CHECK(frame() && !swaps[0].count);
+    used = pipeline.Get();
+    CHECK(fill(0.25f, true));  // réécrit par le jeu : le modèle du jeu, tout de suite, puis le nouveau allégé
+    CHECK(frame() && !swaps[0].count && picture(plain) && lean_ready() && picture(lean) && plain == lean);
+    CHECK(fill(0.5f, true) && lean_ready());
+    const shadow_trim::Counts stock = shadow_trim::take();
+    CHECK(stock.rechecked == 1);  // relu une seule fois : pour son premier modèle allégé
+    CHECK(stock.lean_ready == 1 && stock.lean_refused == 0 && stock.lean_draws > 0);
+    values[64 + 3] = 3;
+    CHECK(frame() && skipped[1] && swaps[0].count);  // le tri d'abord, l'allègement de ce qui reste
+    const auto rechecked = [&](bool& broken) {  // attend que l'objet soit relu
+        broken = false;
+        for (int i = 0; i < 6000; ++i) {
+            if (!frame()) return false;
+            const shadow_trim::Counts counts = shadow_trim::take();
+            broken = counts.broken;
+            if (counts.rechecked || broken) return true;
+        }
+        return false;
+    };
+    bool cut = false;
+    if (unseen) {  // boîte égale, contenu différent : notre copie est périmée, tout se coupe
+        CHECK(fill(0.5f, false, true) && rechecked(cut));
+        CHECK(cut);
+        CHECK(frame() && !skipped[1] && !swaps[0].count);
+        std::printf("ok\n");
+        return 0;
+    }
+    CHECK(ask("nolean") && frame() && !swaps[0].count);
+    // Sans modèle allégé, seule la boîte compte : le même changement ne coupe pas le tri.
+    CHECK(fill(0.5f, true));
+    for (int i = 0; i < 4000 && !skipped[1]; ++i) CHECK(frame());
+    CHECK(skipped[1]);
+    shadow_trim::take();
+    CHECK(fill(0.5f, false, true) && rechecked(cut) && !cut && frame() && skipped[1]);
+    for (int i = 0; i < 100; ++i) CHECK(frame());  // les places oubliées sont rendues
+    CHECK(shadow_trim::take().lean_bytes <= 2 * 6144);
 
     // L'objet grandit et le jeu l'écrit : oublié aussitôt, puis remesuré ; il touche maintenant le carré.
     CHECK(fill(4, true));

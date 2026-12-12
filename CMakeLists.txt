@@ -183,7 +183,14 @@ add_executable(shadow_trim_test tests/shadow_trim_test.cpp src/fsr/shadow_trim.c
 target_include_directories(shadow_trim_test PRIVATE src)
 target_link_libraries(shadow_trim_test PRIVATE d3d12 dxgi d3dcompiler)
 add_test(NAME shadow_trim COMMAND shadow_trim_test)
+add_test(NAME shadow_trim_unseen COMMAND shadow_trim_test unseen)
+set_tests_properties(shadow_trim_unseen PROPERTIES RESOURCE_LOCK log)
 set_tests_properties(shadow_trim PROPERTIES RESOURCE_LOCK log)
+
+# Modèles allégés : mêmes triangles, moins de sommets.
+add_executable(mesh_weld_test tests/mesh_weld_test.cpp)
+target_include_directories(mesh_weld_test PRIVATE src)
+add_test(NAME mesh_weld COMMAND mesh_weld_test)
 
 add_executable(keep_awake_test tests/keep_awake_test.cpp)
 target_include_directories(keep_awake_test PRIVATE src)
@@ -237,7 +244,7 @@ if(NIER_FSR_BENCH)
     target_compile_definitions(nier_fsr_imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
     target_link_libraries(nier_fsr_imgui PUBLIC d3d12 dxgi d3dcompiler)
     target_sources(nier_fsr PRIVATE src/bench/stats.cpp src/bench/json.cpp src/bench/results.cpp
-                   src/bench/gpu_timer.cpp src/bench/system_info.cpp src/bench/metrics.cpp
+                   src/bench/gpu_timer.cpp src/bench/gpu_gaps.cpp src/bench/system_info.cpp src/bench/metrics.cpp
                    src/bench/game_state.cpp src/bench/screen.cpp src/bench/toml.cpp src/bench/scene.cpp
                    src/bench/driver.cpp src/bench/run_safety.cpp src/bench/controller.cpp
                    src/bench/report.cpp src/bench/ui.cpp src/bench/gfx.cpp src/bench/input_block.cpp
@@ -256,6 +263,14 @@ if(NIER_FSR_BENCH)
     target_link_options(nier_fsr PRIVATE /MAP)
 
     # Le module de mesure sur une vraie file de la carte graphique, hors jeu (images simulées).
+    # Idle time of the graphics card between two submissions, on the software adapter.
+    add_executable(gpu_gaps_test tests/gpu_gaps_test.cpp src/bench/gpu_gaps.cpp src/fsr/list_state.cpp src/diag/log.cpp
+                   src/diag/file_watch.cpp)
+    target_include_directories(gpu_gaps_test PRIVATE src)
+    target_link_libraries(gpu_gaps_test PRIVATE d3d12 dxgi)
+    add_test(NAME gpu_gaps COMMAND gpu_gaps_test)
+    set_tests_properties(gpu_gaps PROPERTIES RESOURCE_LOCK log)
+
     add_executable(bench_metrics_test tests/bench_metrics_test.cpp src/bench/metrics.cpp src/bench/gpu_timer.cpp
                    src/bench/system_info.cpp src/bench/stats.cpp src/bench/json.cpp src/bench/results.cpp
                    src/fsr/upscaler.cpp src/fsr/framegen.cpp src/fsr/hudless.cpp src/menu/menu.cpp src/diag/log.cpp src/diag/file_watch.cpp

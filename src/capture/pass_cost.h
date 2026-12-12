@@ -14,7 +14,8 @@
 // par cascade et par taille, le nombre de dessins et d'indices par image.
 // « @trim » : au lieu de couper, laisse agir le tri des ombres (fsr/shadow_trim, avec son drapeau), inactif dans les
 // fenêtres témoins ; le coût affiché est ce que le tri fait gagner, temps de calcul compris. « @view » : de même pour
-// le tri de l'image ; celui des ombres est alors coupé partout, sauf si la ligne porte aussi « @trim ».
+// le tri de l'image ; celui des ombres est alors coupé partout, sauf si la ligne porte aussi « @trim ». « @lean » : de
+// même pour les modèles allégés.
 // « empreinte=fichier.cso » : au lieu de couper, dessine avec ce pixel shader (capture/pass_swap, avec son drapeau). Le
 // coût affiché est alors ce que ce remplacement fait gagner.
 // Une passe dont d'autres dépendent (la pré-passe de profondeur) ne se mesure pas ainsi : ce qui suit change aussi.
@@ -34,9 +35,13 @@ bool skip(const void* pipeline);
 
 // Vrai pendant une mesure : les appels ci-dessous ne servent qu'alors.
 bool running();
-// Pendant une mesure : l'élément en cours demande le tri des ombres, ou celui de l'image.
-bool trimming();
-bool trimming_view();
+// Pendant une mesure : ce que l'élément en cours demande à fsr/shadow_trim, et ce qu'un des éléments demandera (préparé
+// dès le début, pour que les fenêtres témoins coûtent pareil).
+struct Trims {
+    bool shadows = false, view = false, lean = false;
+    bool any_view = false, any_lean = false;
+};
+Trims trims();
 void on_targets(const void* list, ID3D12Resource* color, ID3D12Resource* depth);
 void on_viewport(const void* list, const D3D12_VIEWPORT& viewport);
 void on_scissor(const void* list, const D3D12_RECT& rect);

@@ -33,6 +33,7 @@ constexpr unsigned kListCopyBufferRegion = 15;
 constexpr unsigned kListCopyTextureRegion = 16;
 constexpr unsigned kListCopyResource = 17;
 constexpr unsigned kListResolveSubresource = 19;
+constexpr unsigned kListIASetPrimitiveTopology = 20;
 constexpr unsigned kListRSSetViewports = 21;
 constexpr unsigned kListRSSetScissorRects = 22;
 constexpr unsigned kListSetPipelineState = 25;

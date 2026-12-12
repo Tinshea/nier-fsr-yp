@@ -1,6 +1,7 @@
 #include "capture/frame_graph.h"
 #include "capture/pipeline_clock.h"
 #if NIER_FSR_BENCH
+#include "bench/gpu_gaps.h"
 #include "bench/metrics.h"
 #endif
 
@@ -446,14 +447,21 @@ void STDMETHODCALLTYPE draw_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b
     }
 }
 
+using VertexBuffersFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, UINT, UINT,
+                                                 const D3D12_VERTEX_BUFFER_VIEW*);
+using IndexBufferFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, const D3D12_INDEX_BUFFER_VIEW*);
+
 void STDMETHODCALLTYPE draw_indexed_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b, UINT c, INT d, UINT e) {
     diag::hook_cost::Scope cost;
     if (shadow_census::enabled()) {
         shadow_census::on_draw(self, list_state::current_pipeline(self), true, a, b, c, d);
     }
+    const bool counted = hidden_census::busy();
+    shadow_trim::Swap swap;
     if (left_out(self) ||
         shadow_cache::skip_draw(self) ||
-        (shadow_trim::ready() && shadow_trim::skip_draw(self, list_state::current_pipeline(self), a, b, c, d))) {
+        (shadow_trim::ready() &&
+         shadow_trim::skip_draw(self, list_state::current_pipeline(self), a, b, c, d, counted ? nullptr : &swap))) {
         return;
     }
     list_state::choose_pipeline(self);
@@ -464,12 +472,23 @@ void STDMETHODCALLTYPE draw_indexed_hook(ID3D12GraphicsCommandList* self, UINT a
         note_inventory(self, false);
     }
     cost.stop();
-    const bool counted = hidden_census::busy();
     if (counted) {
         hidden_census::before_draw(self, list_state::current_pipeline(self), true, a, b, c, d);
     }
-    draw_measured(self, static_cast<uint64_t>(a) * b,
-                  [&] { ORIGINAL(DrawIndexedFn, slot::kListDrawIndexedInstanced)(self, a, b, c, d, e); });
+    draw_measured(self, static_cast<uint64_t>(a) * b, [&] {
+        const auto draw = ORIGINAL(DrawIndexedFn, slot::kListDrawIndexedInstanced);
+        if (swap.count == 0) {
+            draw(self, a, b, c, d, e);
+            return;
+        }
+        const auto set_vertices = ORIGINAL(VertexBuffersFn, slot::kListIASetVertexBuffers);
+        const auto set_indices = ORIGINAL(IndexBufferFn, slot::kListIASetIndexBuffer);
+        set_vertices(self, swap.slot, 1, &swap.vertices);
+        set_indices(self, &swap.indices);
+        draw(self, swap.count, b, 0, 0, e);
+        set_vertices(self, swap.slot, 1, &swap.game_vertices);
+        set_indices(self, &swap.game_indices);
+    });
     if (counted) {
         hidden_census::after_draw(self);
     }
@@ -1046,10 +1065,15 @@ void STDMETHODCALLTYPE compute_cbv_hook(ID3D12GraphicsCommandList* self, UINT ro
     ORIGINAL(RootCbvFn, slot::kListSetComputeRootCbv)(self, root, address);
 }
 
-// Relevé et tri des ombres seulement : sommets et indices branchés.
-using VertexBuffersFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, UINT, UINT,
-                                                 const D3D12_VERTEX_BUFFER_VIEW*);
-using IndexBufferFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, const D3D12_INDEX_BUFFER_VIEW*);
+// Relevé et tri des ombres seulement : sommets, indices et sorte de triangles branchés.
+using TopologyFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, D3D12_PRIMITIVE_TOPOLOGY);
+
+void STDMETHODCALLTYPE topology_hook(ID3D12GraphicsCommandList* self, D3D12_PRIMITIVE_TOPOLOGY topology) {
+    diag::hook_cost::Scope cost;
+    shadow_trim::on_topology(self, topology);
+    cost.stop();
+    ORIGINAL(TopologyFn, slot::kListIASetPrimitiveTopology)(self, topology);
+}
 
 void STDMETHODCALLTYPE vertex_buffers_hook(ID3D12GraphicsCommandList* self, UINT first, UINT count,
                                            const D3D12_VERTEX_BUFFER_VIEW* views) {
@@ -1098,6 +1122,7 @@ void patch_list(void* list) {
     if (shadow_census::enabled() || shadow_trim::ready()) {
         patch(slot::kListIASetVertexBuffers, &vertex_buffers_hook);
         patch(slot::kListIASetIndexBuffer, &index_buffer_hook);
+        patch(slot::kListIASetPrimitiveTopology, &topology_hook);
     }
     list_state::patch_list(list);
 }
@@ -1498,7 +1523,8 @@ HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_G
             shadow_census::on_pipeline(*pipeline, *desc, print_of(desc->VS));
         }
         if (shadow_trim::ready()) {
-            shadow_trim::on_pipeline(*pipeline, *desc, print_of(desc->VS));
+            shadow_trim::on_pipeline(*pipeline, *desc, print_of(desc->VS),
+                                     desc->PS.pShaderBytecode ? print_of(desc->PS) : 0);
         }
         if (pass_swap::enabled() && desc->PS.pShaderBytecode) {
             pass_swap::on_pipeline(static_cast<ID3D12PipelineState*>(*pipeline), *desc, print_of(desc->PS));
@@ -1540,6 +1566,14 @@ void STDMETHODCALLTYPE execute_hook(ID3D12CommandQueue* self, UINT count, ID3D12
             }
         }
     }
+#if NIER_FSR_BENCH
+    if (bench::gpu_gaps::running()) {
+        bench::gpu_gaps::on_execute(self, count, lists, [&](UINT all, ID3D12CommandList* const* with) {
+            ORIGINAL(ExecuteFn, slot::kQueueExecuteCommandLists)(self, all, with);
+        });
+        return;
+    }
+#endif
     ORIGINAL(ExecuteFn, slot::kQueueExecuteCommandLists)(self, count, lists);
 }
 
@@ -1746,18 +1780,29 @@ void update_list_hooks() {
                       static_cast<double>(trim.view.skipped) / 1500.0, static_cast<double>(trim.view.indices) / 1.5e9,
                       trim.known, trim.refused, trim.waiting, trim.forgotten,
                       trim.rechecked, trim.broken ? " ; TRI COUPÉ" : "");
+            if (trim.lean_ready || trim.lean_draws) {
+                diag::log("modèles allégés sur 1500 images, par image : %.0f dessins, %.2f M indices au lieu de %.2f ; "
+                          "%zu prêts, %zu refusés, %.0f Mo",
+                          static_cast<double>(trim.lean_draws) / 1500.0, static_cast<double>(trim.lean_after) / 1.5e9,
+                          static_cast<double>(trim.lean_before) / 1.5e9, trim.lean_ready, trim.lean_refused,
+                          static_cast<double>(trim.lean_bytes) / 1048576.0);
+            }
         }
     }
 }
 
 void on_present(IDXGISwapChain* chain) {
     check_view_key();
+#if NIER_FSR_BENCH
+    bench::gpu_gaps::on_present();
+#endif
     fsr_control::on_present(g_queue);
     shadow_cache::on_present(menu::half_rate_shadows_enabled());
     pass_cost::on_present();
     shadow_census::on_present(g_queue);
     hidden_census::on_present(g_queue);
-    const shadow_trim::Measured trimming{pass_cost::trimming(), pass_cost::trimming_view()};
+    const pass_cost::Trims trims = pass_cost::trims();
+    const shadow_trim::Measured trimming{trims.shadows, trims.view, trims.lean, trims.any_view, trims.any_lean};
     shadow_trim::on_present(g_queue, menu::shadow_trim_enabled(), pass_cost::running() ? &trimming : nullptr);
     update_list_hooks();
     update_variants();

@@ -23,7 +23,9 @@
 #include "capture/vertex_input.h"
 #include "diag/file_watch.h"
 #include "diag/log.h"
+#include "fsr/lean_store.h"
 #include "fsr/list_state.h"
+#include "fsr/mesh_weld.h"
 
 namespace shadow_trim {
 namespace {
@@ -41,6 +43,10 @@ constexpr uint64_t kShaders[] = {0x86c1ddecf74acb7e, 0x34f08d2d870d4606};
 constexpr uint64_t kViewShaders[] = {0xa395e0e4bbd7e477, 0x32374c8e8fe4b83c, 0xc05732486f769013,
                                      0x05d2f2ad2d009380, 0x7f0385d58edcf0df, 0x928c33ba001de920,
                                      0x238a5d88d890e403, 0x147f9bc35ade258a, 0xc1963e1ba0adcb59};
+// Modèles allégés : vertex shaders dont la position est la seule entrée, et pixel shaders qui n'en lisent que la
+// position (0 : pas de pixel shader). Le feuillage découpé (34f08d2d, 32374c8e) lit aussi la texture : jamais allégé.
+constexpr uint64_t kLeanShaders[] = {0x86c1ddecf74acb7e, 0xa395e0e4bbd7e477};
+constexpr uint64_t kLeanPixels[] = {0, 0x22da10b4f9af267c, 0x9197666cbe537b48};
 constexpr UINT kWorldRoot = 11, kLightRoot = 5, kViewRoot = 0;
 // Chaque dessin testé coûte du temps de processeur. Les dessins plus petits et la cascade la plus lointaine (où
 // presque tout est dans le carré) font la moitié des tests pour un dixième du gain : pas testés (notes/bench/b4.md).
@@ -52,6 +58,7 @@ constexpr unsigned kRecheckAfter = 1800;  // images avant de remesurer un objet
 constexpr size_t kMaxMeshes = 20000;
 constexpr UINT64 kReadback = 32ull << 20;
 constexpr UINT64 kPerJob = 4ull << 20;  // visé par recopie, sauf un objet plus gros à lui seul
+constexpr UINT64 kUpload = 16ull << 20;  // modèles allégés envoyés à la carte en une fois
 constexpr UINT kQueries = 8192;
 constexpr unsigned kCheckFrames = 100;
 
@@ -59,6 +66,9 @@ bool g_ready = false;
 ComPtr<ID3D12Device> g_device;
 std::atomic<bool> g_active{false};    // saute les dessins des ombres
 std::atomic<bool> g_view{false};      // saute ceux de l'image
+std::atomic<bool> g_lean{false};      // dessine les modèles allégés
+std::atomic<bool> g_lean_learning{false};  // les prépare
+std::atomic<bool> g_lean_failed{false};
 std::atomic<bool> g_learning{false};  // suit les objets de l'image, pour les sauter ou s'y préparer
 std::atomic<bool> g_checking{false};  // les compte sans les sauter
 std::atomic<bool> g_broken{false};
@@ -87,9 +97,19 @@ struct Hash {
     }
 };
 
+struct Lean {
+    enum class State { None, Coming, Ready, Refused } state = State::None;  // Coming : prêt, pas encore dans la carte
+    UINT count = 0;
+    lean_store::Place place;  // positions, puis indices
+    D3D12_VERTEX_BUFFER_VIEW vertices{};
+    D3D12_INDEX_BUFFER_VIEW indices{};
+};
+
 struct Mesh {
     enum class State { Waiting, Known, Refused } state = State::Waiting;
     Box box;
+    uint64_t content = 0;  // empreinte des indices et des positions
+    Lean lean;
     uint64_t id = 0;        // change quand l'objet est oublié puis revu
     unsigned asked = 0;     // image de la demande de mesure
     unsigned measured = 0;  // image de la dernière mesure
@@ -105,6 +125,7 @@ capture::vertex_input::Buffers g_buffers;
 struct Pipeline {
     Element position;
     bool view = false;  // shader de l'image, sinon des ombres
+    bool lean = false;  // ne lit que la position : modèle allégé possible
     uint64_t print = 0;
 };
 std::unordered_map<const void*, Pipeline> g_pipelines;  // shaders retenus
@@ -113,7 +134,10 @@ std::unordered_map<Address, std::vector<Key>> g_users;  // début d'un tampon ->
 std::vector<Key> g_waiting;
 uint64_t g_next_id = 1;
 unsigned g_forgotten = 0, g_rechecked = 0;
+lean_store::Store g_store;
 Check g_last_checks[2];  // ombres, image
+
+std::atomic<uint64_t> g_lean_draws{0}, g_lean_before{0}, g_lean_after{0};  // indices du jeu, et ceux dessinés
 
 struct Tally {
     std::atomic<uint64_t> tested{0}, skipped{0}, indices{0};
@@ -124,6 +148,7 @@ Tally g_tallies[2];  // ombres, image
 struct List {
     float size = 0;  // côté de la texture des cascades, 0 : autre cible
     bool tested = false;  // une des trois premières cascades
+    D3D12_PRIMITIVE_TOPOLOGY topology = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED;
     std::array<D3D12_VERTEX_BUFFER_VIEW, kSlots> vertices{};
     D3D12_INDEX_BUFFER_VIEW indices{};
     Address light_address = 0;  // matrice de cascade déjà lue sur cette liste
@@ -142,6 +167,14 @@ struct Want {
     uint64_t id;
     UINT64 vertices, indices;  // places dans la recopie
     UINT vertex_bytes;
+    bool lean;  // préparer aussi le modèle allégé
+};
+// Modèle allégé écrit dans le tampon d'envoi par le fil de calcul, à recopier dans la carte au Present suivant.
+struct Built {
+    Key key;
+    uint64_t id;
+    Lean lean;
+    UINT64 from, size;
 };
 struct Job {
     ComPtr<ID3D12Resource> readback;
@@ -153,6 +186,9 @@ struct Job {
     std::vector<Want> wants;
     std::vector<ComPtr<ID3D12Resource>> held;
     bool pending = false, failed = false;
+    ComPtr<ID3D12Resource> upload;  // créé au premier modèle allégé
+    unsigned char* upload_data = nullptr;
+    std::vector<Built> built;
 };
 Job g_job;
 std::atomic<bool> g_busy{false};
@@ -187,7 +223,7 @@ struct Questions {
     Check checks[2];  // ombres, image
 };
 Questions g_questions;
-bool g_on = true, g_view_on = false;  // modes demandés par shadowtrim.txt
+bool g_on = true, g_view_on = false, g_lean_on = false;  // modes demandés par shadowtrim.txt
 
 List& list_of(const void* list) {
     if (list != t_last_list) {
@@ -208,6 +244,7 @@ void forget_users_locked(Address buffer, Address begin, Address end) {
         const bool touched = (key.indices < end && key.indices + key.index_bytes() > begin) ||
                              (key.vertices < end && key.vertices + mesh->second.vertex_bytes > begin);
         if (touched) {
+            g_store.retire(mesh->second.lean.place, g_frame.load(std::memory_order_relaxed));
             g_meshes.erase(mesh);
             ++g_forgotten;
         } else {
@@ -223,6 +260,9 @@ void forget_users_locked(Address buffer, Address begin, Address end) {
 
 void forget_all_locked() {
     g_forgotten += static_cast<unsigned>(g_meshes.size());
+    for (const auto& [key, mesh] : g_meshes) {
+        g_store.retire(mesh.lean.place, g_frame.load(std::memory_order_relaxed));
+    }
     g_meshes.clear();
     g_users.clear();
     g_waiting.clear();
@@ -290,9 +330,105 @@ bool send(ID3D12CommandQueue* queue, ID3D12GraphicsCommandList* list, ID3D12Fenc
     return SUCCEEDED(queue->Signal(fence, value));
 }
 
-// Sur un fil à part : boîtes des objets recopiés.
+uint64_t content_of(const capture::mesh_bounds::Mesh& mesh) {
+    uint64_t h = mesh.count;
+    const auto add = [&h](uint64_t value) { h = (h ^ (h >> 29) ^ value) * 0x9E3779B97F4A7C15ull; };
+    const size_t width = mesh.wide ? 4 : 2;
+    const size_t bytes = mesh.position.format == DXGI_FORMAT_R16G16B16A16_FLOAT ? 6 : 12;
+    for (uint32_t i = 0; i < mesh.count; ++i) {
+        uint32_t index = 0, p[3] = {};
+        std::memcpy(&index, mesh.indices + i * width, width);
+        const unsigned char* from =
+            capture::mesh_bounds::element(mesh.position, static_cast<int64_t>(index) + mesh.base, bytes);
+        if (from) std::memcpy(p, from, bytes);
+        add(static_cast<uint64_t>(index) << 32 | p[0]);
+        add(static_cast<uint64_t>(p[1]) << 32 | p[2]);
+    }
+    return h;
+}
+
+// Tampon d'envoi des modèles allégés, gardé ouvert. Fil de calcul.
+bool make_upload() {
+    if (g_job.upload_data) return true;
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+    D3D12_RESOURCE_DESC desc{};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    desc.Width = kUpload;
+    desc.Height = desc.DepthOrArraySize = desc.MipLevels = 1;
+    desc.SampleDesc.Count = 1;
+    desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    void* data = nullptr;
+    if (FAILED(g_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_GENERIC_READ,
+                                                 nullptr, IID_PPV_ARGS(&g_job.upload))) ||
+        FAILED(g_job.upload->Map(0, nullptr, &data))) {
+        return false;
+    }
+    g_job.upload_data = static_cast<unsigned char*>(data);
+    return true;
+}
+
+// Prépare le modèle allégé d'un objet et l'écrit à `at` dans le tampon d'envoi. Fil de calcul, sans verrou.
+// None : plus de place cette fois, à redemander.
+Lean::State prepare(const Want& want, const capture::mesh_bounds::Mesh& mesh, UINT64& at) {
+    mesh_weld::Result lean;
+    if (!mesh_weld::build(mesh, lean)) return Lean::State::Refused;
+    const bool wide = lean.positions.size() > 0xFFFF;
+    const UINT64 vertex_size = lean.positions.size() * 12, index_size = lean.indices.size() * (wide ? 4 : 2);
+    const UINT64 size = vertex_size + index_size;
+    if (size > kUpload) return Lean::State::Refused;
+    if (at + size > kUpload) return Lean::State::None;
+    lean_store::Place place;
+    bool full = false;
+    {
+        const std::unique_lock lock(g_mutex);
+        place = g_store.take(size);
+        full = g_store.full();
+    }
+    if (place.block < 0) {
+        auto block = full ? nullptr : lean_store::Store::make_block(g_device.Get());
+        if (!block) return Lean::State::Refused;
+        const std::unique_lock lock(g_mutex);
+        g_store.add_block(std::move(block));
+        place = g_store.take(size);
+    }
+    unsigned char* to = g_job.upload_data + at;
+    std::memcpy(to, lean.positions.data(), static_cast<size_t>(vertex_size));
+    if (wide) {
+        std::memcpy(to + vertex_size, lean.indices.data(), static_cast<size_t>(index_size));
+    } else {
+        std::vector<uint16_t> narrow(lean.indices.size());
+        std::transform(lean.indices.begin(), lean.indices.end(), narrow.begin(),
+                       [](uint32_t v) { return static_cast<uint16_t>(v); });
+        std::memcpy(to + vertex_size, narrow.data(), static_cast<size_t>(index_size));
+    }
+    Built built{want.key, want.id, {}, at, size};
+    built.lean.state = Lean::State::Ready;
+    built.lean.count = static_cast<UINT>(lean.indices.size());
+    built.lean.place = place;
+    built.lean.vertices = {0, static_cast<UINT>(vertex_size), 12};
+    built.lean.indices = {0, static_cast<UINT>(index_size), wide ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT};
+    g_job.built.push_back(built);
+    at = (at + size + 15) & ~15ull;
+    return Lean::State::Coming;
+}
+
+// Sur un fil à part : boîtes des objets recopiés, et leurs modèles allégés.
 void measure() {
-    std::vector<std::pair<bool, Box>> boxes;
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    const list_state::Ours ours;  // nos tampons ne sont pas ceux du jeu
+    struct Found {
+        bool known;
+        Box box;
+        uint64_t content;
+        Lean::State lean;  // None : pas demandé, ou plus de place cette fois
+    };
+    std::vector<Found> boxes;
+    UINT64 upload_at = 0;
+    if (std::any_of(g_job.wants.begin(), g_job.wants.end(), [](const Want& w) { return w.lean; }) && !make_upload()) {
+        g_lean_failed = true;
+        diag::log("modèles allégés : mémoire refusée, inactifs");
+    }
     for (const Want& want : g_job.wants) {
         capture::mesh_bounds::Mesh mesh;
         mesh.position = {g_job.data + want.vertices, want.vertex_bytes, want.key.stride, want.key.offset,
@@ -304,7 +440,9 @@ void measure() {
         mesh.base = want.key.base;
         Box box;
         const bool known = capture::mesh_bounds::model_box(mesh, box);
-        boxes.push_back({known, box});
+        const Lean::State lean =
+            known && want.lean && !g_lean_failed ? prepare(want, mesh, upload_at) : Lean::State::None;
+        boxes.push_back({known, box, known ? content_of(mesh) : 0, lean});
     }
     const unsigned frame = g_frame.load();
     const std::unique_lock lock(g_mutex);
@@ -312,21 +450,56 @@ void measure() {
         const auto found = g_meshes.find(g_job.wants[i].key);
         if (found == g_meshes.end() || found->second.id != g_job.wants[i].id) continue;  // oublié entre-temps
         Mesh& mesh = found->second;
-        const auto& [known, box] = boxes[i];
+        const auto& [known, box, content, lean] = boxes[i];
         if (mesh.state == Mesh::State::Known) {
             ++g_rechecked;
             const bool same = known && std::memcmp(mesh.box.low, box.low, sizeof(box.low)) == 0 &&
-                              std::memcmp(mesh.box.high, box.high, sizeof(box.high)) == 0;
+                              std::memcmp(mesh.box.high, box.high, sizeof(box.high)) == 0 &&
+                              // Le tri ne dépend que de la boîte ; le modèle allégé, de tout le contenu.
+                              (mesh.content == content || mesh.lean.state == Lean::State::None ||
+                               mesh.lean.state == Lean::State::Refused);
             if (!same && !g_broken.exchange(true)) {
                 diag::log("tri des ombres : un objet a changé sans que ce soit vu, tri coupé pour cette partie");
             }
         }
         mesh.state = known ? Mesh::State::Known : Mesh::State::Refused;
         mesh.box = box;
+        mesh.content = content;
+        if (lean != Lean::State::None) mesh.lean.state = lean;
         mesh.measured = frame;
         mesh.queued = false;
     }
     g_busy = false;
+}
+
+// Recopie dans la carte les modèles allégés prêts. Un dessin qui s'en sert est enregistré après, donc envoyé après.
+void place_built(ID3D12CommandQueue* queue) {
+    const list_state::Ours ours;
+    const std::vector<Built> built = std::exchange(g_job.built, {});
+    g_job.wants.clear();
+    const std::unique_lock lock(g_mutex);
+    bool sent = SUCCEEDED(g_job.allocator->Reset()) && SUCCEEDED(g_job.list->Reset(g_job.allocator.Get(), nullptr));
+    if (sent) {
+        for (const Built& b : built) {
+            g_job.list->CopyBufferRegion(g_store.buffer(b.lean.place), b.lean.place.offset, g_job.upload.Get(), b.from,
+                                         b.size);
+        }
+        sent = send(queue, g_job.list.Get(), g_job.fence.Get(), ++g_job.value);
+    }
+    g_job.pending = sent;
+    if (!sent) g_lean_failed = true;
+    for (const Built& b : built) {
+        const auto found = g_meshes.find(b.key);
+        if (!sent || found == g_meshes.end() || found->second.id != b.id ||
+            found->second.lean.state != Lean::State::Coming) {
+            g_store.retire(b.lean.place, g_frame.load(std::memory_order_relaxed));  // oublié entre-temps
+            continue;
+        }
+        Lean& lean = found->second.lean;
+        lean = b.lean;
+        lean.vertices.BufferLocation = g_store.buffer(lean.place)->GetGPUVirtualAddress() + lean.place.offset;
+        lean.indices.BufferLocation = lean.vertices.BufferLocation + lean.vertices.SizeInBytes;
+    }
 }
 
 void start_job(ID3D12CommandQueue* queue) {
@@ -378,7 +551,8 @@ void start_job(ID3D12CommandQueue* queue) {
                                         : place(mesh.vertex_buffer.Get(), mesh.vertex_at, mesh.vertex_bytes);
             placed[{key.vertices, mesh.vertex_bytes}] = vertices;
             const UINT64 indices = place(mesh.index_buffer.Get(), mesh.index_at, key.index_bytes());
-            g_job.wants.push_back({key, mesh.id, vertices, indices, mesh.vertex_bytes});
+            const bool lean = g_lean_learning && mesh.lean.state == Lean::State::None;
+            g_job.wants.push_back({key, mesh.id, vertices, indices, mesh.vertex_bytes, lean});
             g_job.held.push_back(std::move(mesh.vertex_buffer));
             g_job.held.push_back(std::move(mesh.index_buffer));
         }
@@ -547,12 +721,15 @@ void read_command() {
     if (!DeleteFileW(path.c_str())) return;  // déjà prise : la surveillance répond avec un peu de retard
     const bool check = word == "check";
     const bool view = word == "view" || word == "noview";
-    if (word != "on" && word != "off" && !check && !view) return;
+    const bool lean = word == "lean" || word == "nolean";
+    if (word != "on" && word != "off" && !check && !view && !lean) return;
     diag::log("tri des ombres : demande « %s »", word.c_str());
     if (check) {
         start_check();
     } else if (view) {
         g_view_on = word == "view";
+    } else if (lean) {
+        g_lean_on = word == "lean";
     } else {
         g_on = word == "on";
     }
@@ -598,7 +775,8 @@ void on_copy(ID3D12Resource* target, UINT64 offset, UINT64 size) {
     forget_users_locked(begin, begin + offset, size ? begin + offset + size : UINT64_MAX);
 }
 
-void on_pipeline(const void* pipeline, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc, uint64_t vertex_print) {
+void on_pipeline(const void* pipeline, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc, uint64_t vertex_print,
+                 uint64_t pixel_print) {
     if (!g_ready) return;
     const bool view =
         std::find(std::begin(kViewShaders), std::end(kViewShaders), vertex_print) != std::end(kViewShaders);
@@ -608,9 +786,15 @@ void on_pipeline(const void* pipeline, const D3D12_GRAPHICS_PIPELINE_STATE_DESC&
     const bool known =
         plain && (view || std::find(std::begin(kShaders), std::end(kShaders), vertex_print) != std::end(kShaders));
     const Element position = known ? capture::vertex_input::read_layout(desc.InputLayout).position : Element{};
+    const auto among = [](const auto& prints, uint64_t print) {
+        return std::find(std::begin(prints), std::end(prints), print) != std::end(prints);
+    };
+    const bool lean = among(kLeanShaders, vertex_print) && among(kLeanPixels, pixel_print) &&
+                      position.format == DXGI_FORMAT_R32G32B32_FLOAT && position.offset == 0 &&
+                      desc.PrimitiveTopologyType == D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
     const std::unique_lock lock(g_mutex);
     if (position.slot < kSlots && capture::mesh_bounds::known_position(position.format)) {
-        g_pipelines[pipeline] = {position, view, vertex_print};
+        g_pipelines[pipeline] = {position, view, lean, vertex_print};
     } else {
         g_pipelines.erase(pipeline);  // une adresse peut resservir
     }
@@ -662,7 +846,13 @@ void on_index_buffer(const void* list, const D3D12_INDEX_BUFFER_VIEW* view) {
     list_of(list).indices = view ? *view : D3D12_INDEX_BUFFER_VIEW{};
 }
 
-bool skip_draw(ID3D12GraphicsCommandList* list, const void* pipeline, UINT count, UINT instances, UINT first, INT base) {
+void on_topology(const void* list, D3D12_PRIMITIVE_TOPOLOGY topology) {
+    if (!g_ready || list_state::ours_active()) return;
+    list_of(list).topology = topology;
+}
+
+bool skip_draw(ID3D12GraphicsCommandList* list, const void* pipeline, UINT count, UINT instances, UINT first, INT base,
+               Swap* swap) {
     if (!g_ready || count < kLeast || instances != 1 || g_broken.load(std::memory_order_relaxed) ||
         list_state::ours_active()) {
         return false;
@@ -670,12 +860,15 @@ bool skip_draw(ID3D12GraphicsCommandList* list, const void* pipeline, UINT count
     List& now = list_of(list);
     const bool checking = g_checking.load(std::memory_order_relaxed);
     const bool learning = g_learning.load(std::memory_order_relaxed);
-    if (!now.tested && !learning && !checking) return false;
+    const bool lean_learning = g_lean_learning.load(std::memory_order_relaxed);
+    if (!now.tested && !learning && !checking && !lean_learning) return false;
     const unsigned frame = g_frame.load(std::memory_order_relaxed);
     Key key;
     UINT vertex_bytes = 0;
     Box box;
-    bool known = false, ask = false, view = false;
+    bool known = false, ask = false, view = false, lean_possible = false;
+    Lean lean;
+    UINT slot = 0;
     uint64_t print = 0;
     unsigned age = 0;
     {
@@ -684,9 +877,12 @@ bool skip_draw(ID3D12GraphicsCommandList* list, const void* pipeline, UINT count
         if (position == g_pipelines.end()) return false;
         view = position->second.view;
         print = position->second.print;
-        if (view ? !learning && !checking : !now.tested) return false;
+        lean_possible =
+            lean_learning && position->second.lean && now.topology == D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+        if (!lean_possible && (view ? !learning && !checking : !now.tested)) return false;
         const Element& element = position->second.position;
-        const D3D12_VERTEX_BUFFER_VIEW& vertices = now.vertices[element.slot];
+        slot = element.slot;
+        const D3D12_VERTEX_BUFFER_VIEW& vertices = now.vertices[slot];
         vertex_bytes = vertices.SizeInBytes;
         key.wide = now.indices.Format == DXGI_FORMAT_R32_UINT;
         const UINT64 width = key.wide ? 4 : 2;
@@ -711,26 +907,43 @@ bool skip_draw(ID3D12GraphicsCommandList* list, const void* pipeline, UINT count
             unsigned next = g_next_recheck.load(std::memory_order_relaxed);
             ask = !mesh->second.queued && frame - mesh->second.measured > kRecheckAfter && frame >= next &&
                   g_next_recheck.compare_exchange_strong(next, frame + kRecheckEvery);
+            if (lean_possible) {
+                lean = mesh->second.lean;
+                ask = ask || (lean.state == Lean::State::None && !mesh->second.queued);
+            }
         }
     }
     if (ask) {
         const std::unique_lock lock(g_mutex);
         ask_locked(key, vertex_bytes);
     }
-    if (!known || (!checking && !(view ? g_view : g_active).load(std::memory_order_relaxed))) return false;
+    if (!known) return false;
+    // Dessin gardé : avec le modèle allégé s'il est prêt.
+    const auto keep = [&] {
+        if (swap && !checking && lean_possible && lean.state == Lean::State::Ready &&
+            g_lean.load(std::memory_order_relaxed)) {
+            *swap = {slot, lean.count, lean.vertices, lean.indices, now.vertices[slot], now.indices};
+            g_lean_draws.fetch_add(1, std::memory_order_relaxed);
+            g_lean_before.fetch_add(count, std::memory_order_relaxed);
+            g_lean_after.fetch_add(lean.count, std::memory_order_relaxed);
+        }
+        return false;
+    };
+    const bool sorted = view ? learning || checking : now.tested;
+    if (!sorted || (!checking && !(view ? g_view : g_active).load(std::memory_order_relaxed))) return keep();
     const Address world_address = list_state::current_cbv(list, list_state::kGraphics, kWorldRoot);
     if (view) {
-        if (!read_view(list_state::current_cbv(list, list_state::kGraphics, kViewRoot), now)) return false;
+        if (!read_view(list_state::current_cbv(list, list_state::kGraphics, kViewRoot), now)) return keep();
     } else {
         const Address light_address = list_state::current_cbv(list, list_state::kGraphics, kLightRoot);
         if (light_address != now.light_address || !light_address) {
             now.light_address = 0;
-            if (!read_matrix(light_address, now.light)) return false;
+            if (!read_matrix(light_address, now.light)) return keep();
             now.light_address = light_address;
         }
     }
     float world[16];
-    if (!read_matrix(world_address, world)) return false;
+    if (!read_matrix(world_address, world)) return keep();
     const bool outside = view ? capture::mesh_bounds::outside_view(box, world, now.view, kMargin)
                               : capture::mesh_bounds::outside(box, world, now.light, kMargin);
     Tally& tally = g_tallies[view ? 1 : 0];
@@ -757,7 +970,7 @@ bool skip_draw(ID3D12GraphicsCommandList* list, const void* pipeline, UINT count
         }
         return false;
     }
-    if (!outside) return false;
+    if (!outside) return keep();
     tally.skipped.fetch_add(1, std::memory_order_relaxed);
     tally.indices.fetch_add(count, std::memory_order_relaxed);
     return true;
@@ -778,17 +991,29 @@ void on_present(ID3D12CommandQueue* queue, bool wanted, const Measured* measured
     const bool possible = !checking && !g_broken && !g_job.failed;
     g_active = (measured ? measured->shadows : wanted && g_on) && possible;
     g_view = (measured ? measured->view : wanted && g_view_on) && possible;
-    g_learning = measured != nullptr || (wanted && g_view_on) || checking;
+    g_learning = (measured ? measured->learn_view : wanted && g_view_on) || checking;
+    g_lean = (measured ? measured->lean : wanted && g_lean_on) && possible && !g_lean_failed;
+    g_lean_learning = (measured && measured->learn_lean || wanted && g_lean_on) && possible && !g_lean_failed;
+    {
+        const std::unique_lock lock(g_mutex);
+        g_store.tick(g_frame.load(std::memory_order_relaxed));
+    }
     if (g_job.failed || g_busy) return;
     if (g_job.pending) {
         if (g_job.fence->GetCompletedValue() < g_job.value) return;
         g_job.pending = false;
         g_job.held.clear();
-        g_busy = true;
-        std::thread(measure).detach();
-        return;
+        if (!g_job.wants.empty()) {  // vide : c'était l'envoi des modèles allégés
+            g_busy = true;
+            std::thread(measure).detach();
+            return;
+        }
     }
-    start_job(queue);
+    if (g_job.built.empty()) {
+        start_job(queue);
+    } else {
+        place_built(queue);
+    }
 }
 
 Check last_check(bool view) {
@@ -801,10 +1026,16 @@ Counts take() {
     counts.shadows = g_tallies[0].take();
     counts.view = g_tallies[1].take();
     counts.broken = g_broken;
+    counts.lean_draws = g_lean_draws.exchange(0);
+    counts.lean_before = g_lean_before.exchange(0);
+    counts.lean_after = g_lean_after.exchange(0);
     const std::unique_lock lock(g_mutex);
+    counts.lean_bytes = g_store.used();
     counts.forgotten = std::exchange(g_forgotten, 0);
     counts.rechecked = std::exchange(g_rechecked, 0);
     for (const auto& [key, mesh] : g_meshes) {
+        counts.lean_ready += mesh.lean.state == Lean::State::Ready;
+        counts.lean_refused += mesh.lean.state == Lean::State::Refused;
         ++(mesh.state == Mesh::State::Known     ? counts.known
            : mesh.state == Mesh::State::Refused ? counts.refused
                                                 : counts.waiting);

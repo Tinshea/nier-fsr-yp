@@ -29,7 +29,8 @@ std::unordered_map<const void*, uint64_t> g_prints;
 std::unordered_set<const void*> g_skipped;
 // Vrai pendant toute la mesure, fenêtres témoins comprises : la recherche coûte alors pareil partout.
 std::atomic<bool> g_running{false};
-std::atomic<bool> g_trimming{false}, g_trimming_view{false};
+std::atomic<bool> g_trimming{false}, g_trimming_view{false}, g_lean{false};  // demandés par l'élément en cours
+std::atomic<bool> g_any_view{false}, g_any_lean{false};                      // par un élément de la mesure
 
 // Condition sur les dessins des ombres ; cascades = 0 : aucun dessin visé.
 struct Filter {
@@ -59,7 +60,7 @@ thread_local std::unordered_map<const void*, List> t_lists;
 struct Item {
     std::string name;
     Filter filter;
-    bool trim = false, view = false;
+    bool trim = false, view = false, lean = false;
     std::vector<std::string> prefixes;
     std::vector<pass_swap::Order> swaps;
     std::vector<double> costs;  // ms, un par tour
@@ -111,6 +112,7 @@ void choose(const Item* item) {
     g_counting = item == nullptr;
     g_trimming = item && item->trim;
     g_trimming_view = item && item->view;
+    g_lean = item && item->lean;
     if (!item) return;
     for (const auto& [pipeline, print] : g_prints) {
         std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(print));
@@ -151,6 +153,10 @@ std::unique_ptr<Run> read_request() {
                 item.view = true;
                 continue;
             }
+            if (word == "@lean") {
+                item.lean = true;
+                continue;
+            }
             shadows = true;
             if (word == "@point") {
                 item.filter.point = true;
@@ -165,6 +171,8 @@ std::unique_ptr<Run> read_request() {
         if (shadows && item.filter.cascades == 0) item.filter.cascades = 0xF;
         run->items.push_back(std::move(item));
     }
+    g_any_view = std::any_of(run->items.begin(), run->items.end(), [](const Item& item) { return item.view; });
+    g_any_lean = std::any_of(run->items.begin(), run->items.end(), [](const Item& item) { return item.lean; });
     return run->items.empty() ? nullptr : std::move(run);
 }
 
@@ -224,8 +232,7 @@ bool skip(const void* pipeline) {
 }
 
 bool running() { return g_running.load(std::memory_order_relaxed); }
-bool trimming() { return g_trimming.load(std::memory_order_relaxed); }
-bool trimming_view() { return g_trimming_view.load(std::memory_order_relaxed); }
+Trims trims() { return {g_trimming, g_trimming_view, g_lean, g_any_view, g_any_lean}; }
 
 void on_targets(const void* list, ID3D12Resource* color, ID3D12Resource* depth) {
     List& state = t_lists[list];

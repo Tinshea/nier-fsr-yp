@@ -47,6 +47,7 @@ CHECK_SLOT(ID3D12GraphicsCommandList, CopyBufferRegion, kListCopyBufferRegion);
 CHECK_SLOT(ID3D12GraphicsCommandList, ResourceBarrier, kListResourceBarrier);
 CHECK_SLOT(ID3D12GraphicsCommandList, SetComputeRootConstantBufferView, kListSetComputeRootCbv);
 CHECK_SLOT(ID3D12GraphicsCommandList, SetGraphicsRootConstantBufferView, kListSetGraphicsRootCbv);
+CHECK_SLOT(ID3D12GraphicsCommandList, IASetPrimitiveTopology, kListIASetPrimitiveTopology);
 CHECK_SLOT(ID3D12GraphicsCommandList, IASetIndexBuffer, kListIASetIndexBuffer);
 CHECK_SLOT(ID3D12GraphicsCommandList, IASetVertexBuffers, kListIASetVertexBuffers);
 CHECK_SLOT(ID3D12GraphicsCommandList, OMSetRenderTargets, kListOMSetRenderTargets);
