@@ -1614,7 +1614,7 @@ void on_device(ID3D12Device* device) {
     }
     read_region_flag();
     shadow_census::on_device(device);
-    shadow_trim::on_device(device);
+    shadow_trim::on_device(device, menu::shadow_trim_enabled());
     inventory::install(device, &tracked_name);
     pass_swap::on_device(device);  // après l'inventaire, qui garde sa propre interception des vues s'il est actif
     // Sans effet si l'inventaire a déjà pris la case : son accroche prévient compute_region elle aussi.
@@ -1725,7 +1725,7 @@ void on_present(IDXGISwapChain* chain) {
     pass_cost::on_present();
     shadow_census::on_present(g_queue);
     const bool trimming = pass_cost::trimming();
-    shadow_trim::on_present(g_queue, pass_cost::running() ? &trimming : nullptr);
+    shadow_trim::on_present(g_queue, menu::shadow_trim_enabled(), pass_cost::running() ? &trimming : nullptr);
     update_list_hooks();
     update_variants();
     camera::end_frame();

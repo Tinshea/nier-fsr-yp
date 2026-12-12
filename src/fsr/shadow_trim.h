@@ -5,8 +5,9 @@
 // - La boîte d'un objet vient de ses vrais sommets, recopiés une fois depuis la carte. Elle est oubliée si le jeu
 //   réécrit ou remplace ces tampons, et remesurée de temps en temps : une différence coupe le tri pour la partie.
 // - La mémoire du jeu n'est que lue.
-// Actif seulement si nier_fsr_shadowtrim.flag existe quand le jeu crée son device. nier_fsr_bench\shadowtrim.txt
-// change de mode en cours de partie : « on », « off », ou « check » (rien n'est sauté ; la carte compte les pixels
+// Réglage « Skip Unseen Shadow Objects » du menu, On par défaut. Les objets sont suivis depuis la création du device : si
+// le réglage est coupé à ce moment, rien n'est suivi et le remettre ne vaut qu'au lancement suivant.
+// Essais : nier_fsr_bench\shadowtrim.txt change de mode en cours de partie (sans passer outre le réglage) : « on », « off », ou « check » (rien n'est sauté ; la carte compte les pixels
 // que les dessins à sauter affichent vraiment, il doit y en avoir zéro ; résultat dans le journal).
 #pragma once
 
@@ -17,7 +18,7 @@
 
 namespace shadow_trim {
 
-void on_device(ID3D12Device* device);
+void on_device(ID3D12Device* device, bool wanted);
 bool ready();
 
 void on_buffer(ID3D12Resource* buffer, const D3D12_RESOURCE_DESC& desc);
@@ -37,8 +38,8 @@ void on_index_buffer(const void* list, const D3D12_INDEX_BUFFER_VIEW* view);
 bool skip_draw(ID3D12GraphicsCommandList* list, const void* pipeline, UINT count, UINT instances, UINT first, INT base);
 void after_draw(ID3D12GraphicsCommandList* list);
 
-// À chaque Present. `measured` : une mesure (capture/pass_cost) demande le tri ou l'interdit ; nul sinon.
-void on_present(ID3D12CommandQueue* queue, const bool* measured);
+// À chaque Present. `wanted` : le réglage du menu. `measured` : une mesure (capture/pass_cost) demande le tri ou l'interdit ; nul sinon.
+void on_present(ID3D12CommandQueue* queue, bool wanted, const bool* measured);
 
 // Dernière vérification finie.
 struct Check {

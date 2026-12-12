@@ -469,9 +469,8 @@ bool read_matrix(Address address, float (&out)[16]) {
 
 }  // namespace
 
-void on_device(ID3D12Device* device) {
-    const std::wstring flag = diag::directory() + L"nier_fsr_shadowtrim.flag";
-    if (GetFileAttributesW(flag.c_str()) == INVALID_FILE_ATTRIBUTES) return;
+void on_device(ID3D12Device* device, bool wanted) {
+    if (!wanted) return;
     g_device = device;
     g_ready = true;
     diag::log("tri des ombres : prêt");
@@ -637,13 +636,13 @@ void after_draw(ID3D12GraphicsCommandList* list) {
     t_query = kQueries;
 }
 
-void on_present(ID3D12CommandQueue* queue, const bool* measured) {
+void on_present(ID3D12CommandQueue* queue, bool wanted, const bool* measured) {
     if (!g_ready || !queue) return;
     ++g_frame;
     advance_check(queue);
     read_command();
     const bool checking = g_questions.phase != Questions::Phase::Off;
-    g_active = (measured ? *measured : g_on) && !checking && !g_broken && !g_job.failed;
+    g_active = (measured ? *measured : wanted && g_on) && !checking && !g_broken && !g_job.failed;
     if (g_job.failed || g_busy) return;
     if (g_job.pending) {
         if (g_job.fence->GetCompletedValue() < g_job.value) return;

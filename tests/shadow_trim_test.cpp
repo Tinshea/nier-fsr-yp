@@ -88,19 +88,15 @@ bool finish() {
 }  // namespace
 
 int main() {
-    const std::wstring flag = diag::directory() + L"nier_fsr_shadowtrim.flag";
     const std::wstring folder = diag::directory() + L"nier_fsr_bench\\";
     ComPtr<IDXGIFactory4> factory;
     ComPtr<IDXGIAdapter> warp;
     CHECK(SUCCEEDED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory))));
     CHECK(SUCCEEDED(factory->EnumWarpAdapter(IID_PPV_ARGS(&warp))));
     CHECK(SUCCEEDED(D3D12CreateDevice(warp.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device))));
-    DeleteFileW(flag.c_str());
-    shadow_trim::on_device(device.Get());
-    CHECK(!shadow_trim::ready());  // sans drapeau : rien
-    std::ofstream(flag).close();
-    shadow_trim::on_device(device.Get());
-    DeleteFileW(flag.c_str());
+    shadow_trim::on_device(device.Get(), false);
+    CHECK(!shadow_trim::ready());  // réglage coupé : rien
+    shadow_trim::on_device(device.Get(), true);
     CHECK(shadow_trim::ready());
     CreateDirectoryW(folder.c_str(), nullptr);
     DeleteFileW((folder + L"shadowtrim.txt").c_str());
@@ -199,6 +195,7 @@ int main() {
     float side = 1024;
     bool skipped[2] = {};
     // Une image du jeu, interceptions comprises.
+    bool wanted = true;  // le réglage du menu
     const auto frame = [&] {
         if (!open()) return false;
         const void* l = list.Get();
@@ -233,7 +230,7 @@ int main() {
             }
         }
         if (!finish()) return false;
-        shadow_trim::on_present(queue.Get(), nullptr);
+        shadow_trim::on_present(queue.Get(), wanted, nullptr);
         return true;
     };
     // Images jusqu'à ce que l'objet soit mesuré.
@@ -261,6 +258,10 @@ int main() {
 
     CHECK(frame() && !skipped[0] && !skipped[1]);  // boîte inconnue : tout est dessiné
     CHECK(settle() && !skipped[0] && skipped[1]);
+    wanted = false;  // coupé en cours de partie, puis remis : suivi dès l'image suivante
+    CHECK(frame() && frame() && !skipped[0] && !skipped[1]);
+    wanted = true;
+    CHECK(frame() && frame() && !skipped[0] && skipped[1]);
 
     used = other.Get();  // shader inconnu
     CHECK(frame() && !skipped[0] && !skipped[1]);

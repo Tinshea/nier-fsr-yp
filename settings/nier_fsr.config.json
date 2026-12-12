@@ -112,6 +112,15 @@
       "restart_required": false,
       "group": "graphics",
       "description": "Redraws the two farthest shadow areas in turn, one per frame: more FPS. Still shadows stay in place; the distant shadow of something moving is one frame late. Near shadows are not changed. Works with FSR on."
+    },
+    {
+      "key": "shadow_trim",
+      "label": "Skip unseen shadow objects",
+      "type": "bool",
+      "default": true,
+      "restart_required": true,
+      "group": "graphics",
+      "description": "Does not draw scenery that lies entirely outside a shadow area, where it cannot be seen: about 2% more FPS, same image. Works with FSR on. Off applies right away; On applies at the next launch if the game started with it off."
     }
   ]
 }
