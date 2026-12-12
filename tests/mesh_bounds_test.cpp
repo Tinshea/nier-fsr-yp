@@ -99,6 +99,42 @@ int main() {
         m.weights.format = DXGI_FORMAT_R32G32B32A32_FLOAT;
         CHECK(!compute(m, identity, exact, loose));
     }
+    {
+        Box box;
+        CHECK(model_box(mesh, box) && is(box, 0, 2, 0, 4, 0, 6));
+        float world[16], moved[16];
+        std::copy_n(identity, 16, world);
+        std::copy_n(light, 16, moved);
+        CHECK(!outside(box, world, identity, 0));
+        world[3] = 1.2f;  // de 1,2 à 3,2 : dehors, sauf avec une marge de 0,3
+        CHECK(outside(box, world, identity, 0.1f) && !outside(box, world, identity, 0.3f));
+        world[3] = -2.5f;  // de -2,5 à -0,5 : à cheval sur le bord
+        CHECK(!outside(box, world, identity, 0));
+        world[3] = 0, world[7] = -5.2f;
+        CHECK(outside(box, world, identity, 0.1f));
+        world[7] = 0, world[11] = 50;  // seule la profondeur change : jamais dehors
+        CHECK(!outside(box, world, identity, 0));
+        // Même réponse que les huit coins calculés par compute().
+        int out_count = 0;
+        for (int i = 0; i < 400; ++i) {
+            const float t = static_cast<float>(i), c = std::cos(t / 10), s = std::sin(t / 10);
+            const float turned[16] = {c, -s, 0, 0.04f * t - 9, s, c, 0, 1 - t / 100, 0, 0, 1, 0, 0, 0, 0, 1};
+            Mesh m = mesh;
+            m.matrices = turned;
+            Box exact, loose;
+            CHECK(compute(m, light, exact, loose));
+            const bool out =
+                loose.low[0] > 1.05f || loose.high[0] < -1.05f || loose.low[1] > 1.05f || loose.high[1] < -1.05f;
+            CHECK(outside(box, turned, light, 0.05f) == out);
+            out_count += out;
+        }
+        CHECK(out_count > 50 && out_count < 350);
+        moved[12] = 0.1f;  // perspective : refusé
+        world[3] = 1000;
+        CHECK(outside(box, world, light, 0) && !outside(box, world, moved, 0));
+        world[3] = NAN;
+        CHECK(!outside(box, world, light, 0));
+    }
     Box exact, loose;
     Mesh m = mesh;
     m.base = 2;  // dépasse la fin des sommets

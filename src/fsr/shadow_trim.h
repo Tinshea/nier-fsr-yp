@@ -1,0 +1,61 @@
+// Ombres : saute les objets entièrement hors de leur cascade (notes/bench/b4.md, « The census in game »). Le jeu
+// dessine dans chaque cascade beaucoup d'objets qui n'en touchent pas le carré : ils ne peuvent rien y écrire.
+// - Seulement le décor fixe : deux vertex shaders connus, qui ne font que deux matrices (objet, puis cascade), sans
+//   vent ni os. Tout autre dessin, et tout objet dont la boîte n'est pas connue, est dessiné comme d'habitude.
+// - La boîte d'un objet vient de ses vrais sommets, recopiés une fois depuis la carte. Elle est oubliée si le jeu
+//   réécrit ou remplace ces tampons, et remesurée de temps en temps : une différence coupe le tri pour la partie.
+// - La mémoire du jeu n'est que lue.
+// Actif seulement si nier_fsr_shadowtrim.flag existe quand le jeu crée son device. nier_fsr_bench\shadowtrim.txt
+// change de mode en cours de partie : « on », « off », ou « check » (rien n'est sauté ; la carte compte les pixels
+// que les dessins à sauter affichent vraiment, il doit y en avoir zéro ; résultat dans le journal).
+#pragma once
+
+#include <d3d12.h>
+
+#include <cstddef>
+#include <cstdint>
+
+namespace shadow_trim {
+
+void on_device(ID3D12Device* device);
+bool ready();
+
+void on_buffer(ID3D12Resource* buffer, const D3D12_RESOURCE_DESC& desc);
+// Le jeu écrit `size` octets dans `target` (0 : jusqu'à la fin).
+void on_copy(ID3D12Resource* target, UINT64 offset, UINT64 size);
+void on_pipeline(const void* pipeline, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc, uint64_t vertex_print);
+// Les interceptions ont été coupées : des écritures ont pu passer inaperçues.
+void forget_all();
+
+void on_list_reset(const void* list);
+void on_targets(const void* list, ID3D12Resource* color, ID3D12Resource* depth);
+void on_viewport(const void* list, const D3D12_VIEWPORT& viewport);
+void on_vertex_buffers(const void* list, UINT first, UINT count, const D3D12_VERTEX_BUFFER_VIEW* views);
+void on_index_buffer(const void* list, const D3D12_INDEX_BUFFER_VIEW* view);
+
+// Vrai : ce dessin indexé est à sauter. Sinon, appeler after_draw une fois le dessin enregistré.
+bool skip_draw(ID3D12GraphicsCommandList* list, const void* pipeline, UINT count, UINT instances, UINT first, INT base);
+void after_draw(ID3D12GraphicsCommandList* list);
+
+// À chaque Present. `measured` : une mesure (capture/pass_cost) demande le tri ou l'interdit ; nul sinon.
+void on_present(ID3D12CommandQueue* queue, const bool* measured);
+
+// Dernière vérification finie.
+struct Check {
+    unsigned frames = 0;
+    unsigned outside = 0;  // dessins jugés hors du carré
+    unsigned wrong = 0;    // dont certains pixels se voyaient : une erreur du tri
+    unsigned inside = 0;   // dessins gardés, pour contrôle
+    unsigned shown = 0;    // dont la carte a bien vu des pixels
+};
+Check last_check();
+
+struct Counts {
+    uint64_t tested = 0, skipped = 0, indices = 0;  // indices : ceux des dessins sautés
+    unsigned forgotten = 0, rechecked = 0;
+    size_t known = 0, refused = 0, waiting = 0;
+    bool broken = false;
+};
+Counts take();
+
+}  // namespace shadow_trim

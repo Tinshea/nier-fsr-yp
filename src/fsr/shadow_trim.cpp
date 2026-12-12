@@ -1,0 +1,674 @@
+#include "fsr/shadow_trim.h"
+
+#include <windows.h>
+#include <wrl/client.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <mutex>
+#include <shared_mutex>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include "capture/constants.h"
+#include "capture/mesh_bounds.h"
+#include "capture/vertex_input.h"
+#include "diag/file_watch.h"
+#include "diag/log.h"
+#include "fsr/list_state.h"
+
+namespace shadow_trim {
+namespace {
+
+using Microsoft::WRL::ComPtr;
+using Address = D3D12_GPU_VIRTUAL_ADDRESS;
+using capture::mesh_bounds::Box;
+using capture::vertex_input::Element;
+using capture::vertex_input::kSlots;
+
+// Vertex shaders du décor fixe : position = cb5 (monde -> cascade) x cb11 (objet) x sommet, rien d'autre.
+constexpr uint64_t kShaders[] = {0x86c1ddecf74acb7e, 0x34f08d2d870d4606};
+constexpr UINT kWorldRoot = 11, kLightRoot = 5;
+constexpr UINT kLeast = 1500;             // indices : en dessous, un dessin ne coûte presque rien
+constexpr float kMargin = 0.05f;          // en demi-largeurs de cascade
+constexpr unsigned kWait = 3;             // images entre le premier dessin d'un objet et sa recopie : il est alors rempli
+constexpr unsigned kRecheckEvery = 10;    // images entre deux remesures
+constexpr unsigned kRecheckAfter = 1800;  // images avant de remesurer un objet
+constexpr size_t kMaxMeshes = 20000;
+constexpr UINT64 kReadback = 32ull << 20;
+constexpr UINT64 kPerJob = 4ull << 20;  // visé par recopie, sauf un objet plus gros à lui seul
+constexpr UINT kQueries = 8192;
+constexpr unsigned kCheckFrames = 100;
+
+bool g_ready = false;
+ComPtr<ID3D12Device> g_device;
+std::atomic<bool> g_active{false};    // saute les dessins
+std::atomic<bool> g_checking{false};  // les compte sans les sauter
+std::atomic<bool> g_broken{false};
+std::atomic<unsigned> g_frame{0};
+std::atomic<unsigned> g_next_recheck{0};
+
+struct Key {
+    Address indices = 0, vertices = 0;
+    UINT count = 0, stride = 0, offset = 0;
+    INT base = 0;
+    DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;  // position
+    bool wide = false;                         // indices de 32 bits
+    bool operator==(const Key& o) const {
+        return indices == o.indices && vertices == o.vertices && count == o.count && stride == o.stride &&
+               offset == o.offset && base == o.base && format == o.format && wide == o.wide;
+    }
+    UINT64 index_bytes() const { return static_cast<UINT64>(count) * (wide ? 4 : 2); }
+};
+struct Hash {
+    size_t operator()(const Key& k) const {
+        uint64_t h = k.indices * 0x9E3779B97F4A7C15ull;
+        h = (h ^ (h >> 29) ^ k.vertices) * 0xBF58476D1CE4E5B9ull;
+        h = (h ^ (h >> 32) ^ (static_cast<uint64_t>(k.count) << 32 | static_cast<uint32_t>(k.base))) *
+            0x94D049BB133111EBull;
+        return static_cast<size_t>(h ^ (h >> 31));
+    }
+};
+
+struct Mesh {
+    enum class State { Waiting, Known, Refused } state = State::Waiting;
+    Box box;
+    uint64_t id = 0;        // change quand l'objet est oublié puis revu
+    unsigned asked = 0;     // image de la demande de mesure
+    unsigned measured = 0;  // image de la dernière mesure
+    bool queued = false;
+    UINT vertex_bytes = 0;
+    // Tenus seulement jusqu'à la recopie.
+    ComPtr<ID3D12Resource> vertex_buffer, index_buffer;
+    UINT64 vertex_at = 0, index_at = 0;
+};
+
+std::shared_mutex g_mutex;  // protège ce qui suit
+capture::vertex_input::Buffers g_buffers;
+std::unordered_map<const void*, Element> g_pipelines;  // position, pour les shaders retenus
+std::unordered_map<Key, Mesh, Hash> g_meshes;
+std::unordered_map<Address, std::vector<Key>> g_users;  // début d'un tampon -> objets qui s'en servent
+std::vector<Key> g_waiting;
+uint64_t g_next_id = 1;
+unsigned g_forgotten = 0, g_rechecked = 0;
+Check g_last_check;
+
+std::atomic<uint64_t> g_tested{0}, g_skipped{0}, g_indices{0};
+
+struct List {
+    float size = 0;  // côté de la texture des cascades, 0 : autre cible
+    bool quarter = false;
+    std::array<D3D12_VERTEX_BUFFER_VIEW, kSlots> vertices{};
+    D3D12_INDEX_BUFFER_VIEW indices{};
+    Address light_address = 0;  // matrice de cascade déjà lue sur cette liste
+    float light[16] = {};
+};
+thread_local std::unordered_map<const void*, List> t_lists;
+thread_local UINT t_query = kQueries;  // question ouverte autour du dessin en cours
+
+// Recopie en cours : au fil d'affichage, puis au fil de calcul tant que g_busy.
+struct Want {
+    Key key;
+    uint64_t id;
+    UINT64 vertices, indices;  // places dans la recopie
+    UINT vertex_bytes;
+};
+struct Job {
+    ComPtr<ID3D12Resource> readback;
+    const unsigned char* data = nullptr;
+    ComPtr<ID3D12CommandAllocator> allocator;
+    ComPtr<ID3D12GraphicsCommandList> list;
+    ComPtr<ID3D12Fence> fence;
+    UINT64 value = 0;
+    std::vector<Want> wants;
+    std::vector<ComPtr<ID3D12Resource>> held;
+    bool pending = false, failed = false;
+};
+Job g_job;
+std::atomic<bool> g_busy{false};
+
+// Vérification : une question à la carte par dessin testé.
+struct Questions {
+    enum class Phase { Off, Asking, Settling, Resolving };
+    ComPtr<ID3D12QueryHeap> heap;
+    ComPtr<ID3D12Resource> readback;
+    const UINT64* data = nullptr;
+    ComPtr<ID3D12CommandAllocator> allocator;
+    ComPtr<ID3D12GraphicsCommandList> list;
+    ComPtr<ID3D12Fence> fence;
+    UINT64 value = 0;
+    std::vector<unsigned char> outside = std::vector<unsigned char>(kQueries);
+    std::atomic<UINT> used{0};
+    Phase phase = Phase::Off;
+    unsigned since = 0, left = 0;
+    Check check;
+};
+Questions g_questions;
+bool g_on = true;  // mode demandé par shadowtrim.txt
+
+// Les fonctions « _locked » : g_mutex est tenu en écriture.
+void forget_users_locked(Address buffer, Address begin, Address end) {
+    const auto users = g_users.find(buffer);
+    if (users == g_users.end()) return;
+    std::vector<Key> kept;
+    for (const Key& key : users->second) {
+        const auto mesh = g_meshes.find(key);
+        if (mesh == g_meshes.end()) continue;
+        const bool touched = (key.indices < end && key.indices + key.index_bytes() > begin) ||
+                             (key.vertices < end && key.vertices + mesh->second.vertex_bytes > begin);
+        if (touched) {
+            g_meshes.erase(mesh);
+            ++g_forgotten;
+        } else {
+            kept.push_back(key);
+        }
+    }
+    if (kept.empty()) {
+        g_users.erase(users);
+    } else {
+        users->second = std::move(kept);
+    }
+}
+
+void forget_all_locked() {
+    g_forgotten += static_cast<unsigned>(g_meshes.size());
+    g_meshes.clear();
+    g_users.clear();
+    g_waiting.clear();
+}
+
+// Demande la mesure de l'objet que le jeu vient de brancher.
+void ask_locked(const Key& key, UINT vertex_bytes) {
+    if (g_meshes.size() >= kMaxMeshes) forget_all_locked();
+    const auto [found, added] = g_meshes.try_emplace(key);
+    Mesh& mesh = found->second;
+    if (!added && (mesh.queued || mesh.state != Mesh::State::Known)) return;  // déjà demandé par un autre fil
+    const auto* vertices = g_buffers.find(key.vertices, vertex_bytes);
+    const auto* indices = g_buffers.find(key.indices, key.index_bytes());
+    const bool usable = vertices && indices && vertices->gpu_only && indices->gpu_only && vertex_bytes &&
+                        vertex_bytes + key.index_bytes() + 64 <= kReadback;
+    if (added) {
+        mesh.id = g_next_id++;
+        if (vertices) g_users[vertices->begin].push_back(key);
+        if (indices && indices != vertices) g_users[indices->begin].push_back(key);
+        if (!usable) mesh.state = Mesh::State::Refused;
+    }
+    mesh.vertex_bytes = vertex_bytes;
+    if (!usable) return;
+    mesh.vertex_buffer = vertices->resource;
+    mesh.index_buffer = indices->resource;
+    mesh.vertex_at = key.vertices - vertices->begin;
+    mesh.index_at = key.indices - indices->begin;
+    mesh.asked = g_frame.load(std::memory_order_relaxed);
+    mesh.queued = true;
+    g_waiting.push_back(key);
+}
+
+bool make_list(ComPtr<ID3D12CommandAllocator>& allocator, ComPtr<ID3D12GraphicsCommandList>& list,
+               ComPtr<ID3D12Fence>& fence) {
+    return SUCCEEDED(g_device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator))) &&
+           SUCCEEDED(g_device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr,
+                                                 IID_PPV_ARGS(&list))) &&
+           SUCCEEDED(list->Close()) &&
+           SUCCEEDED(g_device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)));
+}
+
+// Tampon de relecture, gardé ouvert.
+const void* make_readback(UINT64 size, ComPtr<ID3D12Resource>& out) {
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_READBACK;
+    D3D12_RESOURCE_DESC desc{};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    desc.Width = size;
+    desc.Height = desc.DepthOrArraySize = desc.MipLevels = 1;
+    desc.SampleDesc.Count = 1;
+    desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    void* data = nullptr;
+    if (FAILED(g_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST,
+                                                 nullptr, IID_PPV_ARGS(&out))) ||
+        FAILED(out->Map(0, nullptr, &data))) {
+        return nullptr;
+    }
+    return data;
+}
+
+bool send(ID3D12CommandQueue* queue, ID3D12GraphicsCommandList* list, ID3D12Fence* fence, UINT64 value) {
+    if (FAILED(list->Close())) return false;
+    ID3D12CommandList* lists[] = {list};
+    queue->ExecuteCommandLists(1, lists);
+    return SUCCEEDED(queue->Signal(fence, value));
+}
+
+// Sur un fil à part : boîtes des objets recopiés.
+void measure() {
+    std::vector<std::pair<bool, Box>> boxes;
+    for (const Want& want : g_job.wants) {
+        capture::mesh_bounds::Mesh mesh;
+        mesh.position = {g_job.data + want.vertices, want.vertex_bytes, want.key.stride, want.key.offset,
+                         want.key.format};
+        mesh.indices = g_job.data + want.indices;
+        mesh.wide = want.key.wide;
+        mesh.index_bytes = static_cast<size_t>(want.key.index_bytes());
+        mesh.count = want.key.count;
+        mesh.base = want.key.base;
+        Box box;
+        const bool known = capture::mesh_bounds::model_box(mesh, box);
+        boxes.push_back({known, box});
+    }
+    const unsigned frame = g_frame.load();
+    const std::unique_lock lock(g_mutex);
+    for (size_t i = 0; i < boxes.size(); ++i) {
+        const auto found = g_meshes.find(g_job.wants[i].key);
+        if (found == g_meshes.end() || found->second.id != g_job.wants[i].id) continue;  // oublié entre-temps
+        Mesh& mesh = found->second;
+        const auto& [known, box] = boxes[i];
+        if (mesh.state == Mesh::State::Known) {
+            ++g_rechecked;
+            const bool same = known && std::memcmp(mesh.box.low, box.low, sizeof(box.low)) == 0 &&
+                              std::memcmp(mesh.box.high, box.high, sizeof(box.high)) == 0;
+            if (!same && !g_broken.exchange(true)) {
+                diag::log("tri des ombres : un objet a changé sans que ce soit vu, tri coupé pour cette partie");
+            }
+        }
+        mesh.state = known ? Mesh::State::Known : Mesh::State::Refused;
+        mesh.box = box;
+        mesh.measured = frame;
+        mesh.queued = false;
+    }
+    g_busy = false;
+}
+
+void start_job(ID3D12CommandQueue* queue) {
+    const unsigned frame = g_frame.load();
+    {
+        const std::shared_lock lock(g_mutex);
+        if (g_waiting.empty()) return;
+    }
+    const list_state::Ours ours;
+    if (!g_job.data) {
+        g_job.data = static_cast<const unsigned char*>(make_readback(kReadback, g_job.readback));
+        if (!g_job.data || !make_list(g_job.allocator, g_job.list, g_job.fence)) {
+            g_job.failed = true;
+            diag::log("tri des ombres : recopie impossible à préparer, tri inactif");
+            return;
+        }
+    }
+    struct Copy {
+        ID3D12Resource* from;
+        UINT64 from_at, to_at, size;
+    };
+    std::vector<Copy> copies;
+    g_job.wants.clear();
+    {
+        const std::unique_lock lock(g_mutex);
+        std::map<std::pair<Address, UINT>, UINT64> placed;  // sommets partagés entre plusieurs objets
+        UINT64 bytes = 0;
+        std::vector<Key> later;
+        for (const Key& key : g_waiting) {
+            const auto found = g_meshes.find(key);
+            if (found == g_meshes.end() || !found->second.vertex_buffer) continue;  // oublié, ou déjà recopié
+            Mesh& mesh = found->second;
+            const auto shared = placed.find({key.vertices, mesh.vertex_bytes});
+            const UINT64 more = key.index_bytes() + 32 + (shared == placed.end() ? mesh.vertex_bytes : 0);
+            // Des sommets déjà pris pour un autre objet ne coûtent que les indices : tous leurs objets en profitent.
+            const UINT64 limit = shared == placed.end() ? kPerJob : kReadback;
+            if (frame - mesh.asked < kWait || (bytes && bytes + more > limit)) {
+                later.push_back(key);
+                continue;
+            }
+            const auto place = [&](ID3D12Resource* from, UINT64 at, UINT64 size) {
+                const UINT64 to = (bytes + 15) & ~15ull;
+                copies.push_back({from, at, to, size});
+                bytes = to + size;
+                return to;
+            };
+            const UINT64 vertices = shared != placed.end()
+                                        ? shared->second
+                                        : place(mesh.vertex_buffer.Get(), mesh.vertex_at, mesh.vertex_bytes);
+            placed[{key.vertices, mesh.vertex_bytes}] = vertices;
+            const UINT64 indices = place(mesh.index_buffer.Get(), mesh.index_at, key.index_bytes());
+            g_job.wants.push_back({key, mesh.id, vertices, indices, mesh.vertex_bytes});
+            g_job.held.push_back(std::move(mesh.vertex_buffer));
+            g_job.held.push_back(std::move(mesh.index_buffer));
+        }
+        g_waiting = std::move(later);
+    }
+    if (copies.empty()) return;
+    bool sent = SUCCEEDED(g_job.allocator->Reset()) && SUCCEEDED(g_job.list->Reset(g_job.allocator.Get(), nullptr));
+    if (sent) {
+        // Entre deux envois, un tampon est revenu à l'état commun : la copie le lit sans barrière.
+        for (const Copy& c : copies) {
+            g_job.list->CopyBufferRegion(g_job.readback.Get(), c.to_at, c.from, c.from_at, c.size);
+        }
+        sent = send(queue, g_job.list.Get(), g_job.fence.Get(), ++g_job.value);
+    }
+    g_job.pending = sent;
+    g_job.failed = !sent;
+    if (!sent) diag::log("tri des ombres : recopie refusée, tri inactif");
+}
+
+void end_check() {
+    Questions& q = g_questions;
+    q.phase = Questions::Phase::Off;
+    g_checking = false;
+    {
+        const std::unique_lock lock(g_mutex);
+        g_last_check = q.check;
+    }
+    diag::log("tri des ombres, vérification sur %u images : %u dessins hors du carré dont %u visibles (erreurs) ; %u "
+              "dessins gardés dont %u visibles",
+              q.check.frames, q.check.outside, q.check.wrong, q.check.inside, q.check.shown);
+}
+
+void start_check() {
+    Questions& q = g_questions;
+    if (q.phase != Questions::Phase::Off) return;
+    if (!q.data) {
+        const list_state::Ours ours;
+        D3D12_QUERY_HEAP_DESC desc{};
+        desc.Type = D3D12_QUERY_HEAP_TYPE_OCCLUSION;
+        desc.Count = kQueries;
+        if (SUCCEEDED(g_device->CreateQueryHeap(&desc, IID_PPV_ARGS(&q.heap))) &&
+            make_list(q.allocator, q.list, q.fence)) {
+            q.data = static_cast<const UINT64*>(make_readback(kQueries * sizeof(UINT64), q.readback));
+        }
+        if (!q.data) {
+            diag::log("tri des ombres : vérification impossible à préparer");
+            return;
+        }
+    }
+    q.check = {};
+    q.left = kCheckFrames;
+    q.used = 0;
+    q.phase = Questions::Phase::Asking;
+    g_checking = true;
+}
+
+// Une image interrogée, quelques images d'attente (ses listes sont alors toutes envoyées), puis les réponses.
+void advance_check(ID3D12CommandQueue* queue) {
+    Questions& q = g_questions;
+    using Phase = Questions::Phase;
+    if (q.phase == Phase::Asking) {
+        g_checking = false;
+        q.phase = Phase::Settling;
+        q.since = 0;
+    } else if (q.phase == Phase::Settling && ++q.since >= kWait) {
+        const UINT used = (std::min)(q.used.load(), kQueries);
+        const list_state::Ours ours;
+        bool sent = SUCCEEDED(q.allocator->Reset()) && SUCCEEDED(q.list->Reset(q.allocator.Get(), nullptr));
+        if (sent && used) {
+            q.list->ResolveQueryData(q.heap.Get(), D3D12_QUERY_TYPE_OCCLUSION, 0, used, q.readback.Get(), 0);
+        }
+        sent = sent && send(queue, q.list.Get(), q.fence.Get(), ++q.value);
+        if (!sent) {
+            end_check();
+            return;
+        }
+        q.phase = Phase::Resolving;
+    } else if (q.phase == Phase::Resolving && q.fence->GetCompletedValue() >= q.value) {
+        const UINT used = (std::min)(q.used.load(), kQueries);
+        for (UINT i = 0; i < used; ++i) {
+            const bool seen = q.data[i] != 0;
+            ++(q.outside[i] ? q.check.outside : q.check.inside);
+            if (seen) ++(q.outside[i] ? q.check.wrong : q.check.shown);
+        }
+        ++q.check.frames;
+        if (--q.left == 0) {
+            end_check();
+            return;
+        }
+        q.used = 0;
+        q.phase = Phase::Asking;
+        g_checking = true;
+    }
+}
+
+void read_command() {
+    static const std::wstring path = diag::directory() + L"nier_fsr_bench\\shadowtrim.txt";
+    static unsigned frames = 0;
+    if (++frames % 30 != 0 || !diag::file_watch::exists(path)) return;
+    std::string word;
+    {
+        std::ifstream file(path);
+        file >> word;
+    }
+    if (!DeleteFileW(path.c_str())) return;  // déjà prise : la surveillance répond avec un peu de retard
+    const bool check = word == "check";
+    if (word != "on" && word != "off" && !check) return;
+    diag::log("tri des ombres : demande « %s »", word.c_str());
+    if (check) {
+        start_check();
+    } else {
+        g_on = word == "on";
+    }
+}
+
+bool read_matrix(Address address, float (&out)[16]) {
+    return address && capture::constants::read(address, out, sizeof(out));
+}
+
+}  // namespace
+
+void on_device(ID3D12Device* device) {
+    const std::wstring flag = diag::directory() + L"nier_fsr_shadowtrim.flag";
+    if (GetFileAttributesW(flag.c_str()) == INVALID_FILE_ATTRIBUTES) return;
+    g_device = device;
+    g_ready = true;
+    diag::log("tri des ombres : prêt");
+}
+
+bool ready() { return g_ready; }
+
+void on_buffer(ID3D12Resource* buffer, const D3D12_RESOURCE_DESC& desc) {
+    if (!g_ready || list_state::ours_active()) return;
+    std::vector<Address> replaced;
+    const std::unique_lock lock(g_mutex);
+    g_buffers.add(buffer, desc, &replaced);
+    for (const Address address : replaced) forget_users_locked(address, 0, UINT64_MAX);
+}
+
+void on_copy(ID3D12Resource* target, UINT64 offset, UINT64 size) {
+    if (!g_ready || !target || list_state::ours_active()) return;
+    const Address begin = target->GetGPUVirtualAddress();  // 0 : une texture
+    if (!begin) return;
+    {
+        const std::shared_lock lock(g_mutex);
+        if (!g_users.count(begin)) return;
+    }
+    const std::unique_lock lock(g_mutex);
+    forget_users_locked(begin, begin + offset, size ? begin + offset + size : UINT64_MAX);
+}
+
+void on_pipeline(const void* pipeline, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc, uint64_t vertex_print) {
+    if (!g_ready) return;
+    const bool known = std::find(std::begin(kShaders), std::end(kShaders), vertex_print) != std::end(kShaders);
+    const Element position = known ? capture::vertex_input::read_layout(desc.InputLayout).position : Element{};
+    const std::unique_lock lock(g_mutex);
+    if (position.slot < kSlots && capture::mesh_bounds::known_position(position.format)) {
+        g_pipelines[pipeline] = position;
+    } else {
+        g_pipelines.erase(pipeline);  // une adresse peut resservir
+    }
+}
+
+void forget_all() {
+    if (!g_ready) return;
+    const std::unique_lock lock(g_mutex);
+    forget_all_locked();
+}
+
+void on_list_reset(const void* list) {
+    if (g_ready) t_lists.erase(list);
+}
+
+void on_targets(const void* list, ID3D12Resource* color, ID3D12Resource* depth) {
+    if (!g_ready) return;
+    List& state = t_lists[list];
+    state.size = 0;
+    state.quarter = false;  // le jeu pose le viewport après les cibles
+    if (!color || !depth) return;
+    const D3D12_RESOURCE_DESC desc = color->GetDesc();
+    if (desc.Format == DXGI_FORMAT_R32_FLOAT && desc.Width == desc.Height && desc.Width >= 2048 &&
+        depth->GetDesc().Format == DXGI_FORMAT_R32_TYPELESS) {
+        state.size = static_cast<float>(desc.Width);
+    }
+}
+
+void on_viewport(const void* list, const D3D12_VIEWPORT& viewport) {
+    if (!g_ready) return;
+    const auto found = t_lists.find(list);
+    if (found == t_lists.end() || found->second.size == 0) return;
+    const float half = found->second.size / 2;
+    found->second.quarter = viewport.Width == half && viewport.Height == half &&
+                            (viewport.TopLeftX == 0 || viewport.TopLeftX == half) &&
+                            (viewport.TopLeftY == 0 || viewport.TopLeftY == half);
+}
+
+void on_vertex_buffers(const void* list, UINT first, UINT count, const D3D12_VERTEX_BUFFER_VIEW* views) {
+    if (!g_ready || list_state::ours_active()) return;
+    List& state = t_lists[list];
+    for (UINT i = 0; i < count && first + i < kSlots; ++i) {
+        state.vertices[first + i] = views ? views[i] : D3D12_VERTEX_BUFFER_VIEW{};
+    }
+}
+
+void on_index_buffer(const void* list, const D3D12_INDEX_BUFFER_VIEW* view) {
+    if (!g_ready || list_state::ours_active()) return;
+    t_lists[list].indices = view ? *view : D3D12_INDEX_BUFFER_VIEW{};
+}
+
+bool skip_draw(ID3D12GraphicsCommandList* list, const void* pipeline, UINT count, UINT instances, UINT first, INT base) {
+    if (!g_ready || count < kLeast || instances != 1 || g_broken.load(std::memory_order_relaxed) ||
+        list_state::ours_active()) {
+        return false;
+    }
+    const auto state = t_lists.find(list);
+    if (state == t_lists.end() || !state->second.quarter) return false;
+    List& now = state->second;
+    const unsigned frame = g_frame.load(std::memory_order_relaxed);
+    Key key;
+    UINT vertex_bytes = 0;
+    Box box;
+    bool known = false, ask = false;
+    {
+        const std::shared_lock lock(g_mutex);
+        const auto position = g_pipelines.find(pipeline);
+        if (position == g_pipelines.end()) return false;
+        const D3D12_VERTEX_BUFFER_VIEW& view = now.vertices[position->second.slot];
+        vertex_bytes = view.SizeInBytes;
+        key.wide = now.indices.Format == DXGI_FORMAT_R32_UINT;
+        const UINT64 width = key.wide ? 4 : 2;
+        if (!view.BufferLocation || !now.indices.BufferLocation ||
+            (static_cast<UINT64>(first) + count) * width > now.indices.SizeInBytes) {
+            return false;
+        }
+        key.indices = now.indices.BufferLocation + first * width;
+        key.vertices = view.BufferLocation;
+        key.count = count;
+        key.stride = view.StrideInBytes;
+        key.offset = position->second.offset;
+        key.format = position->second.format;
+        key.base = base;
+        const auto mesh = g_meshes.find(key);
+        if (mesh == g_meshes.end()) {
+            ask = true;
+        } else if (mesh->second.state == Mesh::State::Known) {
+            known = true;
+            box = mesh->second.box;
+            unsigned next = g_next_recheck.load(std::memory_order_relaxed);
+            ask = !mesh->second.queued && frame - mesh->second.measured > kRecheckAfter && frame >= next &&
+                  g_next_recheck.compare_exchange_strong(next, frame + kRecheckEvery);
+        }
+    }
+    if (ask) {
+        const std::unique_lock lock(g_mutex);
+        ask_locked(key, vertex_bytes);
+    }
+    const bool checking = g_checking.load(std::memory_order_relaxed);
+    if (!known || (!checking && !g_active.load(std::memory_order_relaxed))) return false;
+    Address world_address = 0, light_address = 0;
+    list_state::for_each_root(list, list_state::kGraphics, [&](const list_state::Param& param) {
+        if (param.kind != list_state::Kind::Cbv) return;
+        if (param.root == kWorldRoot) world_address = param.value;
+        if (param.root == kLightRoot) light_address = param.value;
+    });
+    if (light_address != now.light_address || !light_address) {
+        now.light_address = 0;
+        if (!read_matrix(light_address, now.light)) return false;
+        now.light_address = light_address;
+    }
+    float world[16];
+    if (!read_matrix(world_address, world)) return false;
+    const bool outside = capture::mesh_bounds::outside(box, world, now.light, kMargin);
+    g_tested.fetch_add(1, std::memory_order_relaxed);
+    if (checking) {
+        const UINT query = g_questions.used.fetch_add(1);
+        if (query < kQueries) {
+            g_questions.outside[query] = outside;
+            list->BeginQuery(g_questions.heap.Get(), D3D12_QUERY_TYPE_OCCLUSION, query);
+            t_query = query;
+        }
+        return false;
+    }
+    if (!outside) return false;
+    g_skipped.fetch_add(1, std::memory_order_relaxed);
+    g_indices.fetch_add(count, std::memory_order_relaxed);
+    return true;
+}
+
+void after_draw(ID3D12GraphicsCommandList* list) {
+    if (t_query >= kQueries) return;
+    list->EndQuery(g_questions.heap.Get(), D3D12_QUERY_TYPE_OCCLUSION, t_query);
+    t_query = kQueries;
+}
+
+void on_present(ID3D12CommandQueue* queue, const bool* measured) {
+    if (!g_ready || !queue) return;
+    ++g_frame;
+    advance_check(queue);
+    read_command();
+    const bool checking = g_questions.phase != Questions::Phase::Off;
+    g_active = (measured ? *measured : g_on) && !checking && !g_broken && !g_job.failed;
+    if (g_job.failed || g_busy) return;
+    if (g_job.pending) {
+        if (g_job.fence->GetCompletedValue() < g_job.value) return;
+        g_job.pending = false;
+        g_job.held.clear();
+        g_busy = true;
+        std::thread(measure).detach();
+        return;
+    }
+    start_job(queue);
+}
+
+Check last_check() {
+    const std::shared_lock lock(g_mutex);
+    return g_last_check;
+}
+
+Counts take() {
+    Counts counts;
+    counts.tested = g_tested.exchange(0);
+    counts.skipped = g_skipped.exchange(0);
+    counts.indices = g_indices.exchange(0);
+    counts.broken = g_broken;
+    const std::unique_lock lock(g_mutex);
+    counts.forgotten = std::exchange(g_forgotten, 0);
+    counts.rechecked = std::exchange(g_rechecked, 0);
+    for (const auto& [key, mesh] : g_meshes) {
+        ++(mesh.state == Mesh::State::Known     ? counts.known
+           : mesh.state == Mesh::State::Refused ? counts.refused
+                                                : counts.waiting);
+    }
+    return counts;
+}
+
+}  // namespace shadow_trim

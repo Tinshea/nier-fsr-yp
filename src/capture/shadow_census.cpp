@@ -21,6 +21,7 @@
 
 #include "capture/constants.h"
 #include "capture/mesh_bounds.h"
+#include "capture/vertex_input.h"
 #include "diag/file_watch.h"
 #include "diag/log.h"
 #include "fsr/list_state.h"
@@ -31,8 +32,9 @@ namespace {
 
 using Microsoft::WRL::ComPtr;
 using Address = D3D12_GPU_VIRTUAL_ADDRESS;
+using vertex_input::Element;
+using vertex_input::kSlots;
 
-constexpr UINT kSlots = 4;                   // flux de sommets suivis
 constexpr UINT kWorldRoot = 11;              // cb11 des vertex shaders : matrices de l'objet
 constexpr UINT kLightRoot = 5;               // cb5 : monde -> cascade
 constexpr UINT64 kMaxBytes = 1024ull << 20;  // recopiés en tout
@@ -43,19 +45,8 @@ bool g_enabled = false;
 ComPtr<ID3D12Device> g_device;
 std::atomic<bool> g_recording{false};
 
-// Emplacement d'un élément de sommet.
-struct Element {
-    UINT slot = kSlots;  // kSlots : absent
-    UINT offset = 0;
-    DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
-};
-struct Layout {
+struct Layout : vertex_input::Layout {
     uint64_t print = 0;
-    Element position, joints, weights;
-};
-struct Buffer {
-    UINT64 size;
-    ID3D12Resource* resource;  // sans référence : valable tant que le jeu s'en sert
 };
 struct Used {
     UINT64 size;
@@ -75,7 +66,7 @@ struct Draw {
 
 std::mutex g_mutex;  // protège ce qui suit
 std::unordered_map<const void*, Layout> g_layouts;
-std::map<Address, Buffer> g_buffers;
+vertex_input::Buffers g_buffers;
 std::map<Address, Used> g_used;  // tampons de l'image relevée
 std::vector<Draw> g_draws;
 float g_block[shadow_schedule::kFloats] = {};
@@ -120,30 +111,6 @@ unsigned g_failures = 0;
 std::wstring folder() { return diag::directory() + L"nier_fsr_bench\\"; }
 
 double megabytes(UINT64 bytes) { return static_cast<double>(bytes) / 1048576.0; }
-
-// Taille d'un élément de sommet, 0 si inconnue.
-UINT format_size(DXGI_FORMAT format) {
-    switch (format) {
-        case DXGI_FORMAT_R32G32B32A32_FLOAT:
-            return 16;
-        case DXGI_FORMAT_R32G32B32_FLOAT:
-            return 12;
-        case DXGI_FORMAT_R16G16B16A16_FLOAT:
-        case DXGI_FORMAT_R32G32_FLOAT:
-            return 8;
-        case DXGI_FORMAT_R8G8B8A8_UINT:
-        case DXGI_FORMAT_R8G8B8A8_UNORM:
-        case DXGI_FORMAT_R8G8B8A8_SNORM:
-        case DXGI_FORMAT_R10G10B10A2_UNORM:
-        case DXGI_FORMAT_R11G11B10_FLOAT:
-        case DXGI_FORMAT_R16G16_FLOAT:
-        case DXGI_FORMAT_R16G16_UNORM:
-        case DXGI_FORMAT_R16G16_SNORM:
-            return 4;
-        default:
-            return 0;
-    }
-}
 
 const unsigned char* find(const Job& job, const unsigned char* data, Address address, UINT64 size) {
     auto piece = std::upper_bound(job.pieces.begin(), job.pieces.end(), address,
@@ -265,11 +232,8 @@ void write(std::unique_ptr<Job> job) {
 
 // Garde en vie le tampon de cette adresse jusqu'à la recopie. g_mutex est tenu, le jeu vient de le brancher.
 void use(Address address) {
-    auto found = g_buffers.upper_bound(address);
-    if (!address || found == g_buffers.begin()) return;
-    --found;
-    if (address >= found->first + found->second.size || g_used.count(found->first)) return;
-    g_used[found->first] = {found->second.size, found->second.resource};
+    const auto* buffer = g_buffers.find(address);
+    if (buffer && !g_used.count(buffer->begin)) g_used[buffer->begin] = {buffer->size, buffer->resource};
 }
 
 // Morceaux de tampons à recopier pour ces dessins, sans double. g_mutex est tenu.
@@ -402,51 +366,14 @@ void on_device(ID3D12Device* device) {
 bool enabled() { return g_enabled; }
 
 void on_buffer(ID3D12Resource* buffer, const D3D12_RESOURCE_DESC& desc) {
-    D3D12_HEAP_PROPERTIES heap{};
-    if (!g_enabled || FAILED(buffer->GetHeapProperties(&heap, nullptr)) || heap.Type == D3D12_HEAP_TYPE_READBACK) {
-        return;
-    }
-    const Address address = buffer->GetGPUVirtualAddress();
+    if (!g_enabled) return;
     const std::lock_guard lock(g_mutex);
-    // Comme capture/constants : les libérations sont inconnues, un nouveau tampon remplace tout ce qu'il recouvre.
-    auto first = g_buffers.lower_bound(address);
-    if (first != g_buffers.begin()) {
-        const auto before = std::prev(first);
-        if (before->first + before->second.size > address) first = before;
-    }
-    g_buffers.erase(first, g_buffers.lower_bound(address + desc.Width));
-    g_buffers[address] = {desc.Width, buffer};
+    g_buffers.add(buffer, desc);
 }
 
 void on_pipeline(const void* pipeline, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc, uint64_t vertex_print) {
     if (!g_enabled) return;
-    constexpr UINT kAll = D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT;
-    Layout layout;
-    layout.print = vertex_print;
-    UINT next[kAll] = {};
-    bool lost[kAll] = {};  // un format inconnu avant : la place des éléments suivants n'est plus sûre
-    for (UINT i = 0; i < desc.InputLayout.NumElements; ++i) {
-        const D3D12_INPUT_ELEMENT_DESC& e = desc.InputLayout.pInputElementDescs[i];
-        if (e.InputSlot >= kAll) continue;
-        const bool append = e.AlignedByteOffset == D3D12_APPEND_ALIGNED_ELEMENT;
-        const bool placed = !append || !lost[e.InputSlot];
-        const UINT offset = append ? next[e.InputSlot] : e.AlignedByteOffset;
-        const UINT size = format_size(e.Format);
-        next[e.InputSlot] = offset + size;
-        lost[e.InputSlot] = !placed || size == 0;
-        if (!placed || e.SemanticIndex != 0 || e.InputSlot >= kSlots ||
-            e.InputSlotClass != D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA) {
-            continue;
-        }
-        const Element element{e.InputSlot, offset, e.Format};
-        if (_stricmp(e.SemanticName, "POSITION") == 0) {
-            layout.position = element;
-        } else if (_stricmp(e.SemanticName, "BLENDINDICES") == 0) {
-            layout.joints = element;
-        } else if (_stricmp(e.SemanticName, "BLENDWEIGHT") == 0) {
-            layout.weights = element;
-        }
-    }
+    const Layout layout{vertex_input::read_layout(desc.InputLayout), vertex_print};
     const std::lock_guard lock(g_mutex);
     g_layouts[pipeline] = layout;
 }

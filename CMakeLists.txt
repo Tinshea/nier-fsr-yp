@@ -33,6 +33,7 @@ add_library(nier_fsr SHARED
     src/fsr/jitter.cpp
     src/fsr/region.cpp
     src/fsr/compute_region.cpp
+    src/fsr/shadow_trim.cpp
     src/fsr/shadow_cache.cpp
     src/fsr/list_state.cpp
     src/fsr/list_hooks.cpp
@@ -167,6 +168,14 @@ target_include_directories(shadow_census_test PRIVATE src)
 target_link_libraries(shadow_census_test PRIVATE d3d12 dxgi)
 add_test(NAME shadow_census COMMAND shadow_census_test)
 set_tests_properties(shadow_census PROPERTIES RESOURCE_LOCK log)
+
+# Tri des ombres sur de vrais dessins de la carte graphique logicielle, hors jeu.
+add_executable(shadow_trim_test tests/shadow_trim_test.cpp src/fsr/shadow_trim.cpp src/capture/constants.cpp
+               src/fsr/list_state.cpp src/diag/log.cpp src/diag/file_watch.cpp)
+target_include_directories(shadow_trim_test PRIVATE src)
+target_link_libraries(shadow_trim_test PRIVATE d3d12 dxgi d3dcompiler)
+add_test(NAME shadow_trim COMMAND shadow_trim_test)
+set_tests_properties(shadow_trim PROPERTIES RESOURCE_LOCK log)
 
 add_executable(keep_awake_test tests/keep_awake_test.cpp)
 target_include_directories(keep_awake_test PRIVATE src)

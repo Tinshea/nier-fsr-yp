@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 
 namespace capture::mesh_bounds {
 
@@ -87,6 +88,45 @@ inline void transform(const float* rows, const float (&p)[3], float (&out)[3]) {
         const float* r = rows + i * 4;
         out[i] = r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3];
     }
+}
+
+// Boîte du modèle : sommets désignés par les indices, sans matrice. Faux dans les mêmes cas que compute().
+inline bool model_box(const Mesh& mesh, Box& box) {
+    if (!known_position(mesh.position.format) || !mesh.indices || mesh.count == 0) return false;
+    const size_t width = mesh.wide ? 4 : 2;
+    if (static_cast<uint64_t>(mesh.count) * width > mesh.index_bytes) return false;
+    for (uint32_t i = 0; i < mesh.count; ++i) {
+        uint32_t index = 0;
+        std::memcpy(&index, mesh.indices + i * width, width);
+        if (index == (mesh.wide ? 0xFFFFFFFFu : 0xFFFFu)) continue;  // coupure de bande
+        float p[3];
+        if (!read_position(mesh.position, static_cast<int64_t>(index) + mesh.base, p)) return false;
+        if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) return false;
+        box.add(p);
+    }
+    return !box.empty();
+}
+
+// Vrai si la boîte du modèle, placée par `world` puis `light`, est entièrement hors du carré [-1, 1] élargi de
+// `margin`. Au moindre doute (perspective, nombre invalide), faux.
+inline bool outside(const Box& box, const float (&world)[16], const float (&light)[16], float margin) {
+    for (const float* last : {world + 12, light + 12}) {
+        if (last[0] != 0 || last[1] != 0 || last[2] != 0 || last[3] != 1) return false;
+    }
+    const float limit = 1 + margin;
+    bool out = false;
+    for (int axis = 0; axis < 2; ++axis) {
+        const float* l = light + axis * 4;
+        float centre = l[3], reach = 0;
+        for (int i = 0; i < 3; ++i) {
+            const float m = l[0] * world[i] + l[1] * world[4 + i] + l[2] * world[8 + i];
+            centre += l[i] * world[i * 4 + 3] + m * (box.low[i] + box.high[i]) / 2;
+            reach += std::fabs(m) * (box.high[i] - box.low[i]) / 2;
+        }
+        if (!std::isfinite(centre) || !std::isfinite(reach)) return false;
+        out = out || centre - reach > limit || centre + reach < -limit;
+    }
+    return out;
 }
 
 // `light` : matrice monde -> cascade (4 lignes, sans perspective). `exact` : chaque sommet transformé. `loose` : les
