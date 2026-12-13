@@ -29,6 +29,7 @@ Setting to use: FSR off, frame generation on, 2560x1440. Always compare with the
     They need a restart: one launch each, two shows per launch, the file put back byte for byte. With screenshots, since the
     picture changes. The user decides afterwards.
 12. **Empty controller slots asked once a second.** Not written. Small (1 % at best at the park and with Eve).
+13. **Shadows written once.** Not written. Depth alone for the shadow maps: -0.10 to -0.17 ms outside the game, same depth.
 
 ## Open questions
 
