@@ -36,6 +36,12 @@ Setting to use: FSR off, frame generation on, 2560x1440. Always compare with the
     is elsewhere (`b4_s80`): main thread, then scene thread. Leads, simplest first: empty controller slots asked once a second, NAMS's
     resource table, NAMS's command queue (count the calls in game first), the file NAMS opens.
 
+## Proposed (needs the user's agreement: changes the game in memory)
+
+- **Air speed at high frame rate**: intercept `+0x471960` and replace its fixed share `a` by `a` to the power of the step (`+0x102a310`). Check: the same
+  recorded jump at 60 FPS and uncapped, with and without the fix; the three distances are compared. See `b4.md`, "What the engine does with time".
+- **Even motion step**: write the mean of the last 8 steps, hitches passed through. Check: recorded steps, then the user's eye on a slow camera turn.
+
 ## Open questions
 
 - Roller coaster of the park: 2B and the car blurred by frame generation (fix written, not seen in the game; unknown for the car), rail shadows flickering (cause
