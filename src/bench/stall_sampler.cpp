@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "bench/controller.h"
+#include "bench/hitch_sampler.h"
 #include "bench/metrics.h"
 #include "capture/pipeline_clock.h"
 #include "capture/resource_clock.h"
@@ -29,7 +30,7 @@ double kStallStartMs = 30;  // no Present for this long: start sampling
 double kStallLogMs = 40;    // frames at least this long are written
 // Any frame of the game this long, while a segment measures, is written to the log with the time of day.
 constexpr double kFreezeLogMs = 200;
-double kSampleEveryMs = 5;
+constexpr double kSampleEveryMs = 5;
 constexpr unsigned kBusyThreads = 3;      // sampled besides the Present thread
 constexpr unsigned kStackCandidates = 24;  // module addresses kept per sample
 constexpr size_t kStackBytes = 16 * 1024;
@@ -457,6 +458,7 @@ void after_present() {
         const std::lock_guard lock(g_phase_mutex);
         g_phase = phase;
     }
+    hitch_sampler::after_present(metrics::segment_running());
     if (!g_started.exchange(true)) {
         LARGE_INTEGER frequency;
         QueryPerformanceFrequency(&frequency);
@@ -466,17 +468,15 @@ void after_present() {
             g_profiling = true;
             std::thread(run_profile).detach();
         }
+        if (GetFileAttributesW((metrics::directory() + L"hitches.flag").c_str()) != INVALID_FILE_ATTRIBUTES) {
+            hitch_sampler::start(metrics::directory() + L"hitches.txt");
+        }
         // Research tool only: it costs frames (b4_s34: over the sea went from 0 to 52 stutters a minute with it).
         const bool freezes =
             GetFileAttributesW((metrics::directory() + L"freezes.flag").c_str()) != INVALID_FILE_ATTRIBUTES;
         if (freezes) {
             kStallStartMs = 150;
             kStallLogMs = 200;
-        } else if (GetFileAttributesW((metrics::directory() + L"hitches.flag").c_str()) != INVALID_FILE_ATTRIBUTES) {
-            // Small hitches of 17 to 24 ms (a frame held by the 60 FPS cap stays under the second figure).
-            kStallStartMs = 13;
-            kStallLogMs = 18;
-            kSampleEveryMs = 1;
         } else if (GetFileAttributesW((metrics::directory() + L"stalls.flag").c_str()) == INVALID_FILE_ATTRIBUTES) {
             return;
         }

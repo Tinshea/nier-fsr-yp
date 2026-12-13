@@ -206,6 +206,12 @@ target_link_libraries(hidden_skip_test PRIVATE d3d12 dxgi d3dcompiler)
 add_test(NAME hidden_skip COMMAND hidden_skip_test)
 set_tests_properties(hidden_skip PROPERTIES RESOURCE_LOCK log)
 
+# Petits à-coups : le rapport nomme la fonction qui attend et celle qui travaille.
+add_executable(hitch_sampler_test tests/hitch_sampler_test.cpp src/bench/hitch_sampler.cpp)
+target_include_directories(hitch_sampler_test PRIVATE src)
+target_link_libraries(hitch_sampler_test PRIVATE winmm)
+add_test(NAME hitch_sampler COMMAND hitch_sampler_test)
+
 # Modèles allégés : mêmes triangles, moins de sommets.
 add_executable(mesh_weld_test tests/mesh_weld_test.cpp)
 target_include_directories(mesh_weld_test PRIVATE src)
@@ -270,7 +276,8 @@ if(NIER_FSR_BENCH)
                    src/bench/overlay.cpp src/bench/menu_press.cpp src/bench/game_jump.cpp
                    src/bench/game_camera.cpp src/bench/camera_path.cpp
                    src/bench/choreography.cpp src/bench/fight.cpp src/bench/tape.cpp src/bench/actors.cpp src/bench/player_bot.cpp
-                   src/bench/camera_trace.cpp src/bench/stall_sampler.cpp src/bench/screen_pacing.cpp)
+                   src/bench/camera_trace.cpp src/bench/stall_sampler.cpp src/bench/hitch_sampler.cpp
+                   src/bench/screen_pacing.cpp)
     # Police de l'interface, intégrée à la DLL comme ressource.
     enable_language(RC)
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/bench_font.rc" "BENCH_FONT RCDATA \"${NOTO_DIR}/NotoSans-Regular.ttf\"

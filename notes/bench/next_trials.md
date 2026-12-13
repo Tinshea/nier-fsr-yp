@@ -22,8 +22,9 @@ Setting to use: FSR off, frame generation on, 2560x1440. Always compare with the
    setting "Fast Frame Generation", on by default; the flag is gone.
 8. **Motion blur and transparent draws.** One `passcost.txt` line for `4b724da8` (blur, should now be about 0) and one for
    `c9f0260b d86b4a2a 721e4f4a b2144b07` (effects), FSR off, in a place with smoke or fire.
-9. **Small hitches.** Half came from AMD's metrics overlay (`b4_s72`): keep it off in every trial. The others come with the
-   loading of the map; finding what the game waits for needs a lighter sampler (busy threads only), then one show.
+9. **Small hitches.** Keep AMD's metrics overlay off in every trial (`b4_s72`). The others are a useless clearing of memory when a
+   file of the map is loaded (`b4_s73`). Next: skip it for the large blocks of the file loader, checking mode first. Writes one
+   pointer in the memory of `NAMS.exe`: needs the user's agreement (spec 8.4).
 10. **Asynchronous frame generation: done, stays off** (`b4_s68`: no gain, more slow frames).
 
 ## Open questions
