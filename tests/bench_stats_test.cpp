@@ -99,6 +99,16 @@ int test_stats() {
     s = bench::compute(causes);
     CHECK(s.stutters_unknown == 3);
 
+    // 60 FPS cap: held, released, one long frame inside, too few frames.
+    std::vector<double> capped(200, 1000.0 / 60.0);
+    CHECK(bench::looks_capped(capped));
+    capped[190] = 25;
+    CHECK(bench::looks_capped(capped));
+    capped.insert(capped.end(), 30, 12.0);
+    CHECK(!bench::looks_capped(capped));
+    CHECK(!bench::looks_capped(std::vector<double>(10, 1000.0 / 60.0)));
+    CHECK(!bench::looks_capped(std::vector<double>(200, 10.0)));
+
     // Distribution: sample standard deviation.
     const auto d = bench::distribution({2, 4, 4, 4, 5, 5, 7, 9});
     CHECK(near(d.mean, 5.0) && near(d.stddev, std::sqrt(32.0 / 7.0), 1e-12) && near(d.median, 5.0));

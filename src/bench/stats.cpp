@@ -133,6 +133,16 @@ void classify_stutters(const SegmentData& data, size_t first, SegmentStats& s) {
 
 }  // namespace
 
+bool looks_capped(const std::vector<double>& frame_ms) {
+    constexpr std::ptrdiff_t kFrames = 30;
+    if (static_cast<std::ptrdiff_t>(frame_ms.size()) < kFrames) {
+        return false;
+    }
+    std::vector<double> last(frame_ms.end() - kFrames, frame_ms.end());
+    std::nth_element(last.begin(), last.begin() + kFrames / 2, last.end());
+    return std::fabs(last[kFrames / 2] - 1000.0 / 60.0) <= 0.5;
+}
+
 SegmentStats compute(const SegmentData& data) {
     SegmentStats s;
     s.frames_total = static_cast<unsigned>(data.frame_ms.size());

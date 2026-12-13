@@ -32,6 +32,7 @@ constexpr unsigned kCheckEvery = 30;     // Presents between two looks at comman
 std::atomic<double> g_live_temp{-1}, g_live_mhz{-1}, g_live_video{-1}, g_live_cpu{-1};
 constexpr double kUncappedFps = 62.0;    // above this, the 60 FPS cap is over
 constexpr int kUncappedSeconds = 3;      // ...for this many consecutive seconds
+constexpr double kMaxExtraWarmupMs = 4000;  // warm-up made longer at most this much while the 60 FPS cap is on
 constexpr size_t kMaxFrames = 300000;    // about 25 minutes at 200 FPS
 
 std::wstring bench_dir() { return diag::directory() + L"nier_fsr_bench\\"; }
@@ -215,6 +216,7 @@ struct Segment {
     unsigned long long first_present = 0;
     double elapsed_ms = 0;
     bool measuring = false;  // warm-up over
+    double warmup_ms = 0;    // real length of the warm-up: the one asked, longer if the 60 FPS cap was still on
     fsr::Totals fsr_at_measure;
     unsigned long long generated_at_measure = 0;
     std::unique_ptr<Sampler> sampler;
@@ -298,7 +300,8 @@ void finish_segment(std::unique_ptr<Segment> seg, std::string abort_code, std::s
     data.present_ms = std::move(seg->present_ms);
     data.pipeline_ms = std::move(seg->pipeline_ms);
     data.pipelines = std::move(seg->pipelines);
-    data.warmup_s = seg->command.warmup_s;
+    // The microsecond taken off keeps rounding from moving one more frame into the warm-up.
+    data.warmup_s = seg->measuring && seg->warmup_ms > 0 ? (seg->warmup_ms - 0.001) / 1000.0 : seg->command.warmup_s;
     data.frame_generation = run.settings.frame_generation;
     const fsr::Totals fsr_end = fsr::totals();
     if (seg->measuring && fsr_end.samples > seg->fsr_at_measure.samples) {
@@ -596,8 +599,17 @@ void on_present() {
             seg.gpu_ms[static_cast<size_t>(frame - seg.first_present)] = gpu;
         }
     }
-    if (!seg.measuring && seg.elapsed_ms >= seg.command.warmup_s * 1000.0) {
+    // The segment still ends at the same time: a longer warm-up only leaves the capped frames out of the figures.
+    const double asked_ms = seg.command.warmup_s * 1000.0;
+    if (!seg.measuring && seg.elapsed_ms >= asked_ms &&
+        (seg.elapsed_ms >= asked_ms + (std::min)(kMaxExtraWarmupMs, seg.command.duration_s * 500.0) ||
+         !looks_capped(seg.frame_ms))) {
         seg.measuring = true;
+        seg.warmup_ms = seg.elapsed_ms;
+        if (seg.elapsed_ms >= asked_ms + 100) {
+            diag::log("bench: warm-up %.1f s longer, the game was still held at 60 FPS",
+                      (seg.elapsed_ms - asked_ms) / 1000.0);
+        }
         seg.fsr_at_measure = fsr::totals();
         seg.generated_at_measure = framegen::generated_total();
         seg.sampler->start_measuring();

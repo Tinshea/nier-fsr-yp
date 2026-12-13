@@ -29,7 +29,7 @@ double kStallStartMs = 30;  // no Present for this long: start sampling
 double kStallLogMs = 40;    // frames at least this long are written
 // Any frame of the game this long, while a segment measures, is written to the log with the time of day.
 constexpr double kFreezeLogMs = 200;
-constexpr double kSampleEveryMs = 5;
+double kSampleEveryMs = 5;
 constexpr unsigned kBusyThreads = 3;      // sampled besides the Present thread
 constexpr unsigned kStackCandidates = 24;  // module addresses kept per sample
 constexpr size_t kStackBytes = 16 * 1024;
@@ -472,6 +472,11 @@ void after_present() {
         if (freezes) {
             kStallStartMs = 150;
             kStallLogMs = 200;
+        } else if (GetFileAttributesW((metrics::directory() + L"hitches.flag").c_str()) != INVALID_FILE_ATTRIBUTES) {
+            // Small hitches of 17 to 24 ms (a frame held by the 60 FPS cap stays under the second figure).
+            kStallStartMs = 13;
+            kStallLogMs = 18;
+            kSampleEveryMs = 1;
         } else if (GetFileAttributesW((metrics::directory() + L"stalls.flag").c_str()) == INVALID_FILE_ATTRIBUTES) {
             return;
         }

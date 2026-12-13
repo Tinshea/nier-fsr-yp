@@ -28,6 +28,11 @@ struct SegmentData {
     std::vector<double> screen_ms;
 };
 
+// True while the last half second of frames looks held at 60 FPS (median of the last 30 frames within 0.5 ms of
+// 16.7 ms): NAMS puts the cap back for a few seconds after some loads. A game that really runs at 60 FPS looks the
+// same, so the caller must limit how long it waits.
+bool looks_capped(const std::vector<double>& frame_ms);
+
 struct Distribution {
     unsigned count = 0;
     double mean = 0;

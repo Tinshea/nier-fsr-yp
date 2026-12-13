@@ -58,7 +58,8 @@ thread_local bool t_creating = false;
 // nier_fsr_p5_off.flag la coupe, pour comparer. La texture est créée avec le contexte, au repos en
 // NON_PIXEL_SHADER_RESOURCE (l'état que FidelityFX attend), et n'est transmise qu'une fois qu'une copie a réussi.
 diag::Flag g_p5_off{L"nier_fsr_p5_off.flag"};
-// P5 point 3 : génération en asynchrone (file de calcul asynchrone), à mesurer avant de s'en servir.
+// P5 point 3 : génération en asynchrone (file de calcul asynchrone), à mesurer avant de s'en servir. Commutable en
+// direct : le contexte est refait, pour alterner les deux dans un même lancement (notes/bench/next_trials.md).
 diag::Flag g_p5_async{L"nier_fsr_p5_async.flag"};
 bool g_async = false;  // décidé à la création du contexte
 std::atomic<bool> g_hudless_ready{false};
@@ -193,7 +194,7 @@ void ffx_message(uint32_t type, const wchar_t* message) {
 }
 
 bool create_context(UINT render_width, UINT render_height, UINT width, UINT height) {
-    if (g_context && width == g_width && height == g_height) {
+    if (g_context && width == g_width && height == g_height && g_async == g_p5_async.read()) {
         return true;
     }
     destroy_context();
