@@ -29,8 +29,8 @@ Setting to use: FSR off, frame generation on, 2560x1440. Always compare with the
     They need a restart: one launch each, two shows per launch, the file put back byte for byte. With screenshots, since the
     picture changes. The user decides afterwards.
 12. **Empty controller slots asked once a second.** Not written. Small (1 % at best at the park and with Eve).
-13. **Shadows written once.** `b4_s76`: 0.33 to 0.44 ms standing still, about 3 % over the show, then cut by its guard. Fixed, not run
-    again. One launch: shows off / on / on / off / off / on, no screenshots; log read for "ouverture" and "COUPÉ".
+13. **Shadows written once.** Done: `b4_s77`, +2.9 % over the show, never cut. Left: transparent surfaces looked at in play, and the log of
+    real sessions read for "ouverte à une lecture de plus" and "COUPÉ".
 
 ## Open questions
 
