@@ -22,9 +22,8 @@ Setting to use: FSR off, frame generation on, 2560x1440. Always compare with the
    setting "Fast Frame Generation", on by default; the flag is gone.
 8. **Motion blur and transparent draws.** One `passcost.txt` line for `4b724da8` (blur, should now be about 0) and one for
    `c9f0260b d86b4a2a 721e4f4a b2144b07` (effects), FSR off, in a place with smoke or fire.
-9. **Small hitches.** `nier_fsr_bench/hitches.flag` before the launch, one show, then read `stalls.txt` at the spots listed
-   in b4.md (12.7, 19.4, 23.4, 46.1 s in the ruins; 12.1 s in the park). Not a frame rate reference. The same run checks
-   the log line "warm-up ... longer" in the ruins.
+9. **Small hitches.** Half came from AMD's metrics overlay (`b4_s72`): keep it off in every trial. The others come with the
+   loading of the map; finding what the game waits for needs a lighter sampler (busy threads only), then one show.
 10. **Asynchronous frame generation: done, stays off** (`b4_s68`: no gain, more slow frames).
 
 ## Open questions
