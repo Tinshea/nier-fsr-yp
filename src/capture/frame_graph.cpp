@@ -1803,6 +1803,13 @@ void update_list_hooks() {
                       "condition, %.0f sans réponse, %.0f objets en double",
                       static_cast<double>(hidden.asked) / 1500.0, static_cast<double>(hidden.conditional) / 1500.0,
                       static_cast<double>(hidden.unknown) / 1500.0, static_cast<double>(hidden.twins) / 1500.0);
+            if (hidden.checked) {
+                diag::log("saut des objets cachés, vérification : %llu dessins relus, %llu à sauter, dont %llu visibles "
+                          "(erreurs)",
+                          static_cast<unsigned long long>(hidden.checked),
+                          static_cast<unsigned long long>(hidden.hidden),
+                          static_cast<unsigned long long>(hidden.wrong));
+            }
         }
         if (shadow_trim::ready()) {
             const shadow_trim::Counts trim = shadow_trim::take();
@@ -1841,7 +1848,7 @@ void on_present(IDXGISwapChain* chain) {
     const shadow_trim::Measured trimming{trims.shadows, trims.view, trims.lean, trims.any_view, trims.any_lean};
     shadow_trim::on_present(g_queue, menu::shadow_trim_enabled(), pass_cost::running() ? &trimming : nullptr,
                             menu::lean_meshes_enabled());
-    hidden_skip::on_present(pass_cost::running() ? &trims.hidden : nullptr);
+    hidden_skip::on_present(pass_cost::running() ? &trims.hidden : nullptr, g_queue);
     update_list_hooks();
     update_variants();
     camera::end_frame();

@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -87,7 +88,8 @@ bool finish() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    const bool hardware = argc > 1 && std::string(argv[1]) == "hardware";  // à la main : la vraie carte
     diag::open_log();
     ComPtr<ID3D12Debug> debug;  // présent seulement si les « outils graphiques » de Windows sont installés
     if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)))) debug->EnableDebugLayer();
@@ -95,7 +97,7 @@ int main() {
     ComPtr<IDXGIAdapter> warp;
     CHECK(SUCCEEDED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory))));
     CHECK(SUCCEEDED(factory->EnumWarpAdapter(IID_PPV_ARGS(&warp))));
-    CHECK(SUCCEEDED(D3D12CreateDevice(warp.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device))));
+    CHECK(SUCCEEDED(D3D12CreateDevice(hardware ? nullptr : warp.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device))));
     hidden_skip::on_device(device.Get());
 
     D3D12_COMMAND_QUEUE_DESC queue_desc{};
@@ -206,6 +208,7 @@ int main() {
     UINT scene_count = kIndices;     // taille des dessins de la scène et de la pré-passe
     int first_pipeline = 0, second_pipeline = 2;
     bool twice = false, apart = false, other_thread = false, theirs = false, clear_between = false;
+    bool late = false;  // l'objet caché vient sur le mur entre l'enregistrement et l'envoi de la scène
     const auto start = [&] {
         if (!open()) return false;
         ID3D12GraphicsCommandList* l = list.Get();
@@ -274,7 +277,10 @@ int main() {
         l->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
         std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
         l->ResourceBarrier(1, &barrier);
-        if (!finish()) return false;
+        if (late) values[64 * 2 + 2] = 0.5f;
+        const bool sent = finish();
+        if (late) values[64 * 2 + 2] = 0.7f;
+        if (!sent) return false;
         void* data = nullptr;
         if (FAILED(counted->Map(0, nullptr, &data))) return false;
         const auto* statistics = static_cast<const D3D12_QUERY_DATA_PIPELINE_STATISTICS*>(data);
@@ -347,6 +353,47 @@ int main() {
     CHECK(frame() && skipped() == 0 && picture == plain);
     scene_count = kIndices;
     CHECK(frame() && skipped() == 0b001100 && picture == plain);
+
+    // Vérification : rien n'est sauté, la carte compte. Aucune erreur, puis une erreur faite exprès, qui doit se voir.
+    hidden_skip::on_present(&off);
+    const std::wstring folder = diag::directory() + L"nier_fsr_bench\\";
+    CreateDirectoryW(folder.c_str(), nullptr);
+    const auto ask = [&](const char* word) {
+        {
+            std::ofstream request(folder + L"hiddenskip.txt");
+            request << word;
+        }
+        for (int i = 0; i < 4000; ++i) {
+            hidden_skip::on_present(nullptr, queue.Get());
+            if (GetFileAttributesW((folder + L"hiddenskip.txt").c_str()) == INVALID_FILE_ATTRIBUTES) return true;
+            Sleep(1);
+        }
+        return false;
+    };
+    CHECK(ask("check") && hidden_skip::active());
+    hidden_skip::take();
+    const auto checked = [&] {
+        for (int i = 0; i < 20; ++i) {
+            if (!frame()) return false;
+            hidden_skip::on_present(nullptr, queue.Get());
+        }
+        for (int i = 0; i < 5; ++i) {
+            Sleep(20);
+            hidden_skip::on_present(nullptr, queue.Get());
+        }
+        return true;
+    };
+    CHECK(checked() && skipped() == 0 && picture == plain);
+    hidden_skip::Counts seen = hidden_skip::take();
+    std::printf("vérification : %llu relus, %llu à sauter, %llu visibles\n", static_cast<unsigned long long>(seen.checked),
+                static_cast<unsigned long long>(seen.hidden), static_cast<unsigned long long>(seen.wrong));
+    CHECK(seen.checked >= 60 && seen.checked % kObjects == 0 && seen.hidden * 3 == seen.checked && seen.wrong == 0);
+    apart = late = true;  // la pré-passe part avant : elle l'a vu caché
+    CHECK(checked());
+    seen = hidden_skip::take();
+    CHECK(seen.wrong >= 10 && seen.wrong * 2 == seen.hidden);
+    apart = late = false;
+    CHECK(ask("off") && !hidden_skip::active() && frame() && picture == plain);
 
     ComPtr<ID3D12InfoQueue> messages;
     if (SUCCEEDED(device.As(&messages))) {

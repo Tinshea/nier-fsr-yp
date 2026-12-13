@@ -7,7 +7,8 @@
 // Le processeur ne connaît pas la réponse et n'en a pas besoin : ni caméra ni boîte, donc pas l'erreur du tri de
 // l'image. Au moindre doute (objet dessiné deux fois, réglages différents, autre fil), l'objet est dessiné.
 //
-// Essais : « on » ou « off » dans nier_fsr_bench\hiddenskip.txt ; « @hidden » pour capture/pass_cost.
+// Essais : « on », « off » ou « check » dans nier_fsr_bench\hiddenskip.txt (« check » : rien n'est sauté ; la carte dit
+// si un dessin à sauter montre un pixel, il ne doit y en avoir aucun ; résultat dans le journal) ; « @hidden » pour capture/pass_cost.
 #pragma once
 
 #include <d3d12.h>
@@ -37,13 +38,17 @@ void before_draw(ID3D12GraphicsCommandList* list, const void* pipeline, UINT cou
 void after_draw(ID3D12GraphicsCommandList* list);
 
 // À chaque Present. `measured` : pendant une mesure (capture/pass_cost), c'est elle qui décide ; nul sinon.
-void on_present(const bool* measured);
+// `queue` : pour la vérification seulement.
+void on_present(const bool* measured, ID3D12CommandQueue* queue = nullptr);
 
 struct Counts {
     uint64_t asked = 0;       // dessins de la pré-passe dont la carte note la réponse
     uint64_t conditional = 0;  // dessins de la scène que la carte peut sauter
     uint64_t unknown = 0;     // de la scène, assez gros, sans réponse : dessinés comme d'habitude
     uint64_t twins = 0;       // même objet deux fois dans la pré-passe
+    // Vérification (« check ») : dessins de la scène relus, ceux qui auraient été sautés, et parmi eux ceux qui
+    // montraient un pixel (des erreurs).
+    uint64_t checked = 0, hidden = 0, wrong = 0;
 };
 Counts take();
 

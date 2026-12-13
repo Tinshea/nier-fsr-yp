@@ -14,11 +14,9 @@ Setting to use: FSR off, frame generation on, 2560x1440. Always compare with the
    2026-12-13, at the user's request. Left: a normal play session, ruins and desert, looking for holes or flicker.
 3. (done, see 2)
 4. **Lean meshes, processor.** Cost of the hooks with `lean` and `nolean`, in the park and above the sea.
-5. **Hidden objects, safety and picture.** `hiddenskip.txt` holding `on`, then `off`: nothing may disappear or flicker,
-   standing still, in a fast flight, at a camera cut, in a fight. Log, every 1500 frames: about 140 conditional draws a
-   frame expected; "sans réponse" and "en double" must stay small. Also once with FSR Quality on.
-6. **Hidden objects, gain.** `passcost.txt` with a `@hidden` line, three places, two runs. Expected 0.1 to 0.2 ms. Then one
-   line with `@trim @lean @hidden` against `@trim` alone, to see whether the gains add up.
+5. **Hidden objects: done, stays off** (`b4_s71`): no visible object skipped in 3.6 million, but -1.4 % over the show, -5 % at
+   the park and with Eve.
+6. (done, see 5)
 7. **Frame generation prepared smaller: done** (`b4_s68`, +9 to +15 %; the user accepted the picture on 2026-12-13, no
    play session logged). Now the
    setting "Fast Frame Generation", on by default; the flag is gone.
