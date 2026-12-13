@@ -42,6 +42,11 @@ Setting to use: FSR off, frame generation on, 2560x1440. Always compare with the
   recorded jump at 60 FPS and uncapped, with and without the fix; the three distances are compared. See `b4.md`, "What the engine does with time".
 - **Even motion step** ("Even Motion Steps", `step on`). Check: "written over by another" must be 0 in the log, cutscenes with sound stay in step, then the user's eye on a slow camera turn.
 
+## Proposed: skip repeated commands in NAMS's queue (needs the user's agreement: changes NAMS in memory)
+
+A third of the commands repeat the state already set (`b4.md`, "NAMS's queue and table"). At most 3 % in the park and with Eve. First read what command
+kinds 12 and 20 do on the receiving side; stop if they touch these states.
+
 ## Open questions
 
 - Roller coaster of the park: 2B and the car blurred by frame generation (fix written, not seen in the game; unknown for the car), rail shadows flickering (cause
