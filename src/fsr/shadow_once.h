@@ -1,5 +1,5 @@
-// Ombres écrites une seule fois (notes/bench/b4.md, « A trace of the port: every shadow is written twice »). Coupé par
-// défaut.
+// Ombres écrites une seule fois (notes/bench/b4.md, « A trace of the port: every shadow is written twice »). Réglage
+// « Single-Pass Shadows » du menu, coupé par défaut.
 //
 // Le jeu dessine ses cascades d'ombres dans deux textures à la fois : la profondeur, et une copie R32F où un pixel
 // shader écrit la même profondeur moins un petit décalage. Presque toutes ses passes lisent la profondeur ; la copie ne
@@ -12,7 +12,7 @@
 // Le décalage est rendu au shader connu des surfaces transparentes ; sa part qui suit la pente est abandonnée.
 //
 // Au moindre doute (aucune vue connue, copie lue pendant que la profondeur est encore écrite), la façon du jeu revient.
-// Essais : « on » ou « off » dans nier_fsr_bench\shadowonce.txt ; « @once » pour capture/pass_cost.
+// Essais : « on » ou « off » dans nier_fsr_bench\shadowonce.txt passe avant le menu, « menu » le lui rend ; « @once » pour capture/pass_cost.
 #pragma once
 
 #include <d3d12.h>
@@ -50,8 +50,9 @@ const std::vector<D3D12_RESOURCE_BARRIER>* on_barriers(UINT count, const D3D12_R
 // Pipeline à lier à la place de `game` pour ce dessin, ou nul. Rebranche la copie si ce dessin en a besoin.
 ID3D12PipelineState* choose(ID3D12GraphicsCommandList* list, ID3D12PipelineState* game);
 
-// À chaque Present. `measured` : pendant une mesure (capture/pass_cost), c'est elle qui décide ; nul sinon.
-void on_present(const bool* measured);
+// À chaque Present. `setting` : le réglage du menu. `measured` : pendant une mesure (capture/pass_cost), c'est elle qui
+// décide ; nul sinon.
+void on_present(bool setting, const bool* measured);
 // Les interceptions des command lists ont été rendues au jeu ou reprises : ce qui était noté ne vaut plus.
 void forget_all();
 

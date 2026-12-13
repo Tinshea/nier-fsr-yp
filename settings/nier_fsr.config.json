@@ -148,6 +148,15 @@
       "restart_required": false,
       "group": "graphics",
       "description": "Skips a useless clearing of memory when the game loads map files: about 15 hitches per benchmark become 1. Average FPS hardly changes. Applies right away."
+    },
+    {
+      "key": "shadow_once",
+      "label": "Single-pass shadows",
+      "type": "bool",
+      "default": false,
+      "restart_required": false,
+      "group": "graphics",
+      "description": "Experimental. The game writes its shadows into two textures; this writes them once. About 3% more FPS measured. Shadows on transparent surfaces may look slightly different. Needs FSR or Frame generation. Applies right away."
     }
   ]
 }

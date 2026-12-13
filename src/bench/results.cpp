@@ -198,7 +198,8 @@ std::string to_json(const RunResult& run) {
         .boolean("reactive_mask", s.reactive_mask).boolean("object_velocity", s.object_velocity)
         .boolean("fast_frame_generation", s.fast_frame_generation)
         .boolean("lean_meshes", s.lean_meshes)
-        .boolean("smooth_loading", s.smooth_loading);
+        .boolean("smooth_loading", s.smooth_loading)
+        .boolean("shadow_once", s.shadow_once);
     w.end_object();
     w.begin_object("lodmod");
     optional_number(w, "render_scale", s.render_scale);

@@ -377,7 +377,7 @@ int main(int argc, char** argv) {
     // Mise en route : les vues d'abord, la copie quelques images plus tard ; l'image ne change jamais.
     unsigned first = 0;
     for (unsigned i = 1; i <= 2 * shadow_once::kMargin; ++i) {
-        shadow_once::on_present(&on);
+        shadow_once::on_present(false, &on);
         CHECK(shadow_once::active() && frame() && picture == plain);
         if (!first && shadow_once::take().skipping) first = i;
     }
@@ -413,6 +413,10 @@ int main(int argc, char** argv) {
     CHECK(shadow_once::take().views == 1);
     view_used = 0;
 
+    // Le réglage du menu suffit, et une mesure passe avant lui.
+    shadow_once::on_present(true, nullptr);
+    CHECK(shadow_once::take().skipping && shadow_once::active() && frame() && picture == plain);
+
     // Interceptions rendues au jeu puis reprises au milieu d'une liste : rien de noté ne sert encore.
     shadow_once::forget_all();
     CHECK(shadow_once::choose(list.Get(), pipelines[0].Get()) == nullptr);
@@ -420,21 +424,21 @@ int main(int argc, char** argv) {
 
     // Arrêt : la copie est de nouveau écrite avant que les vues la montrent.
     for (unsigned i = 0; i <= 2 * shadow_once::kMargin; ++i) {
-        shadow_once::on_present(&off);
+        shadow_once::on_present(false, &off);
         CHECK(frame() && picture == plain && copied > 0.2998f && copied < 0.3f);
     }
     CHECK(!shadow_once::active());
 
     // Copie ouverte à toutes les étapes, une image sur deux : la profondeur suit, rien n'est coupé, l'image ne change pas.
     for (unsigned i = 0; i < 20; ++i) {
-        shadow_once::on_present(&on);
+        shadow_once::on_present(false, &on);
         CHECK(frame() && picture == plain);
     }
     for (const int kind : {1, 2, 3, 4}) {
         shadow_once::take();
         for (unsigned i = 0; i < 6; ++i) {
             wide = i % 2 ? 0 : kind;
-            shadow_once::on_present(&on);
+            shadow_once::on_present(false, &on);
             CHECK(frame() && picture == plain);
         }
         counts = shadow_once::take();
@@ -443,7 +447,7 @@ int main(int argc, char** argv) {
     // Arrêt demandé alors que la profondeur est encore ouverte par nous : défait à la prochaine demande du jeu.
     wide = 1;
     for (unsigned i = 0; i <= 2 * shadow_once::kMargin; ++i) {
-        shadow_once::on_present(&off);
+        shadow_once::on_present(false, &off);
         CHECK(frame() && picture == plain);
     }
     wide = 0;
@@ -452,7 +456,7 @@ int main(int argc, char** argv) {
     // Nouvelles textures en cours de route (réglage changé) : on recommence, sans image fausse.
     const auto run = [&](const bool& wanted, unsigned frames) {
         for (unsigned i = 0; i < frames; ++i) {
-            shadow_once::on_present(&wanted);
+            shadow_once::on_present(false, &wanted);
             if (!frame() || picture != plain) return false;
         }
         return true;

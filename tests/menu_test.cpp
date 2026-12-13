@@ -175,6 +175,11 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(write_store("{\n  \"smooth_loading\": false\n}"));
     menu::refresh();
     CHECK(!menu::smooth_loading_enabled() && menu::lean_meshes_enabled());
+    // Ombres écrites une seule fois : coupé par défaut, et quand le fichier n'en parle pas.
+    CHECK(!menu::shadow_once_enabled());
+    CHECK(write_store("{\n  \"shadow_once\": true\n}"));
+    menu::refresh();
+    CHECK(menu::shadow_once_enabled() && menu::smooth_loading_enabled());
     // Vitesse des objets : utile avec FSR ou la génération d'images, pas sans les deux.
     CHECK(write_store("{\n  \"fsr\": false,\n  \"frame_generation\": false\n}"));
     menu::refresh();
@@ -215,7 +220,7 @@ int wmain(int argc, wchar_t** argv) {
     const std::uint16_t ids_before = *reinterpret_cast<const std::uint16_t*>(base + 0x930b60);
 
     CHECK(menu::install(base));
-    CHECK(*reinterpret_cast<const std::uint16_t*>(base + 0x930b60) == ids_before + 16);
+    CHECK(*reinterpret_cast<const std::uint16_t*>(base + 0x930b60) == ids_before + 17);
     CHECK(find_text(base, "nier_fsr") != nullptr);
     CHECK(find_text(base, "nier_fsr4") != nullptr);
     CHECK(find_text(base, "nier_sharpness") != nullptr);
@@ -227,6 +232,7 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(find_text(base, "nier_fg_fast") != nullptr);
     CHECK(find_text(base, "nier_lean") != nullptr);
     CHECK(find_text(base, "nier_loading") != nullptr);
+    CHECK(find_text(base, "nier_once") != nullptr);
     CHECK(find_text(base, "nier_bench") != nullptr);
     CHECK(!menu::frame_generation_enabled());
     CHECK(find_text(base, "fxaa") != nullptr);
@@ -247,7 +253,7 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(added.find("name.fr = \"FSR 4\"") != std::string::npos);
     CHECK(added.find("[nier_sharpness.labels]\nall = [\"0%\"") != std::string::npos);
 
-    // La page contient les 4 lignes de NAMS, les 16 nôtres et son échelle de rendu.
+    // La page contient les 4 lignes de NAMS, les 17 nôtres et son échelle de rendu.
     struct Item {
         const std::uint8_t* row;
         const void* const* vtable;
@@ -258,14 +264,14 @@ int wmain(int argc, wchar_t** argv) {
         std::size_t count;
     } list{};
     (*reinterpret_cast<void* (**)(RowList*)>(base + 0x808590))(&list);
-    CHECK(list.count == 21);
+    CHECK(list.count == 22);
     CHECK(list.items[0].row == base + 0x804be8);
-    CHECK(list.items[20].row == base + 0x8048d0);
+    CHECK(list.items[21].row == base + 0x8048d0);
     // La ligne Benchmark est un bouton, jamais enregistré.
     static int opened = 0;
     menu::set_benchmark_action([] { ++opened; });
-    const std::uint8_t* bench = list.items[18].row;
-    const auto set = reinterpret_cast<void (*)(const void*, std::uint32_t)>(list.items[18].vtable[7]);
+    const std::uint8_t* bench = list.items[19].row;
+    const auto set = reinterpret_cast<void (*)(const void*, std::uint32_t)>(list.items[19].vtable[7]);
     const auto read = *reinterpret_cast<std::uint32_t (* const*)(const void*)>(bench + 0x20);
     CHECK(*reinterpret_cast<const std::uint64_t*>(bench + 8) == 2);
     CHECK(read(nullptr) == 0);
@@ -304,6 +310,11 @@ int wmain(int argc, wchar_t** argv) {
     reinterpret_cast<void (*)(const void*, std::uint32_t)>(list.items[17].vtable[7])(list.items[17].row, 1);
     menu::refresh();
     CHECK(!menu::smooth_loading_enabled() && !menu::lean_meshes_enabled() && written("\"smooth_loading\": false"));
+    const bool once_before = menu::shadow_once_enabled();
+    Sleep(20);
+    reinterpret_cast<void (*)(const void*, std::uint32_t)>(list.items[18].vtable[7])(list.items[18].row, 0);
+    menu::refresh();
+    CHECK(!once_before && menu::shadow_once_enabled() && !menu::smooth_loading_enabled() && written("\"shadow_once\": true"));
     DeleteFileA("menu_store.json");
     // La ligne de netteté est une liste de 5 choix, à 50 % par défaut.
     const std::uint8_t* sharp = list.items[6].row;

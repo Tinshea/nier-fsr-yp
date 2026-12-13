@@ -53,7 +53,7 @@ struct Run {
     double ram_gb = -1, vram_total_mb = -1, render_scale = -1;
     std::string upscaler, mode;
     bool fsr = false, frame_generation = false, reactive_mask = false, object_velocity = false;
-    bool fast_frame_generation = false, lean_meshes = false, smooth_loading = false;
+    bool fast_frame_generation = false, lean_meshes = false, smooth_loading = false, shadow_once = false;
     int sharpness = 0;
     std::vector<Segment> segments;
     std::string aborted_code, aborted_message;

@@ -152,17 +152,18 @@ void STDMETHODCALLTYPE uav_hook(ID3D12Device* self, ID3D12Resource* resource, ID
 }
 
 // 1 : oui, 0 : non, -1 : rien de demandé.
+constexpr int kNothing = -1, kOff = 0, kOn = 1, kMenu = 2;
 int read_command() {
     static const std::wstring path = diag::directory() + L"nier_fsr_bench\\shadowonce.txt";
     static unsigned frames = 0;
-    if (++frames % 30 != 0 || !diag::file_watch::exists(path)) return -1;
+    if (++frames % 30 != 0 || !diag::file_watch::exists(path)) return kNothing;
     std::string word;
     {
         std::ifstream file(path);
         file >> word;
     }
-    if (!DeleteFileW(path.c_str())) return -1;  // déjà prise : la surveillance répond avec un peu de retard
-    return word == "on" ? 1 : word == "off" ? 0 : -1;
+    if (!DeleteFileW(path.c_str())) return kNothing;  // déjà prise : la surveillance répond avec un peu de retard
+    return word == "on" ? kOn : word == "off" ? kOff : word == "menu" ? kMenu : kNothing;
 }
 
 }  // namespace
@@ -372,13 +373,13 @@ ID3D12PipelineState* choose(ID3D12GraphicsCommandList* list, ID3D12PipelineState
     return known.alone;
 }
 
-void on_present(const bool* measured) {
-    static bool asked = false;
-    if (const int order = read_command(); order >= 0) {
-        asked = order != 0;
-        diag::log("ombres écrites une fois : demande « %s »", asked ? "on" : "off");
+void on_present(bool setting, const bool* measured) {
+    static int order = kMenu;
+    if (const int asked = read_command(); asked != kNothing) {
+        order = asked;
+        diag::log("ombres écrites une fois : demande « %s »", order == kOn ? "on" : order == kOff ? "off" : "menu");
     }
-    const bool wanted = (measured ? *measured : asked) && !g_failed.load();
+    const bool wanted = (measured ? *measured : order == kOn || (order == kMenu && setting)) && !g_failed.load();
     g_wanted = wanted;
     const std::lock_guard lock(g_mutex);
     ++g_since;

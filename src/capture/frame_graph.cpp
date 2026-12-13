@@ -1877,7 +1877,7 @@ void on_present(IDXGISwapChain* chain) {
     shadow_trim::on_present(g_queue, menu::shadow_trim_enabled(), pass_cost::running() ? &trimming : nullptr,
                             menu::lean_meshes_enabled());
     hidden_skip::on_present(pass_cost::running() ? &trims.hidden : nullptr, g_queue);
-    shadow_once::on_present(pass_cost::running() ? &trims.once : nullptr);
+    shadow_once::on_present(menu::shadow_once_enabled(), pass_cost::running() ? &trims.once : nullptr);
     update_list_hooks();
     update_variants();
     camera::end_frame();

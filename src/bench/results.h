@@ -57,6 +57,7 @@ struct Settings {
     bool fast_frame_generation = false;  // only acts with FSR off
     bool lean_meshes = false;
     bool smooth_loading = false;
+    bool shadow_once = false;
     bool reactive_mask = false;
     bool object_velocity = false;
     double render_scale = -1;   // lodmod.toml; < 0: unknown

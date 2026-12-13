@@ -821,6 +821,7 @@ Known `nier_fsr.json` keys **[VERIFIED]**:
 | `fast_frame_generation` | `true`, `false` (acts with FSR off only) |
 | `lean_meshes` | `true`, `false` |
 | `smooth_loading` | `true`, `false` |
+| `shadow_once` | `true`, `false` (acts with FSR or frame generation on) |
 
 Plus the new benchmark keys (§ 8.1). An unknown key stops with `E_CONFIG_KEY`.
 
