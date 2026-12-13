@@ -31,8 +31,9 @@ Setting to use: FSR off, frame generation on, 2560x1440. Always compare with the
 12. **Empty controller slots asked once a second.** Not written. Small (1 % at best at the park and with Eve).
 13. **Shadows written once.** Done: `b4_s77`, +2.9 % over the show, never cut. Left: transparent surfaces looked at in play, and the log of
     real sessions read for "ouverte à une lecture de plus" and "COUPÉ".
-14. **Our hooks' processor cost.** Done (`b4_s79`): a quarter less in game, +1.2 % in the park, nothing sure elsewhere. Next: find which
-    thread the others wait for in the park and with Eve.
+14. **Our hooks' processor cost.** Done (`b4_s79`): a quarter less in game, +1.2 % in the park, nothing sure elsewhere. The limit
+    is elsewhere (`b4_s80`): main thread, then scene thread. Leads, simplest first: empty controller slots asked once a second, NAMS's
+    resource table, NAMS's command queue (count the calls in game first), the file NAMS opens.
 
 ## Open questions
 
