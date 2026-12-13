@@ -20,6 +20,7 @@
 #include "fsr/compute_region.h"
 #include "fsr/control.h"
 #include "fsr/framegen.h"
+#include "fsr/hidden_skip.h"
 #include "fsr/jitter.h"
 #include "fsr/list_hooks.h"
 #include "fsr/blur_force.h"
@@ -379,6 +380,7 @@ HRESULT STDMETHODCALLTYPE reset_hook(ID3D12GraphicsCommandList* self, ID3D12Comm
         hidden_census::on_list_reset(self);
     }
     shadow_trim::on_list_reset(self);
+    hidden_skip::on_list_reset(self);
     cost.stop();
     return ORIGINAL(ResetFn, slot::kListReset)(self, allocator, state);
 }
@@ -471,6 +473,9 @@ void STDMETHODCALLTYPE draw_indexed_hook(ID3D12GraphicsCommandList* self, UINT a
         note_shader(self);
         note_inventory(self, false);
     }
+    if (!counted && hidden_skip::active()) {
+        hidden_skip::before_draw(self, list_state::current_pipeline(self), a, b, c, d);
+    }
     cost.stop();
     if (counted) {
         hidden_census::before_draw(self, list_state::current_pipeline(self), true, a, b, c, d);
@@ -493,6 +498,7 @@ void STDMETHODCALLTYPE draw_indexed_hook(ID3D12GraphicsCommandList* self, UINT a
         hidden_census::after_draw(self);
     }
     shadow_trim::after_draw(self);
+    hidden_skip::after_draw(self);
 }
 
 // Le moteur peut brancher la caméra avant les cibles de la pré-passe et ne pas la rebrancher ensuite (liste reprise,
@@ -828,6 +834,12 @@ void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT co
                                         : scene ? hidden_census::Pass::Scene
                                                 : hidden_census::Pass::None);
     }
+    if (hidden_skip::active()) {
+        hidden_skip::on_targets(self, prepass ? hidden_skip::Pass::Prepass
+                                      : scene ? hidden_skip::Pass::Scene
+                                              : hidden_skip::Pass::None,
+                                depth ? view_resource(*depth) : nullptr);
+    }
     if (prepass) {
         t_prepass_list = self;
     } else if (t_prepass_list == self) {
@@ -972,6 +984,9 @@ void STDMETHODCALLTYPE clear_depth_hook(ID3D12GraphicsCommandList* self, D3D12_C
     if (recording()) {
         add_line(self, text("    efface profondeur %s à %.3f", view_name(view).c_str(), depth));
     }
+    if (hidden_skip::active()) {
+        hidden_skip::on_depth_clear(view_resource(view));
+    }
     D3D12_RECT kept[3];
     if (const unsigned spared = shadow_cache::clear_rects(
             static_cast<ID3D12Resource*>(const_cast<void*>(view_resource(view))), count, kept)) {
@@ -1068,6 +1083,14 @@ void STDMETHODCALLTYPE compute_cbv_hook(ID3D12GraphicsCommandList* self, UINT ro
 // Relevé et tri des ombres seulement : sommets, indices et sorte de triangles branchés.
 using TopologyFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, D3D12_PRIMITIVE_TOPOLOGY);
 
+using PredicationFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, ID3D12Resource*, UINT64, D3D12_PREDICATION_OP);
+
+void STDMETHODCALLTYPE predication_hook(ID3D12GraphicsCommandList* self, ID3D12Resource* buffer, UINT64 offset,
+                                        D3D12_PREDICATION_OP operation) {
+    hidden_skip::on_predication(self, buffer);
+    ORIGINAL(PredicationFn, slot::kListSetPredication)(self, buffer, offset, operation);
+}
+
 void STDMETHODCALLTYPE topology_hook(ID3D12GraphicsCommandList* self, D3D12_PRIMITIVE_TOPOLOGY topology) {
     diag::hook_cost::Scope cost;
     shadow_trim::on_topology(self, topology);
@@ -1091,6 +1114,9 @@ void STDMETHODCALLTYPE index_buffer_hook(ID3D12GraphicsCommandList* self, const 
         hidden_census::on_index_buffer(self, view);
     }
     shadow_trim::on_index_buffer(self, view);
+    if (hidden_skip::active()) {
+        hidden_skip::on_index_buffer(self, view);
+    }
     cost.stop();
     ORIGINAL(IndexBufferFn, slot::kListIASetIndexBuffer)(self, view);
 }
@@ -1119,6 +1145,7 @@ void patch_list(void* list) {
     patch(slot::kListClearDepthStencilView, &clear_depth_hook);
     patch(slot::kListClearRenderTargetView, &clear_target_hook);
     patch(slot::kListBeginEvent, &begin_event_hook);
+    patch(slot::kListSetPredication, &predication_hook);
     if (shadow_census::enabled() || shadow_trim::ready()) {
         patch(slot::kListIASetVertexBuffers, &vertex_buffers_hook);
         patch(slot::kListIASetIndexBuffer, &index_buffer_hook);
@@ -1519,6 +1546,7 @@ HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_G
     if (SUCCEEDED(result) && desc && pipeline && *pipeline) {
         pass_cost::on_pipeline(*pipeline, print_of(desc->PS.pShaderBytecode ? desc->PS : desc->VS));
         hidden_census::on_pipeline(*pipeline, *desc, print_of(desc->VS), print_of(desc->PS));
+        hidden_skip::on_pipeline(*pipeline, *desc, desc->PS.pShaderBytecode ? print_of(desc->PS) : 0);
         if (shadow_census::enabled()) {
             shadow_census::on_pipeline(*pipeline, *desc, print_of(desc->VS));
         }
@@ -1677,6 +1705,7 @@ void on_device(ID3D12Device* device) {
     shadow_census::on_device(device);
     hidden_census::on_device(device);
     shadow_trim::on_device(device, menu::shadow_trim_enabled());
+    hidden_skip::on_device(device);
     inventory::install(device, &tracked_name);
     pass_swap::on_device(device);  // après l'inventaire, qui garde sa propre interception des vues s'il est actif
     // Sans effet si l'inventaire a déjà pris la case : son accroche prévient compute_region elle aussi.
@@ -1769,6 +1798,12 @@ void update_list_hooks() {
                       "rapide %u fois, matrices non remplacées %u fois",
                       shadows.skipped_frames, shadows.skipped_draws, shadows.moving_frames, shadows.failed);
         }
+        if (const hidden_skip::Counts hidden = hidden_skip::take(); hidden.asked || hidden.unknown) {
+            diag::log("saut des objets cachés sur 1500 images, par image : %.0f questions, %.0f dessins de la scène sous "
+                      "condition, %.0f sans réponse, %.0f objets en double",
+                      static_cast<double>(hidden.asked) / 1500.0, static_cast<double>(hidden.conditional) / 1500.0,
+                      static_cast<double>(hidden.unknown) / 1500.0, static_cast<double>(hidden.twins) / 1500.0);
+        }
         if (shadow_trim::ready()) {
             const shadow_trim::Counts trim = shadow_trim::take();
             diag::log("tri des ombres sur 1500 images, par image : %.0f dessins testés, %.0f sautés (%.2f M indices) ; "
@@ -1804,6 +1839,7 @@ void on_present(IDXGISwapChain* chain) {
     const pass_cost::Trims trims = pass_cost::trims();
     const shadow_trim::Measured trimming{trims.shadows, trims.view, trims.lean, trims.any_view, trims.any_lean};
     shadow_trim::on_present(g_queue, menu::shadow_trim_enabled(), pass_cost::running() ? &trimming : nullptr);
+    hidden_skip::on_present(pass_cost::running() ? &trims.hidden : nullptr);
     update_list_hooks();
     update_variants();
     camera::end_frame();

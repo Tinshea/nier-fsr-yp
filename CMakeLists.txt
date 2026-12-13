@@ -34,6 +34,7 @@ add_library(nier_fsr SHARED
     src/fsr/region.cpp
     src/fsr/compute_region.cpp
     src/fsr/shadow_trim.cpp
+    src/fsr/hidden_skip.cpp
     src/fsr/shadow_cache.cpp
     src/fsr/list_state.cpp
     src/fsr/list_hooks.cpp
@@ -186,6 +187,14 @@ add_test(NAME shadow_trim COMMAND shadow_trim_test)
 add_test(NAME shadow_trim_unseen COMMAND shadow_trim_test unseen)
 set_tests_properties(shadow_trim_unseen PROPERTIES RESOURCE_LOCK log)
 set_tests_properties(shadow_trim PROPERTIES RESOURCE_LOCK log)
+
+# Saut des objets cachés : vrais dessins sur la carte logicielle, même image, sommets comptés.
+add_executable(hidden_skip_test tests/hidden_skip_test.cpp src/fsr/hidden_skip.cpp src/capture/constants.cpp
+               src/fsr/list_state.cpp src/diag/log.cpp src/diag/file_watch.cpp)
+target_include_directories(hidden_skip_test PRIVATE src)
+target_link_libraries(hidden_skip_test PRIVATE d3d12 dxgi d3dcompiler)
+add_test(NAME hidden_skip COMMAND hidden_skip_test)
+set_tests_properties(hidden_skip PROPERTIES RESOURCE_LOCK log)
 
 # Modèles allégés : mêmes triangles, moins de sommets.
 add_executable(mesh_weld_test tests/mesh_weld_test.cpp)

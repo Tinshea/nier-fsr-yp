@@ -59,6 +59,7 @@ constexpr unsigned kListIASetVertexBuffers = 44;
 constexpr unsigned kListOMSetRenderTargets = 46;
 constexpr unsigned kListClearDepthStencilView = 47;
 constexpr unsigned kListClearRenderTargetView = 48;
+constexpr unsigned kListSetPredication = 55;
 constexpr unsigned kListBeginEvent = 57;
 constexpr unsigned kListExecuteIndirect = 59;
 

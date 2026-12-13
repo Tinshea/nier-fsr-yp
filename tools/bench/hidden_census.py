@@ -18,6 +18,8 @@ from dataclasses import dataclass
 GROUPS = ("off screen", "hidden", "covered", "seen")
 PASSES = ("pre-pass", "scene, opaque", "scene, blended")
 UNKNOWN = "0" * 16
+PLAIN_PREPASS = "9197666cbe537b48"  # pre-pass pixel shader that discards nothing
+SKIP_LEAST = 3000  # indices, as in src/fsr/hidden_skip.cpp
 
 
 @dataclass
@@ -86,6 +88,27 @@ def sort_frame(draws: list[Draw]) -> tuple[dict, int]:
     return out, alone
 
 
+def skippable(draws: list[Draw]) -> tuple[int, int, int]:
+    """What src/fsr/hidden_skip would leave out of the opaque scene: (draws, vertices, draws that were in fact seen).
+
+    The last one must be 0. An object drawn twice in the pre-pass gets no answer.
+    """
+    answers = {}
+    for d in draws:
+        if d.stage == PASSES[0] and d.readable:
+            answers[d.key] = None if d.key in answers else d
+    count = vertices = wrong = 0
+    for d in draws:
+        answer = answers.get(d.key)
+        if d.stage != PASSES[1] or d.indices < SKIP_LEAST or answer is None:
+            continue
+        if answer.visible == 0 and answer.pixel == PLAIN_PREPASS:
+            count += 1
+            vertices += d.vertices
+            wrong += d.visible > 0
+    return count, vertices, wrong
+
+
 def report(name: str, frames: list[list[Draw]], each: bool = False) -> dict:
     """(pass, group) -> (share of draws, share of vertices), over all frames."""
     print(f"== {name}: {len(frames)} frames")
@@ -118,6 +141,12 @@ def report(name: str, frames: list[list[Draw]], each: bool = False) -> dict:
             shares[(stage, g)] = (len(draws) / len(everything), sum(d.vertices for d in draws) / vertices)
             print(f"      {g:10}  {100 * shares[(stage, g)][0]:5.1f} % of draws  {100 * shares[(stage, g)][1]:5.1f} % of "
                   f"vertices  {sum(d.pixels for d in draws) / len(frames) / 1e6:6.2f} M pixels shaded")
+    skips = [skippable(frame) for frame in frames]
+    count, vertices, wrong = (sum(s[i] for s in skips) for i in range(3))
+    opaque = sum(d.vertices for g in GROUPS for d in total[(PASSES[1], g)])
+    if count:
+        print(f"   hidden_skip would skip {count / len(frames):.0f} scene draws a frame, {100 * vertices / opaque:.1f} % of "
+              f"the opaque vertices; {wrong} of {count} were in fact seen (must be 0)")
     if alone:
         print(f"   {alone / len(frames):.0f} seen pre-pass draws a frame without their object in the scene (counted as seen)")
     return shares

@@ -19,12 +19,6 @@ namespace {
 using Point = std::array<float, 3>;
 using Triangle = std::array<Point, 3>;
 
-// Un triangle commence par n'importe lequel de ses coins : le plus petit d'abord, sens gardé.
-Triangle turned(Triangle t) {
-    std::rotate(t.begin(), std::min_element(t.begin(), t.end()), t.end());
-    return t;
-}
-
 struct Vertex {
     Point position;
     float other[4];  // normale, texture : ce qui sépare deux sommets de même position
@@ -77,7 +71,7 @@ int main() {
         CHECK(lean.positions.size() == static_cast<size_t>((side + 1) * (side + 1)));
         std::vector<Triangle> wanted, got;
         for (const auto& t : source) {
-            if (t[0] != t[1]) wanted.push_back(turned(t));
+            if (t[0] != t[1]) wanted.push_back(t);
         }
         for (size_t i = 0; i < lean.indices.size(); i += 3) {
             Triangle t;
@@ -85,7 +79,7 @@ int main() {
                 CHECK(lean.indices[i + k] < lean.positions.size());
                 t[k] = lean.positions[lean.indices[i + k]];
             }
-            got.push_back(turned(t));
+            got.push_back(t);  // même premier coin : la scène exige une profondeur égale à celle de la pré-passe
         }
         std::sort(wanted.begin(), wanted.end());
         std::sort(got.begin(), got.end());

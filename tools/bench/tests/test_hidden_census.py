@@ -44,6 +44,16 @@ class HiddenCensus(unittest.TestCase):
         self.assertEqual(shares[("scene, opaque", "off screen")], (0.25, 0.7))
         self.assertEqual(shares[("pre-pass", "covered")], (0.2, 0.2))
 
+    def test_skippable(self):
+        def draw(kind, world, visible, pixel=hc.PLAIN_PREPASS):
+            return (f"{kind} {1:016x} {pixel} 4 1 0 3000 1 {3:016x} {world:016x} {visible} 100 50 {visible}")
+        other = "0" * 15 + "2"
+        text = "\n".join(["frame 0 left_out 0 time 20:01:02",
+                          draw("p", 1, 9), draw("p", 2, 0), draw("p", 3, 0), draw("p", 3, 0), draw("p", 4, 0, other),
+                          draw("p", 5, 0), draw("s", 1, 0), draw("s", 2, 0), draw("s", 3, 0), draw("s", 4, 0),
+                          draw("s", 5, 7), draw("s", 6, 0), "end"]) + "\n"
+        self.assertEqual(hc.skippable(hc.parse(text)[0]), (2, 200, 1))  # 2, and 5 which was seen: an error to report
+
     def test_an_unfinished_frame_is_ignored(self):
         self.assertEqual(len(hc.parse(FRAME + FRAME[:-4])), 1)
 

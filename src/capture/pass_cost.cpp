@@ -29,7 +29,7 @@ std::unordered_map<const void*, uint64_t> g_prints;
 std::unordered_set<const void*> g_skipped;
 // Vrai pendant toute la mesure, fenêtres témoins comprises : la recherche coûte alors pareil partout.
 std::atomic<bool> g_running{false};
-std::atomic<bool> g_trimming{false}, g_trimming_view{false}, g_lean{false};  // demandés par l'élément en cours
+std::atomic<bool> g_trimming{false}, g_trimming_view{false}, g_lean{false}, g_hidden{false};  // demandés par l'élément en cours
 std::atomic<bool> g_any_view{false}, g_any_lean{false};                      // par un élément de la mesure
 
 // Condition sur les dessins des ombres ; cascades = 0 : aucun dessin visé.
@@ -60,7 +60,7 @@ thread_local std::unordered_map<const void*, List> t_lists;
 struct Item {
     std::string name;
     Filter filter;
-    bool trim = false, view = false, lean = false;
+    bool trim = false, view = false, lean = false, hidden = false;
     std::vector<std::string> prefixes;
     std::vector<pass_swap::Order> swaps;
     std::vector<double> costs;  // ms, un par tour
@@ -113,6 +113,7 @@ void choose(const Item* item) {
     g_trimming = item && item->trim;
     g_trimming_view = item && item->view;
     g_lean = item && item->lean;
+    g_hidden = item && item->hidden;
     if (!item) return;
     for (const auto& [pipeline, print] : g_prints) {
         std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(print));
@@ -151,6 +152,10 @@ std::unique_ptr<Run> read_request() {
             }
             if (word == "@view") {
                 item.view = true;
+                continue;
+            }
+            if (word == "@hidden") {
+                item.hidden = true;
                 continue;
             }
             if (word == "@lean") {
@@ -232,7 +237,7 @@ bool skip(const void* pipeline) {
 }
 
 bool running() { return g_running.load(std::memory_order_relaxed); }
-Trims trims() { return {g_trimming, g_trimming_view, g_lean, g_any_view, g_any_lean}; }
+Trims trims() { return {g_trimming, g_trimming_view, g_lean, g_hidden, g_any_view, g_any_lean}; }
 
 void on_targets(const void* list, ID3D12Resource* color, ID3D12Resource* depth) {
     List& state = t_lists[list];
