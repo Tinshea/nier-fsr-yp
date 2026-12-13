@@ -9,7 +9,9 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <memory>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -25,6 +27,9 @@ constexpr size_t kThreads = 512;       // one slot for each thread seen, never r
 constexpr size_t kBusy = 2;            // looked at besides the Present thread
 constexpr size_t kChain = 24;
 constexpr size_t kStackBytes = 32 * 1024;
+constexpr size_t kStackPadding = 1024 * 1024;  // zeros after the copy: a step may read past a stack cut short
+constexpr size_t kLanes = 4;           // lanes: chains kept besides the Present thread
+constexpr size_t kLaneLooks = 150000;  // lanes: a segment longer than that is cut
 
 std::atomic<LONGLONG> g_last_present{0};
 std::atomic<DWORD> g_present_thread{0};
@@ -53,7 +58,17 @@ struct Module {
     char name[48] = {};
 };
 
-alignas(16) unsigned char g_stack[kStackBytes];
+struct LaneLook {
+    LONGLONG time = 0, present = 0;
+    size_t first = 0, count = 0;  // in lane_threads_
+};
+struct LaneThread {
+    unsigned slot = 0;
+    float ms = 0;
+    int chain = -1;  // -1: not looked at
+};
+
+alignas(16) unsigned char g_stack[kStackBytes + kStackPadding];
 
 // Copies the top of a (suspended) thread's stack. Never under __try: NAMS takes a caught fault for a crash and ends the game.
 size_t copy_stack(uintptr_t rsp) {
@@ -66,11 +81,30 @@ size_t copy_stack(uintptr_t rsp) {
     return ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(rsp), g_stack, size, &copied) ? copied : 0;
 }
 
-// One step up the call chain, on the copy. No C++ objects here either.
-bool step(CONTEXT& context, uintptr_t copy_end) {
+// A function that keeps its frame in a register is unwound from that register: it must point into the copy, or the unwinding
+// reads anywhere.
+bool frame_inside(const CONTEXT& context, DWORD64 base, DWORD unwind, uintptr_t copy, uintptr_t copy_end) {
+    for (int level = 0; level < 8; ++level) {
+        if (unwind & 1) return false;
+        const auto* info = reinterpret_cast<const unsigned char*>(base + unwind);
+        if (const unsigned reg = info[3] & 15) {
+            const DWORD64 value = (&context.Rax)[reg];
+            if (value < copy || value >= copy_end) return false;
+        }
+        if (!(info[0] >> 3 & UNW_FLAG_CHAININFO)) return true;
+        const size_t codes = (info[2] + 1u) & ~1u;
+        unwind = reinterpret_cast<const RUNTIME_FUNCTION*>(info + 4 + codes * 2)->UnwindData;
+    }
+    return false;
+}
+
+// One step up the call chain, on the copy. No C++ objects here either. The __try is a last resort: NAMS would still end the
+// game (see copy_stack), so nothing doubtful is read.
+bool step(CONTEXT& context, uintptr_t copy, uintptr_t copy_end) {
     __try {
         DWORD64 base = 0;
         if (PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(context.Rip, &base, nullptr)) {
+            if (!frame_inside(context, base, function->UnwindData, copy, copy_end)) return false;
             void* data = nullptr;
             DWORD64 frame = 0;
             RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, context.Rip, function, &context, &data, &frame, nullptr);
@@ -87,7 +121,7 @@ bool step(CONTEXT& context, uintptr_t copy_end) {
 
 class Sampler {
 public:
-    explicit Sampler(std::wstring path) : path_(std::move(path)) {}
+    Sampler(std::wstring path, bool lanes) : path_(std::move(path)), lanes_(lanes) {}
 
     void run() {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
@@ -107,7 +141,11 @@ public:
                 WaitForSingleObject(timer, 100) != WAIT_OBJECT_0) {
                 Sleep(1);
             }
-            tick();
+            if (lanes_) {
+                lane_tick();
+            } else {
+                tick();
+            }
         }
     }
 
@@ -145,6 +183,122 @@ private:
             last_refresh_ = t;
         }
         if (ms(last_hitch_, t) >= 500) flush();  // hitches come in groups: no file access in between
+    }
+
+    void lane_tick() {
+        if (!g_measuring.load()) {
+            if (ready_) lane_report();
+            ready_ = false;
+            return;
+        }
+        if (!ready_) {
+            load_modules();
+            refresh_threads();
+            last_refresh_ = now();
+            lane_looks_.clear();
+            lane_threads_.clear();
+            chains_.clear();
+            worked_.assign(kThreads, 0.0);
+            for (Slot& s : slots_) {
+                if (s.handle) QueryThreadCycleTime(s.handle, &s.cycles);
+            }
+            GetLocalTime(&lane_start_);
+            ready_ = true;
+            return;
+        }
+        if (lane_looks_.size() >= kLaneLooks) return;
+        LaneLook out;
+        out.time = now();
+        out.present = g_last_present.load();
+        out.first = lane_threads_.size();
+        const DWORD present = g_present_thread.load();
+        size_t present_slot = kThreads;
+        for (size_t i = 0; i < slots_.size(); ++i) {
+            Slot& s = slots_[i];
+            ULONG64 cycles = 0;
+            if (!s.handle || !QueryThreadCycleTime(s.handle, &cycles)) continue;
+            const double ms = static_cast<double>(cycles - s.cycles) / cycles_per_ms_;
+            s.cycles = cycles;
+            worked_[i] += ms;
+            if (s.id == present) present_slot = i;
+            if (ms > 0.01) lane_threads_.push_back({static_cast<unsigned>(i), static_cast<float>(ms), -1});
+        }
+        // The Present thread, then those that worked most since the segment began.
+        std::array<size_t, kLanes + 1> chosen;
+        chosen.fill(kThreads);
+        chosen[0] = present_slot;
+        for (size_t i = 0; i < slots_.size(); ++i) {
+            if (i == present_slot || !slots_[i].handle) continue;
+            size_t candidate = i;
+            for (size_t k = 1; k <= kLanes && candidate != kThreads; ++k) {
+                if (chosen[k] == kThreads || worked_[candidate] > worked_[chosen[k]]) std::swap(candidate, chosen[k]);
+            }
+        }
+        for (const size_t slot : chosen) {
+            if (slot == kThreads) continue;
+            Chain chain;
+            chain_of(slot, chain);
+            if (chain.slot == kThreads) continue;
+            const int number = chains_.try_emplace(chain.at, static_cast<int>(chains_.size())).first->second;
+            const auto known = std::find_if(lane_threads_.begin() + static_cast<ptrdiff_t>(out.first), lane_threads_.end(),
+                                            [&](const LaneThread& t) { return t.slot == slot; });
+            if (known != lane_threads_.end()) {
+                known->chain = number;
+            } else {
+                lane_threads_.push_back({static_cast<unsigned>(slot), 0.0f, number});
+            }
+        }
+        out.count = lane_threads_.size() - out.first;
+        lane_looks_.push_back(out);
+        if (ms(last_refresh_, now()) >= kRefreshMs) {
+            refresh_threads();
+            last_refresh_ = now();
+        }
+    }
+
+    // "segment", its threads (processor time, name), its chains, then one line per look: microseconds since the segment
+    // began, since the last Present returned, then slot:microseconds of work[:chain].
+    void lane_report() {
+        char line[256];
+        std::snprintf(line, sizeof(line), "segment %02u:%02u:%02u.%03u looks %zu\n", lane_start_.wHour, lane_start_.wMinute,
+                      lane_start_.wSecond, lane_start_.wMilliseconds, lane_looks_.size());
+        text_ += line;
+        using Describe = HRESULT(WINAPI*)(HANDLE, PWSTR*);
+        static const auto describe =
+            reinterpret_cast<Describe>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetThreadDescription"));
+        for (size_t i = 0; i < slots_.size(); ++i) {
+            if (worked_[i] < 1) continue;
+            char name[96] = {};
+            PWSTR wide = nullptr;
+            if (describe && slots_[i].handle && SUCCEEDED(describe(slots_[i].handle, &wide)) && wide) {
+                WideCharToMultiByte(CP_UTF8, 0, wide, -1, name, sizeof(name) - 1, nullptr, nullptr);
+                LocalFree(wide);
+            }
+            std::snprintf(line, sizeof(line), "T %zu %lu %.1f %s%s\n", i, static_cast<unsigned long>(slots_[i].id), worked_[i],
+                          slots_[i].id == g_present_thread.load() ? "(present) " : "", name);
+            text_ += line;
+        }
+        for (const auto& [at, number] : chains_) {
+            text_ += "C " + std::to_string(number);
+            for (const uintptr_t address : at) {
+                if (address == 0) break;
+                text_ += ' ';
+                text_ += where(address);
+            }
+            text_ += '\n';
+        }
+        const LONGLONG origin = lane_looks_.empty() ? 0 : lane_looks_.front().time;
+        for (const LaneLook& l : lane_looks_) {
+            std::snprintf(line, sizeof(line), "L %.0f %.0f", ms(origin, l.time) * 1000, ms(l.present, l.time) * 1000);
+            text_ += line;
+            for (size_t k = l.first; k < l.first + l.count; ++k) {
+                const LaneThread& t = lane_threads_[k];
+                std::snprintf(line, sizeof(line), t.chain < 0 ? " %u:%.0f" : " %u:%.0f:%d", t.slot, t.ms * 1000, t.chain);
+                text_ += line;
+            }
+            text_ += '\n';
+        }
+        flush();
     }
 
     void look() {
@@ -207,7 +361,7 @@ private:
         move();
         for (size_t i = 0; i < kChain && context.Rip != 0; ++i) {
             out.at[i] = context.Rip;
-            if (context.Rsp < copy || context.Rsp + 8 > copy + size || !step(context, copy + size)) break;
+            if (context.Rsp < copy || context.Rsp + 8 > copy + size || !step(context, copy, copy + size)) break;
             move();
         }
     }
@@ -358,6 +512,12 @@ private:
     }
 
     std::wstring path_;
+    const bool lanes_;
+    std::vector<LaneLook> lane_looks_;
+    std::vector<LaneThread> lane_threads_;
+    std::map<std::array<uintptr_t, kChain>, int> chains_;
+    std::vector<double> worked_;  // by slot, since the segment began
+    SYSTEMTIME lane_start_{};
     double qpc_per_ms_ = 1, cycles_per_ms_ = 1;
     std::vector<Slot> slots_;
     std::vector<Module> modules_;
@@ -370,10 +530,10 @@ private:
 
 }  // namespace
 
-void start(const std::wstring& path) {
+void start(const std::wstring& path, bool lanes) {
     if (g_started.exchange(true)) return;
     // Never destroyed: the thread uses it until the program ends.
-    auto* const sampler = new Sampler(path);
+    auto* const sampler = new Sampler(path, lanes);
     std::thread([sampler] { sampler->run(); }).detach();
 }
 

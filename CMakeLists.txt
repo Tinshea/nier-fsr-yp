@@ -251,6 +251,7 @@ add_executable(hitch_sampler_test tests/hitch_sampler_test.cpp src/bench/hitch_s
 target_include_directories(hitch_sampler_test PRIVATE src)
 target_link_libraries(hitch_sampler_test PRIVATE winmm)
 add_test(NAME hitch_sampler COMMAND hitch_sampler_test)
+add_test(NAME hitch_sampler_lanes COMMAND hitch_sampler_test lanes)
 
 # Modèles allégés : mêmes triangles, moins de sommets.
 add_executable(mesh_weld_test tests/mesh_weld_test.cpp)

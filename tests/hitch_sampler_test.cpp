@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <map>
+#include <sstream>
 #include <string>
 #include <thread>
 
@@ -28,8 +30,10 @@ double ms_now() {
     return static_cast<double>(t.QuadPart) * 1000.0 / static_cast<double>(f.QuadPart);
 }
 
+double g_work_ms = 30;
+
 __declspec(noinline) void heavy_work() {
-    for (const double end = ms_now() + 30; ms_now() < end;) {
+    for (const double end = ms_now() + g_work_ms; ms_now() < end;) {
         for (unsigned i = 0; i < 2000; ++i) g_sink = g_sink + i;
     }
 }
@@ -53,9 +57,76 @@ bool names(const std::string& line, void (*function)()) {
     return false;
 }
 
+// NAMS ends the game at the first access violation, even a caught one: the sampler must cause none.
+unsigned g_violations = 0;
+LONG CALLBACK count_violations(EXCEPTION_POINTERS* e) {
+    if (e->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) ++g_violations;
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+// Lanes: frames where the Present thread waits 8 ms for the worker, then works 4 ms itself.
+int lanes(const std::wstring& path, const wchar_t* keep) {
+    SetThreadDescription(GetCurrentThread(), L"main thread");
+    g_work_ms = 8;
+    bench::hitch_sampler::start(path, true);
+    bench::hitch_sampler::after_present(false);
+    Sleep(300);
+    for (int i = 0; i < 200; ++i) {
+        wait_for_worker();
+        for (const double end = ms_now() + 4; ms_now() < end;) g_sink = g_sink + 1;
+        bench::hitch_sampler::after_present(true);
+    }
+    bench::hitch_sampler::after_present(false);
+    Sleep(500);
+
+    std::ifstream file(path);
+    unsigned segments = 0, looks = 0, named = 0;
+    std::map<std::string, std::string> chains;
+    std::string present;
+    unsigned waiting = 0, waited_for = 0;
+    for (std::string line; std::getline(file, line);) {
+        std::istringstream words(line);
+        std::string kind, first;
+        words >> kind >> first;
+        segments += kind == "segment";
+        if (kind == "T" && line.find("(present) main thread") != std::string::npos) {
+            present = first + ":";
+            ++named;
+        }
+        if (kind == "C") chains[first] = line;
+        if (kind != "L") continue;
+        ++looks;
+        bool waits = false, works = false;
+        std::string item;
+        words >> item;  // time since Present
+        while (words >> item) {
+            const size_t last = item.rfind(':');
+            if (item.find(':') == last) continue;  // no chain
+            const std::string& chain = chains[item.substr(last + 1)];
+            if (item.rfind(present, 0) == 0) {
+                waits = names(chain, &wait_for_worker);
+            } else {
+                works = works || names(chain, &heavy_work);
+            }
+        }
+        waiting += waits;
+        waited_for += waits && works;
+    }
+    file.close();
+    std::printf("looks %u, waiting %u, of which the worker works %u, violations %u\n", looks, waiting, waited_for, g_violations);
+    CHECK(segments == 1 && named == 1 && looks >= 800);
+    CHECK(waiting * 2 >= looks && waiting * 10 <= looks * 9 && waited_for * 10 >= waiting * 9);
+    CHECK(g_violations == 0);
+    if (keep) CopyFileW(path.c_str(), keep, FALSE);
+    DeleteFileW(path.c_str());
+    std::printf("ok\n");
+    return 0;
+}
+
 }  // namespace
 
-int main() {
+int wmain(int argc, wchar_t** argv) {
+    AddVectoredExceptionHandler(1, &count_violations);
     wchar_t folder[MAX_PATH];
     CHECK(GetTempPathW(MAX_PATH, folder) != 0);
     const std::wstring path = std::wstring(folder) + L"nier_fsr_hitches_" + std::to_wstring(GetCurrentProcessId()) + L".txt";
@@ -70,6 +141,7 @@ int main() {
         }
     }).detach();
     timeBeginPeriod(1);
+    if (argc > 1 && std::wstring(argv[1]) == L"lanes") return lanes(path, argc > 2 ? argv[2] : nullptr);
     bench::hitch_sampler::start(path);
     bench::hitch_sampler::after_present(false);
     Sleep(300);
@@ -103,6 +175,7 @@ int main() {
     file.close();
     std::printf("hitches %u, normal frames %u, looks %u, waiting %u, working %u\n", hitches, normals, looks, waits, works);
     CHECK(hitches >= 1 && normals >= 1);
+    CHECK(g_violations == 0);
     CHECK(looks >= 15 && waits * 4 >= looks * 3 && works * 4 >= looks * 3);
     DeleteFileW(path.c_str());
     std::printf("ok\n");

@@ -466,6 +466,8 @@ void after_present() {
         }
         if (GetFileAttributesW((metrics::directory() + L"hitches.flag").c_str()) != INVALID_FILE_ATTRIBUTES) {
             hitch_sampler::start(metrics::directory() + L"hitches.txt");
+        } else if (GetFileAttributesW((metrics::directory() + L"lanes.flag").c_str()) != INVALID_FILE_ATTRIBUTES) {
+            hitch_sampler::start(metrics::directory() + L"lanes.txt", true);
         }
         // Research tool only: it costs frames (b4_s34: over the sea went from 0 to 52 stutters a minute with it).
         const bool freezes =
