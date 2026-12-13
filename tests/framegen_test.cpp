@@ -5,8 +5,10 @@
 
 #include <d3d12.h>
 #include <dxgi1_6.h>
+#include <share.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -56,10 +58,13 @@ int main(int argc, char** argv) {
     const D3D12_COMMAND_QUEUE_DESC queue_desc{};
     ComPtr<ID3D12CommandQueue> queue;
     CHECK(SUCCEEDED(device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(&queue))));
-    ComPtr<ID3D12CommandAllocator> allocator;
-    CHECK(SUCCEEDED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator))));
+    // Trois images en vol au plus, comme le jeu : la carte peut encore lire une image quand la suivante s'enregistre.
+    ComPtr<ID3D12CommandAllocator> allocators[3];
+    for (auto& one : allocators) {
+        CHECK(SUCCEEDED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&one))));
+    }
     ComPtr<ID3D12GraphicsCommandList> list;
-    CHECK(SUCCEEDED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr,
+    CHECK(SUCCEEDED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocators[0].Get(), nullptr,
                                               IID_PPV_ARGS(&list))));
     CHECK(SUCCEEDED(list->Close()));
     ComPtr<ID3D12Fence> fence;
@@ -92,9 +97,16 @@ int main(int argc, char** argv) {
     CHECK(make_texture(device.Get(), 640, 360, DXGI_FORMAT_R32_FLOAT, kRead, depth));
     CHECK(make_texture(device.Get(), 640, 360, DXGI_FORMAT_R16G16_FLOAT, kRead, motion));
 
+    // L'image du jeu avant son interface, copiée et convertie à chaque image comme en jeu (fsr/hudless).
+    ComPtr<ID3D12Resource> picture;
+    CHECK(make_texture(device.Get(), kWidth, kHeight, DXGI_FORMAT_R11G11B10_FLOAT, kRead, picture));
+    ULONGLONG longest = 0;  // plus longue image, en ms
+    bool wait_each = true;  // faux : jusqu'à trois images en vol
     const auto frame = [&](bool scene, bool reset) {
+        ID3D12CommandAllocator* const allocator = allocators[value % 3].Get();
+        const ULONGLONG began = GetTickCount64();
         const HRESULT reset_allocator = allocator->Reset();
-        if (FAILED(reset_allocator) || FAILED(list->Reset(allocator.Get(), nullptr))) {
+        if (FAILED(reset_allocator) || FAILED(list->Reset(allocator, nullptr))) {
             std::printf("reset 0x%08lX\n", static_cast<unsigned long>(reset_allocator));
             return false;
         }
@@ -107,6 +119,7 @@ int main(int argc, char** argv) {
             camera.right[0] = camera.up[1] = 1;
             camera.forward[2] = -1;
             framegen::prepare({list.Get(), depth.Get(), motion.Get(), 640, 360, 0.25f, -0.25f, camera, 8.0f, reset});
+            framegen::capture_hudless(list.Get(), picture.Get(), kRead);
         }
         const HRESULT closed = list->Close();
         if (FAILED(closed)) {
@@ -123,15 +136,19 @@ int main(int argc, char** argv) {
                 return false;
             }
         }
+        framegen::submit_hudless(queue.Get());
         framegen::present();
         const HRESULT presented = chain4->Present(0, 0);
         if (FAILED(presented)) {
             std::printf("Present 0x%08lX\n", static_cast<unsigned long>(presented));
             return false;
         }
-        if (FAILED(queue->Signal(fence.Get(), ++value)) || FAILED(fence->SetEventOnCompletion(value, nullptr))) {
+        ++value;
+        const UINT64 wanted = wait_each ? value : value < 3 ? 0 : value - 2;
+        if (FAILED(queue->Signal(fence.Get(), value)) || FAILED(fence->SetEventOnCompletion(wanted, nullptr))) {
             return false;
         }
+        longest = (std::max)(longest, GetTickCount64() - began);
         const HRESULT removed = device->GetDeviceRemovedReason();
         if (FAILED(removed)) {
             std::printf("device perdu 0x%08lX\n", static_cast<unsigned long>(removed));
@@ -154,12 +171,57 @@ int main(int argc, char** argv) {
     }
     CHECK(framegen::take_generated() == 5);
 
+    // Synchrone, asynchrone, en direct et sans attendre la carte : le contexte est refait à chaque bascule, les images
+    // continuent d'être générées.
+    const std::wstring async_flag = diag::directory() + L"nier_fsr_p5_async.flag";
+    wait_each = false;
+    for (int change = 0; change < 8; ++change) {
+        if (change % 2 == 0) {
+            const HANDLE file = CreateFileW(async_flag.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+            CHECK(file != INVALID_HANDLE_VALUE);
+            CloseHandle(file);
+        } else {
+            CHECK(DeleteFileW(async_flag.c_str()));
+        }
+        unsigned frames = 0;
+        longest = 0;
+        framegen::take_hudless_passed();
+        for (const ULONGLONG end = GetTickCount64() + 700; GetTickCount64() < end; ++frames) {
+            CHECK(frame(true, false));
+        }
+        CHECK(framegen::take_generated() == frames);
+        const unsigned passed = framegen::take_hudless_passed();
+        std::printf("bascule %d : %u images, %u sans interface, la plus longue %llu ms\n", change, frames, passed, longest);
+        CHECK(longest < 300);         // b4_s67 : 500 ms par image après une bascule
+        CHECK(passed + 10 >= frames);
+    }
+    wait_each = true;
+    CHECK(frame(true, false));
+    framegen::take_generated();
+    Sleep(300);  // le journal est écrit par un autre fil
+    {
+        FILE* file = _wfsopen((diag::directory() + L"nier_fsr.log").c_str(), L"rb", _SH_DENYNO);
+        CHECK(file);
+        std::string text;
+        char buffer[4096];
+        for (size_t n; (n = std::fread(buffer, 1, sizeof(buffer), file)) > 0;) text.append(buffer, n);
+        std::fclose(file);
+        unsigned made = 0;
+        for (size_t at = 0; (at = text.find("), travail asynchrone", at)) != std::string::npos; ++at) ++made;
+        CHECK(made == 4);
+    }
+
     // La fenêtre change de taille : le contexte suit.
     CHECK(SUCCEEDED(chain4->ResizeBuffers(0, 1600, 900, DXGI_FORMAT_UNKNOWN, 0)));
+    CHECK(make_texture(device.Get(), 1600, 900, DXGI_FORMAT_R11G11B10_FLOAT, kRead, picture));
+    framegen::take_hudless_passed();
+    longest = 0;
     for (int i = 0; i < 10; ++i) {
         CHECK(frame(true, false));
     }
     CHECK(framegen::take_generated() >= 9);
+    CHECK(longest < 300);
+    CHECK(framegen::take_hudless_passed() >= 8);
     std::printf("attentes servies : %u\n", framegen::take_waits());
 
     framegen::set_enabled(false);

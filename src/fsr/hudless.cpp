@@ -121,6 +121,12 @@ void destroy_locked() {
     }
     release(g_copy);
     g_device = nullptr;
+    // La prochaine barrière repart de zéro : garder les anciens numéros ferait attendre 500 ms à chaque image (b4_s67).
+    g_fence_value = 0;
+    for (UINT64& value : g_allocator_fence) {
+        value = 0;
+    }
+    g_next = 0;
 }
 
 bool create_pipeline() {
