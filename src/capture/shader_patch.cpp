@@ -506,6 +506,51 @@ bool scale_mul_result(const void* code, size_t size, unsigned instruction, float
     }, out);
 }
 
+bool bias_shadow_compare(const void* code, size_t size, float bias, std::vector<uint8_t>& out) {
+    uint32_t bits;
+    std::memcpy(&bits, &bias, 4);
+    return rewrite_code(code, size, 0, [bits](std::vector<uint32_t>& tokens, const std::vector<Instruction>& all) {
+        constexpr uint32_t kDiv = 0x0E, kAdd = 0x00, kInputIndex = 7;
+        // div rN.xyz, v7.xyzx, v7.wwww : la position vue de la lumière. Une seule dans le shader.
+        const Instruction* found = nullptr;
+        for (const Instruction& inst : all) {
+            if (inst.opcode != kDiv || inst.length != 7 || (tokens[inst.at] & 0x80000000u)) continue;
+            const uint32_t to = tokens[inst.at + 1], from = tokens[inst.at + 3];
+            if (((to >> 12) & 0xFF) != kTemp || ((to >> 4) & 0xF) != 7 || ((from >> 12) & 0xFF) != kInput ||
+                tokens[inst.at + 4] != kInputIndex || tokens[inst.at + 6] != kInputIndex) {
+                continue;
+            }
+            if (found) return false;
+            found = &inst;
+        }
+        if (!found) return false;
+        const uint32_t reg = tokens[found->at + 2];
+        // Quatre comparaisons « copie >= rN.z », sinon ce n'est pas lui.
+        unsigned compared = 0;
+        for (const Instruction& inst : all) {
+            if (inst.opcode != kGe || inst.length != 7 || inst.at < found->at) continue;
+            const uint32_t with = tokens[inst.at + 5], mode = (with >> 2) & 3;  // 1 : zzzz, 2 : z seul
+            const bool z = (mode == 1 && ((with >> 4) & 0xFF) == 0xAA) || (mode == 2 && ((with >> 4) & 3) == 2);
+            if (z && ((with >> 12) & 0xFF) == kTemp && tokens[inst.at + 6] == reg) ++compared;
+        }
+        if (compared != 3) return false;  // la première en fait deux d'un coup
+        // add rN.z, rN.z, l(bias)
+        const uint32_t added[10] = {kAdd | (10u << 24),
+                                    2u | (4u << 4) | (kTemp << 12) | (1u << 20),
+                                    reg,
+                                    2u | (1u << 2) | (0xAAu << 4) | (kTemp << 12) | (1u << 20),
+                                    reg,
+                                    2u | (4u << 12),
+                                    bits,
+                                    bits,
+                                    bits,
+                                    bits};
+        tokens.insert(tokens.begin() + static_cast<std::ptrdiff_t>(found->at + found->length), added, added + 10);
+        tokens[1] += 10;
+        return true;
+    }, out);
+}
+
 bool scale_size_query(const void* code, size_t size, float scale, std::vector<uint8_t>& out) {
     uint32_t bits;
     std::memcpy(&bits, &scale, 4);

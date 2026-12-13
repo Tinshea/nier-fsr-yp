@@ -46,6 +46,11 @@ bool neutral_camera_velocity(const void* code, size_t size, std::vector<uint8_t>
 // ressort telle quelle.
 bool disable_motion_blur(const void* code, size_t size, std::vector<uint8_t>& out);
 
+// Pixel shader des surfaces transparentes (`174bec2e559b1339`) : il compare sa profondeur, vue de la lumière, à la
+// copie des ombres, plus petite que la profondeur de `bias`. Quand il lit la profondeur à la place, `bias` est ajouté à
+// la sienne : la comparaison rend la même réponse. Faux si le shader n'a pas la forme attendue.
+bool bias_shadow_compare(const void* code, size_t size, float bias, std::vector<uint8_t>& out);
+
 // Vertex shader du masque d'ombres refait : mêmes sorties, mais le TEXCOORD0 lu pour la profondeur est divisé par
 // `ratio` ; le rayon de vue (TEXCOORD1) ne l'est pas. Le jeu en a deux formes selon le lieu, `c23e3f4c4e25a4da` (DXIL)
 // et `7e916fd68d5fe90b` (SM 5) : `dxil` choisit le format. Faux si ce ratio n'est pas précompilé.

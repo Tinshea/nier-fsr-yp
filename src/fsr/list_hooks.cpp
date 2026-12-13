@@ -7,6 +7,7 @@
 #include "diag/log.h"
 #include "diag/hook_cost.h"
 #include "fsr/region.h"
+#include "fsr/shadow_once.h"
 #include "hooks/patch.h"
 #include "hooks/slots.h"
 
@@ -177,17 +178,21 @@ void set_measured(std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*>
 void on_list_reset(ID3D12GraphicsCommandList* list) { t_ours.erase(list); }
 
 void choose_pipeline(ID3D12GraphicsCommandList* list) {
-    if (!g_any_variant.load(std::memory_order_relaxed) || ours_active()) {
+    const bool once = shadow_once::active();
+    if ((!g_any_variant.load(std::memory_order_relaxed) && !once && t_ours.empty()) || ours_active()) {
         return;
     }
     ID3D12PipelineState* game = current_pipeline(list);
     ID3D12PipelineState* wanted = nullptr;
     if (game) {
+        if (once) {
+            wanted = shadow_once::choose(list, game);
+        }
         const bool reduced = region::reduced(list);
         const bool active = region::active(list);
         const std::shared_lock lock(g_variants_mutex);
         const auto measured = g_measured.find(game);
-        if (measured != g_measured.end()) {
+        if (!wanted && measured != g_measured.end()) {
             wanted = measured->second;
         }
         const auto window = g_window.find(game);

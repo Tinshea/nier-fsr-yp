@@ -17,6 +17,7 @@
 #include "diag/log.h"
 #include "fsr/compute_region.h"
 #include "fsr/list_state.h"
+#include "fsr/shadow_once.h"
 #include "hooks/patch.h"
 #include "hooks/slots.h"
 
@@ -170,12 +171,14 @@ void STDMETHODCALLTYPE srv_hook(ID3D12Device* self, ID3D12Resource* resource,
                                 const D3D12_SHADER_RESOURCE_VIEW_DESC* desc, D3D12_CPU_DESCRIPTOR_HANDLE handle) {
     set_view(handle, View{'s', resource, desc ? static_cast<int>(desc->Format) : 0, 0});
     ORIGINAL(SrvFn, slot::kDeviceCreateShaderResourceView)(self, resource, desc, handle);
+    shadow_once::on_srv(self, resource, desc, handle);
 }
 
 void STDMETHODCALLTYPE uav_hook(ID3D12Device* self, ID3D12Resource* resource, ID3D12Resource* counter,
                                 const D3D12_UNORDERED_ACCESS_VIEW_DESC* desc, D3D12_CPU_DESCRIPTOR_HANDLE handle) {
     set_view(handle, View{'u', resource, desc ? static_cast<int>(desc->Format) : 0, 0});
     ORIGINAL(UavFn, slot::kDeviceCreateUnorderedAccessView)(self, resource, counter, desc, handle);
+    shadow_once::on_uav(handle);
 }
 
 // Sous le verrou des vues.

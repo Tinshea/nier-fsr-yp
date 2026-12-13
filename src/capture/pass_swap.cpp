@@ -16,6 +16,7 @@
 #include "capture/pipeline_copy.h"
 #include "diag/log.h"
 #include "fsr/list_hooks.h"
+#include "fsr/shadow_once.h"
 #include "hooks/patch.h"
 #include "hooks/slots.h"
 
@@ -63,6 +64,7 @@ void STDMETHODCALLTYPE srv_hook(ID3D12Device* self, ID3D12Resource* resource,
         }
     }
     hooks::original_of<SrvFn>(self, hooks::slot::kDeviceCreateShaderResourceView)(self, resource, desc, handle);
+    shadow_once::on_srv(self, resource, desc, handle);
 }
 
 std::vector<uint8_t> read_shader(const std::string& name) {

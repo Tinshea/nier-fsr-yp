@@ -21,6 +21,7 @@
 #include "fsr/control.h"
 #include "fsr/framegen.h"
 #include "fsr/hidden_skip.h"
+#include "fsr/shadow_once.h"
 #include "fsr/jitter.h"
 #include "fsr/list_hooks.h"
 #include "fsr/blur_force.h"
@@ -381,6 +382,7 @@ HRESULT STDMETHODCALLTYPE reset_hook(ID3D12GraphicsCommandList* self, ID3D12Comm
     }
     shadow_trim::on_list_reset(self);
     hidden_skip::on_list_reset(self);
+    shadow_once::on_list_reset(self);
     cost.stop();
     return ORIGINAL(ResetFn, slot::kListReset)(self, allocator, state);
 }
@@ -756,6 +758,9 @@ void STDMETHODCALLTYPE barrier_hook(ID3D12GraphicsCommandList* self, UINT count,
             }
         }
     }
+    if (shadow_once::active()) {
+        shadow_once::on_barriers(count, barriers);
+    }
     cost.stop();
     ORIGINAL(BarrierFn, slot::kListResourceBarrier)(self, count, barriers);
     fsr_control::on_barriers(self, count, barriers);
@@ -909,8 +914,16 @@ void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT co
             dump::copy_texture(self, calls, dump::Role::Upscaled, upscaled, upscaled_state, g_frame_number.load());
         }
     }
+    // Ombres écrites une seule fois : la copie n'est pas branchée. Les autres suivis ont vu la demande du jeu.
+    const bool alone =
+        shadow_once::active() && !list_state::ours_active() &&
+        shadow_once::on_targets(
+            self, count == 1 && targets ? static_cast<ID3D12Resource*>(const_cast<void*>(view_resource(targets[0]))) : nullptr,
+            depth ? static_cast<ID3D12Resource*>(const_cast<void*>(view_resource(*depth))) : nullptr,
+            count == 1 ? targets : nullptr, depth);
     cost.stop();
-    ORIGINAL(SetTargetsFn, slot::kListOMSetRenderTargets)(self, count, targets, contiguous, depth);
+    ORIGINAL(SetTargetsFn, slot::kListOMSetRenderTargets)(self, alone ? 0 : count, alone ? nullptr : targets, contiguous,
+                                                          depth);
     if (region::enabled()) {
         // Taille de la première cible, ou de la profondeur seule.
         UINT width = 0, height = 0, depth_width = 0, depth_height = 0;
@@ -1014,6 +1027,9 @@ void STDMETHODCALLTYPE clear_target_hook(ID3D12GraphicsCommandList* self, D3D12_
         rects = kept;
     }
     cost.stop();
+    if (shadow_once::skip_clear(view_resource(view))) {
+        return;
+    }
     ORIGINAL(ClearTargetFn, slot::kListClearRenderTargetView)(self, view, color, count, rects);
 }
 
@@ -1547,6 +1563,7 @@ HRESULT STDMETHODCALLTYPE create_pipeline_hook(ID3D12Device* self, const D3D12_G
         pass_cost::on_pipeline(*pipeline, print_of(desc->PS.pShaderBytecode ? desc->PS : desc->VS));
         hidden_census::on_pipeline(*pipeline, *desc, print_of(desc->VS), print_of(desc->PS));
         hidden_skip::on_pipeline(*pipeline, *desc, desc->PS.pShaderBytecode ? print_of(desc->PS) : 0);
+        shadow_once::on_pipeline(self, static_cast<ID3D12PipelineState*>(*pipeline), *desc, print_of(desc->PS));
         if (shadow_census::enabled()) {
             shadow_census::on_pipeline(*pipeline, *desc, print_of(desc->VS));
         }
@@ -1708,6 +1725,7 @@ void on_device(ID3D12Device* device) {
     hidden_skip::on_device(device);
     inventory::install(device, &tracked_name);
     pass_swap::on_device(device);  // après l'inventaire, qui garde sa propre interception des vues s'il est actif
+    shadow_once::on_device(device);  // après les deux : chacun la prévient des vues s'il a pris la case
     // Sans effet si l'inventaire a déjà pris la case : son accroche prévient compute_region elle aussi.
     hooks::patch_vtable(device, slot::kDeviceCreateComputePipelineState, reinterpret_cast<void*>(&compute_pipeline_hook));
     if (inventory::active()) {
@@ -1782,6 +1800,7 @@ void update_list_hooks() {
         const hooks::GroupSwitch done = hooks::set_group_active(hooks::kListGroup, wanted);
         on = wanted;
         shadow_trim::forget_all();
+        shadow_once::forget_all();
         diag::log("interceptions des command lists : %s (%u cases réécrites, %u laissées à un autre outil)",
                   wanted ? "reprises" : "rendues au jeu", done.switched, done.kept);
     }
@@ -1810,6 +1829,12 @@ void update_list_hooks() {
                           static_cast<unsigned long long>(hidden.hidden),
                           static_cast<unsigned long long>(hidden.wrong));
             }
+        }
+        if (const shadow_once::Counts once = shadow_once::take(); once.alone || once.skipping || once.failed) {
+            diag::log("ombres écrites une fois sur 1500 images, par image : %.0f dessins sans la copie, %.0f comme le jeu, "
+                      "%.0f lectures de la profondeur ; %u vues connues%s",
+                      static_cast<double>(once.alone) / 1500.0, static_cast<double>(once.untouched) / 1500.0,
+                      static_cast<double>(once.readers) / 1500.0, once.views, once.failed ? " ; COUPÉ" : "");
         }
         if (shadow_trim::ready()) {
             const shadow_trim::Counts trim = shadow_trim::take();
@@ -1849,6 +1874,7 @@ void on_present(IDXGISwapChain* chain) {
     shadow_trim::on_present(g_queue, menu::shadow_trim_enabled(), pass_cost::running() ? &trimming : nullptr,
                             menu::lean_meshes_enabled());
     hidden_skip::on_present(pass_cost::running() ? &trims.hidden : nullptr, g_queue);
+    shadow_once::on_present(pass_cost::running() ? &trims.once : nullptr);
     update_list_hooks();
     update_variants();
     camera::end_frame();

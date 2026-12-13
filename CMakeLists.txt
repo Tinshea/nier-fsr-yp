@@ -36,6 +36,7 @@ add_library(nier_fsr SHARED
     src/fsr/compute_region.cpp
     src/fsr/shadow_trim.cpp
     src/fsr/hidden_skip.cpp
+    src/fsr/shadow_once.cpp
     src/fsr/shadow_cache.cpp
     src/fsr/list_state.cpp
     src/fsr/list_hooks.cpp
@@ -141,7 +142,7 @@ add_test(NAME shadow_schedule COMMAND shadow_schedule_test)
 
 add_executable(inventory_test tests/inventory_test.cpp src/capture/inventory.cpp src/capture/constants.cpp
                src/fsr/list_state.cpp src/fsr/compute_region.cpp src/fsr/region.cpp src/hooks/patch.cpp
-               src/diag/log.cpp src/diag/file_watch.cpp)
+               src/fsr/shadow_once.cpp src/capture/shader_patch.cpp src/diag/log.cpp src/diag/file_watch.cpp)
 target_include_directories(inventory_test PRIVATE src)
 target_link_libraries(inventory_test PRIVATE d3d12 dxgi d3dcompiler)
 add_test(NAME inventory COMMAND inventory_test)
@@ -206,6 +207,14 @@ target_include_directories(hidden_skip_test PRIVATE src)
 target_link_libraries(hidden_skip_test PRIVATE d3d12 dxgi d3dcompiler)
 add_test(NAME hidden_skip COMMAND hidden_skip_test)
 set_tests_properties(hidden_skip PROPERTIES RESOURCE_LOCK log)
+
+# Ombres écrites une seule fois : vrais dessins sur la carte logicielle, même image, copie laissée intacte.
+add_executable(shadow_once_test tests/shadow_once_test.cpp src/fsr/shadow_once.cpp src/capture/shader_patch.cpp
+               src/hooks/patch.cpp src/diag/log.cpp src/diag/file_watch.cpp)
+target_include_directories(shadow_once_test PRIVATE src)
+target_link_libraries(shadow_once_test PRIVATE d3d12 dxgi d3dcompiler)
+add_test(NAME shadow_once COMMAND shadow_once_test)
+set_tests_properties(shadow_once PROPERTIES RESOURCE_LOCK log)
 
 # Effacement inutile au chargement : le chargeur du jeu refait avec les mêmes instructions.
 add_executable(load_clear_test tests/load_clear_test.cpp src/hooks/load_clear.cpp src/hooks/patch.cpp src/diag/log.cpp

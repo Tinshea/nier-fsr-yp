@@ -15,7 +15,8 @@
 // « @trim » : au lieu de couper, laisse agir le tri des ombres (fsr/shadow_trim, avec son drapeau), inactif dans les
 // fenêtres témoins ; le coût affiché est ce que le tri fait gagner, temps de calcul compris. « @view » : de même pour
 // le tri de l'image ; celui des ombres est alors coupé partout, sauf si la ligne porte aussi « @trim ». « @lean » : de
-// même pour les modèles allégés ; « @hidden » : de même pour le saut des objets cachés (fsr/hidden_skip).
+// même pour les modèles allégés ; « @hidden » : de même pour le saut des objets cachés (fsr/hidden_skip) ;
+// « @once » : de même pour les ombres écrites une seule fois (fsr/shadow_once).
 // « empreinte=fichier.cso » : au lieu de couper, dessine avec ce pixel shader (capture/pass_swap, avec son drapeau). Le
 // coût affiché est alors ce que ce remplacement fait gagner.
 // Une passe dont d'autres dépendent (la pré-passe de profondeur) ne se mesure pas ainsi : ce qui suit change aussi.
@@ -38,7 +39,7 @@ bool running();
 // Pendant une mesure : ce que l'élément en cours demande à fsr/shadow_trim, et ce qu'un des éléments demandera (préparé
 // dès le début, pour que les fenêtres témoins coûtent pareil).
 struct Trims {
-    bool shadows = false, view = false, lean = false, hidden = false;
+    bool shadows = false, view = false, lean = false, hidden = false, once = false;
     bool any_view = false, any_lean = false;
 };
 Trims trims();
