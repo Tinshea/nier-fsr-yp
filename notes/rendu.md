@@ -74,7 +74,8 @@ jitter dans toutes les passes de la scène.
 ## Piège : NAMS et les violations d'accès
 
 NAMS intercepte toute violation d'accès avant les `__try/__except` du plugin, écrit un crashdump puis
-fige le jeu ("Heartbeat Flatline"). Lire la mémoire du jeu avec `ReadProcessMemory`, jamais en direct
+fige le jeu ("Heartbeat Flatline"). Sur un fil à nous, le jeu continue derrière une fenêtre « NieR:Automata has
+crashed », et meurt quand elle se ferme (b4_s78). Lire la mémoire du jeu avec `ReadProcessMemory`, jamais en direct
 sous `__try`. Couvert par `tests/constants_test.cpp`.
 
 ## Vérification de la caméra par reprojection (2026-12-05)

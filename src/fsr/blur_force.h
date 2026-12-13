@@ -22,7 +22,13 @@ constexpr std::size_t kBlurInBlock = 40 - kBlockStart;  // position de Blur dans
 // Positions (décalages) où le bloc apparaît dans `memory`, Blur ignoré. Les positions sont alignées sur 4 octets.
 std::vector<std::size_t> find(const uint8_t* memory, std::size_t size, const uint8_t (&block)[kBlockSize]);
 
-// Le bloc est encore à `at` (Blur ignoré) : Blur est mis à 1 s'il valait 0. Vrai s'il a été changé.
+// La même recherche dans la mémoire du jeu, par morceaux copiés dans `buffer` (kScanBuffer octets) : une page libérée
+// pendant la lecture est sautée, sans exception. Au plus `room` adresses dans `out` ; `block` lui-même n'est pas compté.
+constexpr std::size_t kScanBuffer = 64 * 1024;
+std::size_t scan_region(const uint8_t* base, std::size_t size, const uint8_t (&block)[kBlockSize], uint8_t* buffer,
+                        uint8_t** out, std::size_t room);
+
+// Le bloc est encore à `at` (Blur ignoré) : Blur est mis à 1 s'il valait 0. Vrai s'il a été changé. Mémoire libérée : faux, sans exception.
 bool force_at(uint8_t* at, const uint8_t (&block)[kBlockSize]);
 
 // À l'ouverture de la swap chain : lit SystemData.dat, cherche les copies en mémoire et, si `wanted`, garde Blur

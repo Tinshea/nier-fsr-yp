@@ -24,47 +24,24 @@ bool same_block(const uint8_t* at, const uint8_t (&block)[kBlockSize]) {
            std::memcmp(at + kBlurInBlock + 4, block + kBlurInBlock + 4, kBlockSize - kBlurInBlock - 4) == 0;
 }
 
-// Sans objet C++ : une page libérée pendant la lecture lève une exception, rattrapée ici.
-std::size_t scan_region(const uint8_t* base, std::size_t size, const uint8_t (&block)[kBlockSize], uint8_t** out,
-                        std::size_t room) {
-    std::size_t count = 0;
-    __try {
-        if (size < kBlockSize) {
-            return 0;
-        }
-        uint32_t first;
-        std::memcpy(&first, block, 4);
-        for (std::size_t i = 0; i + kBlockSize <= size && count < room; i += 4) {
-            uint32_t value;
-            std::memcpy(&value, base + i, 4);
-            if (value == first && same_block(base + i, block)) {
-                out[count++] = const_cast<uint8_t*>(base + i);
-            }
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-    }
-    return count;
+// Le jeu libère de la mémoire pendant qu'on la lit. Un __try ne suffit pas : NAMS voit la violation d'accès avant lui,
+// ouvre sa fenêtre « NieR:Automata has crashed » et tue le jeu quand elle se ferme (b4_s78). Ces deux fonctions échouent
+// sans lever d'exception.
+std::size_t read_memory(const uint8_t* from, void* to, std::size_t size) {
+    SIZE_T copied = 0;
+    ReadProcessMemory(GetCurrentProcess(), from, to, size, &copied);  // en partie lisible : `copied` dit jusqu'où
+    return copied;
 }
 
-// Remet Blur à 0 là où il vaut 1 (forçage coupé, Blur coupé dans les réglages du jeu).
-bool release_safely(uint8_t* at, const uint8_t (&block)[kBlockSize]) {
-    __try {
-        if (!same_block(at, block)) {
-            return false;
-        }
-        auto* blur = reinterpret_cast<volatile LONG*>(at + kBlurInBlock);
-        return InterlockedCompareExchange(blur, 0, 1) == 1;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+// Blur passe de `from` à `to` si le bloc est toujours là.
+bool change_blur(uint8_t* at, const uint8_t (&block)[kBlockSize], uint32_t from, uint32_t to) {
+    uint8_t now[kBlockSize];
+    if (read_memory(at, now, kBlockSize) != kBlockSize || !same_block(now, block) ||
+        std::memcmp(now + kBlurInBlock, &from, sizeof(from)) != 0) {
         return false;
     }
-}
-
-bool force_safely(uint8_t* at, const uint8_t (&block)[kBlockSize]) {
-    __try {
-        return force_at(at, block);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
+    SIZE_T written = 0;
+    return WriteProcessMemory(GetCurrentProcess(), at + kBlurInBlock, &to, sizeof(to), &written) && written == sizeof(to);
 }
 
 bool read_settings(uint8_t (&block)[kBlockSize], uint32_t& blur) {
@@ -104,6 +81,12 @@ const char* where(const void* address, char (&text)[160]) {
 constexpr std::size_t kMaxHits = 16;
 
 std::size_t scan_all(const uint8_t (&block)[kBlockSize], uint8_t* (&hits)[kMaxHits]) {
+    // À part, pour ne pas y retrouver ce qu'on vient de copier.
+    auto* const buffer =
+        static_cast<uint8_t*>(VirtualAlloc(nullptr, kScanBuffer, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    if (!buffer) {
+        return 0;
+    }
     std::size_t count = 0;
     const uint8_t* cursor = nullptr;
     MEMORY_BASIC_INFORMATION info{};
@@ -113,9 +96,10 @@ std::size_t scan_all(const uint8_t (&block)[kBlockSize], uint8_t* (&hits)[kMaxHi
         const DWORD writable = PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
         const DWORD excluded = PAGE_GUARD | PAGE_NOCACHE | PAGE_WRITECOMBINE;
         if (info.State == MEM_COMMIT && (info.Type == MEM_PRIVATE || info.Type == MEM_IMAGE) &&
-            (info.Protect & writable) != 0 && (info.Protect & excluded) == 0 && info.RegionSize <= (512ull << 20)) {
-            count += scan_region(static_cast<const uint8_t*>(info.BaseAddress), info.RegionSize, block, hits + count,
-                                 kMaxHits - count);
+            (info.Protect & writable) != 0 && (info.Protect & excluded) == 0 && info.RegionSize <= (512ull << 20) &&
+            info.AllocationBase != buffer) {
+            count += scan_region(static_cast<const uint8_t*>(info.BaseAddress), info.RegionSize, block, buffer,
+                                 hits + count, kMaxHits - count);
         }
         const uint8_t* next = static_cast<const uint8_t*>(info.BaseAddress) + info.RegionSize;
         if (next <= cursor) {
@@ -123,6 +107,7 @@ std::size_t scan_all(const uint8_t (&block)[kBlockSize], uint8_t* (&hits)[kMaxHi
         }
         cursor = next;
     }
+    VirtualFree(buffer, 0, MEM_RELEASE);
     return count;
 }
 
@@ -142,7 +127,7 @@ void run() {
     for (std::size_t i = 0; i < count; ++i) {
         char text[160];
         uint32_t value = 0;
-        std::memcpy(&value, hits[i] + kBlurInBlock, 4);
+        read_memory(hits[i] + kBlurInBlock, &value, sizeof(value));
         diag::log("Blur : copie %zu à %s, valeur %u", i + 1, where(hits[i], text), value);
     }
     uint8_t* const known = [] {
@@ -157,21 +142,21 @@ void run() {
     for (;;) {
         const bool wanted = g_wanted.load();
         if (wanted) {
-            if (known && force_safely(known, block) && forced++ < 8) {
+            if (known && force_at(known, block) && forced++ < 8) {
                 diag::log("Blur : forcé à 1 dans game.bin+0x14222a0 (%llu ms après la swap chain)",
                           static_cast<unsigned long long>(GetTickCount64() - begin));
             }
             for (std::size_t i = 0; i < count; ++i) {
-                if (force_safely(hits[i], block) && forced++ < 8) {
+                if (force_at(hits[i], block) && forced++ < 8) {
                     char text[160];
                     diag::log("Blur : forcé à 1 en mémoire (%s)", where(hits[i], text));
                 }
             }
         } else if (was_wanted && blur == 0) {
             unsigned released = 0;
-            if (known && release_safely(known, block)) ++released;
+            if (known && change_blur(known, block, 1, 0)) ++released;
             for (std::size_t i = 0; i < count; ++i) {
-                released += release_safely(hits[i], block) ? 1 : 0;
+                released += change_blur(hits[i], block, 1, 0) ? 1 : 0;
             }
             diag::log("Blur : forçage coupé, %u copie(s) remise(s) à 0", released);
         }
@@ -202,13 +187,28 @@ std::vector<std::size_t> find(const uint8_t* memory, std::size_t size, const uin
     return found;
 }
 
-bool force_at(uint8_t* at, const uint8_t (&block)[kBlockSize]) {
-    if (!same_block(at, block)) {
-        return false;
+std::size_t scan_region(const uint8_t* base, std::size_t size, const uint8_t (&block)[kBlockSize], uint8_t* buffer,
+                        uint8_t** out, std::size_t room) {
+    uint32_t first;
+    std::memcpy(&first, block, 4);
+    std::size_t count = 0;
+    // Les morceaux se chevauchent d'un bloc moins un mot : une copie à cheval n'est ni manquée ni comptée deux fois.
+    constexpr std::size_t step = kScanBuffer - kBlockSize + 4;
+    for (std::size_t start = 0; start < size && count < room; start += step) {
+        const std::size_t wanted = size - start < kScanBuffer ? size - start : kScanBuffer;
+        const std::size_t got = read_memory(base + start, buffer, wanted);
+        for (std::size_t i = 0; i + kBlockSize <= got && count < room; i += 4) {
+            uint32_t value;
+            std::memcpy(&value, buffer + i, 4);
+            if (value == first && same_block(buffer + i, block) && base + start + i != block) {
+                out[count++] = const_cast<uint8_t*>(base + start + i);
+            }
+        }
     }
-    auto* blur = reinterpret_cast<volatile LONG*>(at + kBlurInBlock);
-    return InterlockedCompareExchange(blur, 1, 0) == 0;
+    return count;
 }
+
+bool force_at(uint8_t* at, const uint8_t (&block)[kBlockSize]) { return change_blur(at, block, 0, 1); }
 
 void start(bool wanted) {
     g_wanted = wanted;

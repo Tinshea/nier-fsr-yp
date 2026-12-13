@@ -55,19 +55,15 @@ struct Module {
 
 alignas(16) unsigned char g_stack[kStackBytes];
 
-// Copies the top of a (suspended) thread's stack. No C++ objects here: structured exception handling.
+// Copies the top of a (suspended) thread's stack. Never under __try: NAMS takes a caught fault for a crash and ends the game.
 size_t copy_stack(uintptr_t rsp) {
     MEMORY_BASIC_INFORMATION info{};
     if (!VirtualQuery(reinterpret_cast<void*>(rsp), &info, sizeof(info))) return 0;
     const uintptr_t end = reinterpret_cast<uintptr_t>(info.BaseAddress) + info.RegionSize;
     size_t size = end > rsp ? end - rsp : 0;
     size = size > kStackBytes ? kStackBytes : size;
-    __try {
-        std::memcpy(g_stack, reinterpret_cast<const void*>(rsp), size);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return 0;
-    }
-    return size;
+    SIZE_T copied = 0;
+    return ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(rsp), g_stack, size, &copied) ? copied : 0;
 }
 
 // One step up the call chain, on the copy. No C++ objects here either.
