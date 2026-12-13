@@ -254,6 +254,10 @@ int main(int argc, char** argv) {
     CHECK(install());
 
     UINT view_used = 0;
+    // Ouverture de la copie à toutes les étapes (vu en jeu) : 1 d'un coup, 2 en deux fois, 3 dans le même lot que la
+    // profondeur, 4 d'un coup puis le jeu ouvre aussi la profondeur.
+    int wide = 0;
+    D3D12_RESOURCE_STATES color_state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, depth_state = color_state;
     bool late_depth = false;   // la copie devient lisible avant la profondeur
     bool with_unknown = true;
     std::vector<float> picture;
@@ -264,11 +268,18 @@ int main(int argc, char** argv) {
         if (FAILED(list->Reset(allocator.Get(), nullptr))) return false;
         ID3D12GraphicsCommandList* l = list.Get();
         shadow_once::on_list_reset(l);
+        const auto post = [&](UINT count, const D3D12_RESOURCE_BARRIER* barriers) {
+            const auto* changed = shadow_once::active() ? shadow_once::on_barriers(count, barriers) : nullptr;
+            if (!changed) {
+                l->ResourceBarrier(count, barriers);
+            } else if (!changed->empty()) {
+                l->ResourceBarrier(static_cast<UINT>(changed->size()), changed->data());
+            }
+        };
         const auto barrier = [&](ID3D12Resource* resource, D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to) {
             D3D12_RESOURCE_BARRIER b{};
             b.Transition = {resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, from, to};
-            if (shadow_once::active()) shadow_once::on_barriers(1, &b);
-            l->ResourceBarrier(1, &b);
+            post(1, &b);
         };
         const auto draw = [&](int pipeline, float x, float z, float size) {
             const float constants[8] = {x, 0, z, 0, size, size, 0, 0};
@@ -279,8 +290,9 @@ int main(int argc, char** argv) {
             l->DrawInstanced(4, 1, 0, 0);
         };
         constexpr auto kShader = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-        barrier(atlas.color.Get(), kShader, D3D12_RESOURCE_STATE_RENDER_TARGET);
-        barrier(atlas.depth.Get(), kShader, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        constexpr auto kEverywhere = kShader | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+        barrier(atlas.color.Get(), color_state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        barrier(atlas.depth.Get(), depth_state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
         ID3D12DescriptorHeap* heaps[] = {table.Get()};
         l->SetDescriptorHeaps(1, heaps);
         l->SetGraphicsRootSignature(signature.Get());
@@ -299,12 +311,20 @@ int main(int argc, char** argv) {
         if (with_unknown) draw(2, 0.0f, 0.4f, 0.1f);
         draw(1, 0.6f, 0.3f, 0.2f);
         draw(0, 0.6f, 0.50005f, 0.3f);  // à moins d'un décalage derrière le lecteur : seul le décalage décide
-        const auto readable = [&](ID3D12Resource* resource) {
-            barrier(resource, resource == atlas.depth.Get() ? D3D12_RESOURCE_STATE_DEPTH_WRITE
-                                                            : D3D12_RESOURCE_STATE_RENDER_TARGET, kShader);
-        };
-        readable(late_depth ? atlas.color.Get() : atlas.depth.Get());
-        readable(late_depth ? atlas.depth.Get() : atlas.color.Get());
+        color_state = wide ? kEverywhere : kShader;
+        depth_state = wide == 4 ? kEverywhere : kShader;
+        if (wide == 3) {
+            D3D12_RESOURCE_BARRIER both[2]{};
+            both[0].Transition = {atlas.depth.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_DEPTH_WRITE, kShader};
+            both[1].Transition = {atlas.color.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_RENDER_TARGET, kEverywhere};
+            post(2, both);
+        } else {
+            if (!late_depth) barrier(atlas.depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, kShader);
+            barrier(atlas.color.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, wide == 2 ? kShader : color_state);
+            if (late_depth) barrier(atlas.depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, kShader);
+            if (wide == 2) barrier(atlas.color.Get(), kShader, kEverywhere);
+            if (wide == 4) barrier(atlas.depth.Get(), kShader, kEverywhere);
+        }
 
         device->CopyDescriptorsSimple(1, table->GetCPUDescriptorHandleForHeapStart(), at(views, view_used, kSrv), kSrv);
         if (shadow_once::active()) shadow_once::on_targets(l, picture_target.Get(), nullptr, &out_view, nullptr);
@@ -329,10 +349,10 @@ int main(int argc, char** argv) {
         plain(picture_target.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
         copy(picture_target.Get(), kPicture, nullptr);
         plain(picture_target.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
-        plain(atlas.color.Get(), kShader, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        plain(atlas.color.Get(), color_state, D3D12_RESOURCE_STATE_COPY_SOURCE);
         const D3D12_BOX middle{409, 1024, 0, 410, 1025, 1};  // centre du premier objet
         copy(atlas.color.Get(), 1, &middle);
-        plain(atlas.color.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, kShader);
+        plain(atlas.color.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, color_state);
         if (!finish()) return false;
         const char* data = nullptr;
         if (FAILED(readback->Map(0, nullptr, reinterpret_cast<void**>(const_cast<char**>(&data))))) return false;
@@ -405,6 +425,30 @@ int main(int argc, char** argv) {
     }
     CHECK(!shadow_once::active());
 
+    // Copie ouverte à toutes les étapes, une image sur deux : la profondeur suit, rien n'est coupé, l'image ne change pas.
+    for (unsigned i = 0; i < 20; ++i) {
+        shadow_once::on_present(&on);
+        CHECK(frame() && picture == plain);
+    }
+    for (const int kind : {1, 2, 3, 4}) {
+        shadow_once::take();
+        for (unsigned i = 0; i < 6; ++i) {
+            wide = i % 2 ? 0 : kind;
+            shadow_once::on_present(&on);
+            CHECK(frame() && picture == plain);
+        }
+        counts = shadow_once::take();
+        CHECK(counts.openings == 3 && counts.skipping && !counts.failed);
+    }
+    // Arrêt demandé alors que la profondeur est encore ouverte par nous : défait à la prochaine demande du jeu.
+    wide = 1;
+    for (unsigned i = 0; i <= 2 * shadow_once::kMargin; ++i) {
+        shadow_once::on_present(&off);
+        CHECK(frame() && picture == plain);
+    }
+    wide = 0;
+    CHECK(frame() && picture == plain && !shadow_once::active());
+
     // Nouvelles textures en cours de route (réglage changé) : on recommence, sans image fausse.
     const auto run = [&](const bool& wanted, unsigned frames) {
         for (unsigned i = 0; i < frames; ++i) {
@@ -415,6 +459,7 @@ int main(int argc, char** argv) {
     };
     CHECK(run(on, 20) && shadow_once::take().skipping);
     const Atlas before = atlas;  // gardées vivantes : deux adresses différentes
+    color_state = depth_state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
     CHECK(install() && frame() && picture == plain && !shadow_once::take().skipping);
     CHECK(run(on, 20) && shadow_once::take().skipping && run(off, 20) && !shadow_once::active());
 

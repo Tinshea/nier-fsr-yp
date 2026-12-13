@@ -18,6 +18,7 @@
 #include <d3d12.h>
 
 #include <cstdint>
+#include <vector>
 
 namespace shadow_once {
 
@@ -43,7 +44,8 @@ bool on_targets(const void* list, ID3D12Resource* color, ID3D12Resource* depth,
                 const D3D12_CPU_DESCRIPTOR_HANDLE* color_view, const D3D12_CPU_DESCRIPTOR_HANDLE* depth_view);
 // Vrai : cet effacement de la copie est inutile.
 bool skip_clear(const void* resource);
-void on_barriers(UINT count, const D3D12_RESOURCE_BARRIER* barriers);
+// Barrières à poser à la place de celles du jeu (peut être vide), ou nul. Valable jusqu'au prochain appel du même fil.
+const std::vector<D3D12_RESOURCE_BARRIER>* on_barriers(UINT count, const D3D12_RESOURCE_BARRIER* barriers);
 
 // Pipeline à lier à la place de `game` pour ce dessin, ou nul. Rebranche la copie si ce dessin en a besoin.
 ID3D12PipelineState* choose(ID3D12GraphicsCommandList* list, ID3D12PipelineState* game);
@@ -57,6 +59,7 @@ struct Counts {
     uint64_t alone = 0;      // dessins faits sans la copie
     uint64_t untouched = 0;  // dessins d'ombres d'un pipeline inconnu, faits comme le jeu
     uint64_t readers = 0;    // dessins du shader des surfaces transparentes, avec le décalage rendu
+    uint64_t openings = 0;   // fois où la profondeur a été ouverte à une lecture de plus
     unsigned views = 0;      // vues de la copie connues
     bool skipping = false;
     bool failed = false;

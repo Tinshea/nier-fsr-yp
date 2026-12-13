@@ -59,7 +59,10 @@ std::atomic<bool> g_skipping{false};       // la copie n'est plus écrite
 std::atomic<bool> g_failed{false};
 std::atomic<const void*> g_now_color{nullptr}, g_now_depth{nullptr};  // les mêmes que g_color et g_depth, sans verrou
 std::atomic<bool> g_now_redirected{false};
-std::atomic<UINT> g_depth_state{0};
+std::atomic<UINT> g_depth_state{0};     // état réel de la profondeur
+std::atomic<bool> g_opened{false};      // état élargi par nous, que le jeu ne connaît pas
+std::atomic<bool> g_opening_logged{false};
+std::atomic<uint64_t> g_openings{0};
 
 struct Pipeline {
     ID3D12PipelineState* alone = nullptr;   // dessin d'ombre sans la copie
@@ -243,7 +246,8 @@ void on_pipeline(ID3D12Device* device, ID3D12PipelineState* pipeline, const D3D1
 }
 
 bool active() {
-    return g_wanted.load(std::memory_order_relaxed) || g_now_redirected.load(std::memory_order_relaxed);
+    return g_wanted.load(std::memory_order_relaxed) || g_now_redirected.load(std::memory_order_relaxed) ||
+           g_opened.load(std::memory_order_relaxed);
 }
 
 void on_list_reset(const void* list) {
@@ -266,6 +270,7 @@ bool on_targets(const void* list, ID3D12Resource* color, ID3D12Resource* depth,
             g_now_color = g_color = color;
             g_now_depth = g_depth = depth;
             g_depth_state = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+            g_opened = false;
         }
         if (const bool wanted = g_want_redirect.load(); wanted != g_redirected) redirect_locked(wanted);
     }
@@ -279,28 +284,69 @@ bool skip_clear(const void* resource) {
     return g_skipping.load(std::memory_order_relaxed) && resource && resource == g_now_color.load();
 }
 
-void on_barriers(UINT count, const D3D12_RESOURCE_BARRIER* barriers) {
+const std::vector<D3D12_RESOURCE_BARRIER>* on_barriers(UINT count, const D3D12_RESOURCE_BARRIER* barriers) {
     const void* color = g_now_color.load(std::memory_order_relaxed);
     const void* depth = g_now_depth.load(std::memory_order_relaxed);
-    if (!barriers || !color) return;
-    for (UINT i = 0; i < count; ++i) {
-        if (barriers[i].Type != D3D12_RESOURCE_BARRIER_TYPE_TRANSITION) continue;
-        if (barriers[i].Transition.pResource == depth) g_depth_state = barriers[i].Transition.StateAfter;
+    if (!barriers || !color) return nullptr;
+    bool ours = false;
+    for (UINT i = 0; i < count && !ours; ++i) {
+        ours = barriers[i].Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION &&
+               (barriers[i].Transition.pResource == depth || barriers[i].Transition.pResource == color);
     }
-    if (!g_now_redirected.load(std::memory_order_relaxed)) return;
+    if (!ours) return nullptr;
+
+    thread_local std::vector<D3D12_RESOURCE_BARRIER> out;
+    out.clear();
+    bool changed = false;
+    size_t own = SIZE_MAX;  // la barrière de la profondeur dans ce lot
+    UINT read = 0;          // lectures de la copie ouvertes par ce lot
     for (UINT i = 0; i < count; ++i) {
-        const D3D12_RESOURCE_TRANSITION_BARRIER& t = barriers[i].Transition;
-        if (barriers[i].Type != D3D12_RESOURCE_BARRIER_TYPE_TRANSITION || t.pResource != color) continue;
-        const UINT read = t.StateAfter & kRead;
-        if (!read || (g_depth_state.load() & read) == read) continue;
-        // La copie va être lue alors que la profondeur ne peut pas l'être : on rend tout au jeu, pour de bon.
-        g_failed = true;
-        g_want_redirect = g_skipping = false;
-        const std::lock_guard lock(g_mutex);
-        if (g_redirected) redirect_locked(false);
-        diag::log("ombres écrites une fois : profondeur illisible quand la copie est lue (0x%X, il faut 0x%X), coupé",
-                  g_depth_state.load(), read);
+        D3D12_RESOURCE_BARRIER b = barriers[i];
+        if (b.Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION && b.Transition.pResource == color) {
+            read |= b.Transition.StateAfter & kRead;
+        } else if (b.Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION && b.Transition.pResource == depth) {
+            if (g_opened.load()) {
+                // Le jeu la croit dans l'état d'avant notre ouverture.
+                changed = true;
+                const D3D12_RESOURCE_STATES after = b.Transition.StateAfter, now = static_cast<D3D12_RESOURCE_STATES>(g_depth_state.load());
+                if (after && (after & ~now) == 0) continue;  // déjà permis : rien à faire
+                b.Transition.StateBefore = now;
+                g_opened = false;
+            }
+            g_depth_state = b.Transition.StateAfter;
+            own = out.size();
+        }
+        out.push_back(b);
     }
+    const UINT state = g_depth_state.load();
+    if (g_now_redirected.load(std::memory_order_relaxed) && (state & read) != read) {
+        if (state && (state & ~static_cast<UINT>(kRead)) == 0) {
+            // La copie s'ouvre à une étape de plus que la profondeur (vu en jeu : 0xC0 contre 0x80) : on ouvre aussi la
+            // profondeur, et on le défait à la prochaine demande du jeu.
+            const auto open = static_cast<D3D12_RESOURCE_STATES>(state | read);
+            if (own != SIZE_MAX) {
+                out[own].Transition.StateAfter = open;
+            } else {
+                D3D12_RESOURCE_BARRIER b{};
+                b.Transition = {static_cast<ID3D12Resource*>(const_cast<void*>(depth)), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                                static_cast<D3D12_RESOURCE_STATES>(state), open};
+                out.push_back(b);
+            }
+            g_depth_state = open;
+            g_opened = changed = true;
+            if (g_openings.fetch_add(1) == 0 && !g_opening_logged.exchange(true)) {
+                diag::log("ombres écrites une fois : profondeur ouverte à une lecture de plus (0x%X, la copie demande 0x%X)", state, read);
+            }
+        } else {
+            // La copie va être lue alors que la profondeur ne peut pas l'être : on rend tout au jeu, pour de bon.
+            g_failed = true;
+            g_want_redirect = g_skipping = false;
+            const std::lock_guard lock(g_mutex);
+            if (g_redirected) redirect_locked(false);
+            diag::log("ombres écrites une fois : profondeur illisible quand la copie est lue (0x%X, il faut 0x%X), coupé", state, read);
+        }
+    }
+    return changed ? &out : nullptr;
 }
 
 ID3D12PipelineState* choose(ID3D12GraphicsCommandList* list, ID3D12PipelineState* game) {
@@ -356,6 +402,7 @@ Counts take() {
     out.alone = g_alone.exchange(0);
     out.untouched = g_untouched.exchange(0);
     out.readers = g_readers.exchange(0);
+    out.openings = g_openings.exchange(0);
     out.views = g_view_count.load();
     out.skipping = g_skipping.load();
     out.failed = g_failed.load();

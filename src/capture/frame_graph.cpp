@@ -758,11 +758,13 @@ void STDMETHODCALLTYPE barrier_hook(ID3D12GraphicsCommandList* self, UINT count,
             }
         }
     }
-    if (shadow_once::active()) {
-        shadow_once::on_barriers(count, barriers);
-    }
+    const auto* changed = shadow_once::active() ? shadow_once::on_barriers(count, barriers) : nullptr;
     cost.stop();
-    ORIGINAL(BarrierFn, slot::kListResourceBarrier)(self, count, barriers);
+    if (!changed) {
+        ORIGINAL(BarrierFn, slot::kListResourceBarrier)(self, count, barriers);
+    } else if (!changed->empty()) {
+        ORIGINAL(BarrierFn, slot::kListResourceBarrier)(self, static_cast<UINT>(changed->size()), changed->data());
+    }
     fsr_control::on_barriers(self, count, barriers);
     if (recording() && barriers) {
         copy_finished_targets(self, count, barriers);
@@ -1832,9 +1834,10 @@ void update_list_hooks() {
         }
         if (const shadow_once::Counts once = shadow_once::take(); once.alone || once.skipping || once.failed) {
             diag::log("ombres écrites une fois sur 1500 images, par image : %.0f dessins sans la copie, %.0f comme le jeu, "
-                      "%.0f lectures de la profondeur ; %u vues connues%s",
+                      "%.0f lectures de la profondeur ; %u vues connues ; %llu ouvertures en tout%s",
                       static_cast<double>(once.alone) / 1500.0, static_cast<double>(once.untouched) / 1500.0,
-                      static_cast<double>(once.readers) / 1500.0, once.views, once.failed ? " ; COUPÉ" : "");
+                      static_cast<double>(once.readers) / 1500.0, once.views,
+                      static_cast<unsigned long long>(once.openings), once.failed ? " ; COUPÉ" : "");
         }
         if (shadow_trim::ready()) {
             const shadow_trim::Counts trim = shadow_trim::take();
