@@ -477,7 +477,7 @@ void system_page(const report::Run& run) {
         row("Windows", run.os);
         row("Upscaler", run.fsr ? "FSR " + run.upscaler + ", " + run.mode : std::string("off"));
         number("Sharpness", "%.0f %%", run.sharpness);
-        row("Frame generation", run.frame_generation ? "on" : "off");
+        row("Frame generation", !run.frame_generation ? "off" : !run.fsr && run.fast_frame_generation ? "on, fast" : "on");
         row("Reactive mask", run.reactive_mask ? "on" : "off");
         row("Object velocity", run.object_velocity ? "on" : "off");
         number("NAMS render scale", "%.2fx", run.render_scale);

@@ -195,7 +195,8 @@ std::string to_json(const RunResult& run) {
     w.begin_object("nier_fsr");
     w.boolean("fsr", s.fsr).string("upscaler", s.upscaler).string("mode", s.mode)
         .integer("sharpness", s.sharpness_percent).boolean("frame_generation", s.frame_generation)
-        .boolean("reactive_mask", s.reactive_mask).boolean("object_velocity", s.object_velocity);
+        .boolean("reactive_mask", s.reactive_mask).boolean("object_velocity", s.object_velocity)
+        .boolean("fast_frame_generation", s.fast_frame_generation);
     w.end_object();
     w.begin_object("lodmod");
     optional_number(w, "render_scale", s.render_scale);

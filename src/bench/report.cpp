@@ -162,6 +162,7 @@ bool parse_run(const std::string& input, Run& out, std::string& error) {
     out.mode = text(fsr, "mode");
     out.sharpness = static_cast<int>(number(fsr, "sharpness"));
     out.frame_generation = boolean(fsr, "frame_generation");
+    out.fast_frame_generation = boolean(fsr, "fast_frame_generation");  // absent from older files: false
     out.reactive_mask = boolean(fsr, "reactive_mask");
     out.object_velocity = boolean(fsr, "object_velocity");
     for (const Value& scene : scenes->array) {

@@ -18,6 +18,7 @@ SYSTEM = {k: str for k in ("gpu", "driver", "display", "game_bin_sha256", "nier_
                            "plugin_version", "os")}
 NIER_FSR = {"fsr": bool, "upscaler": str, "mode": str, "sharpness": int, "frame_generation": bool,
             "reactive_mask": bool, "object_velocity": bool}
+NIER_FSR_LATER = ("fast_frame_generation",)  # absent from older files
 DIST = {"mean": NUM, "median": NUM, "stddev": NUM, "p99": NUM, "p999": NUM, "max": NUM, "count": int}
 SEGMENT = {"name": str, "variant": str, "seconds": NUM, "warmup_seconds": NUM, "frames_rendered": int,
            "frames_warmup": int, "frames_displayed": int, "fps_rendered": dict, "fps_displayed": dict,
@@ -62,7 +63,7 @@ def validate(run: dict) -> list[str]:
     settings = run["settings"]
     _check(settings, {"nier_fsr": dict, "lodmod": dict, "nier_fsr_file": (dict, type(None))}, "settings", problems)
     if isinstance(settings.get("nier_fsr"), dict):
-        _check(settings["nier_fsr"], NIER_FSR, "settings.nier_fsr", problems)
+        _check(settings["nier_fsr"], NIER_FSR, "settings.nier_fsr", problems, optional=NIER_FSR_LATER)
         if settings["nier_fsr"].get("upscaler") not in ("4", "3.1"):
             problems.append("settings.nier_fsr.upscaler: must be \"4\" or \"3.1\"")
         if settings["nier_fsr"].get("mode") not in MODES:

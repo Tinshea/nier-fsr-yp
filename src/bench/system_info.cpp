@@ -236,6 +236,7 @@ Settings settings() {
     s.mode = mode >= 0 && mode < 6 ? kModes[mode] : "off";
     s.sharpness_percent = static_cast<int>(menu::sharpness() * 100.0f + 0.5f);
     s.frame_generation = menu::frame_generation_enabled();
+    s.fast_frame_generation = menu::fast_frame_generation_enabled();
     s.reactive_mask = menu::reactive_mask_wanted();
     s.object_velocity = menu::object_velocity_enabled();
     const std::wstring store = menu::store();

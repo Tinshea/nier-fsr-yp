@@ -49,6 +49,15 @@
       "description": "AMD frame generation (experimental), with or without FSR. With FSR off, the game keeps its own full-resolution image. Applies right away, no restart. Keep AFMF off."
     },
     {
+      "key": "fast_frame_generation",
+      "label": "Fast frame generation",
+      "type": "bool",
+      "default": true,
+      "restart_required": false,
+      "group": "graphics",
+      "description": "With FSR off, frame generation works from depth and motion 1.5 times smaller per side: about 10% more FPS measured. Only the generated frames change: thin edges may be a little less precise in motion. No effect with FSR on. Applies right away."
+    },
+    {
       "key": "mode",
       "label": "FSR mode",
       "type": "enum",
