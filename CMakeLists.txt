@@ -18,7 +18,7 @@ add_library(nier_fsr SHARED
     src/fsr/blur_force.cpp
     src/hooks/patch.cpp
     src/hooks/d3d12_hooks.cpp src/hooks/memory_pool.cpp src/hooks/spin_fix.cpp
-    src/hooks/load_clear.cpp src/hooks/pad_poll.cpp src/hooks/time_step.cpp
+    src/hooks/load_clear.cpp src/hooks/pad_poll.cpp src/hooks/time_step.cpp src/hooks/state_filter.cpp
     src/hooks/slots_check.cpp
     src/capture/frame_graph.cpp
     src/capture/shader_patch.cpp
@@ -259,6 +259,13 @@ add_executable(time_step_test tests/time_step_test.cpp src/hooks/time_step.cpp s
 target_include_directories(time_step_test PRIVATE src)
 add_test(NAME time_step COMMAND time_step_test ${CMAKE_SOURCE_DIR}/tests/data/bench/park_fsr31_quality_fg_frame_ms.txt)
 set_tests_properties(time_step PROPERTIES RESOURCE_LOCK log)
+
+# Commandes répétées de la file de NAMS. « state_filter_test <NAMS.exe> » : à la main, sur le vrai code de NAMS.
+add_executable(state_filter_test tests/state_filter_test.cpp src/hooks/state_filter.cpp src/hooks/time_step.cpp src/diag/log.cpp
+               src/diag/file_watch.cpp)
+target_include_directories(state_filter_test PRIVATE src)
+add_test(NAME state_filter COMMAND state_filter_test)
+set_tests_properties(state_filter PROPERTIES RESOURCE_LOCK log)
 
 # Petits à-coups : le rapport nomme la fonction qui attend et celle qui travaille.
 add_executable(hitch_sampler_test tests/hitch_sampler_test.cpp src/bench/hitch_sampler.cpp)

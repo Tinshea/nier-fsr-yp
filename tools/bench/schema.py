@@ -19,7 +19,7 @@ SYSTEM = {k: str for k in ("gpu", "driver", "display", "game_bin_sha256", "nier_
 NIER_FSR = {"fsr": bool, "upscaler": str, "mode": str, "sharpness": int, "frame_generation": bool,
             "reactive_mask": bool, "object_velocity": bool}
 NIER_FSR_LATER = ("fast_frame_generation", "lean_meshes", "smooth_loading", "shadow_once", "empty_pads",
-                  "jump_control", "even_steps")  # absent from older files
+                  "jump_control", "even_steps", "skip_repeats")  # absent from older files
 DIST = {"mean": NUM, "median": NUM, "stddev": NUM, "p99": NUM, "p999": NUM, "max": NUM, "count": int}
 SEGMENT = {"name": str, "variant": str, "seconds": NUM, "warmup_seconds": NUM, "frames_rendered": int,
            "frames_warmup": int, "frames_displayed": int, "fps_rendered": dict, "fps_displayed": dict,

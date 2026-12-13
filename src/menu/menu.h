@@ -15,7 +15,7 @@ bool install(std::uint8_t* base);
 // bench/menu_press.h. `open` n'est qu'un repli, appelé si la liste de la ligne Benchmark est validée.
 void set_benchmark_action(void (*open)());
 // Sa place dans la page et le nombre de lignes de la page, et si NAMS a déjà lu la ligne (page affichée).
-constexpr std::uint32_t kBenchRowIndex = 22, kResultsRowIndex = 23, kBenchPageRows = 25;
+constexpr std::uint32_t kBenchRowIndex = 23, kResultsRowIndex = 24, kBenchPageRows = 26;
 bool bench_row_seen();
 
 // Valeurs des réglages, enregistrées dans <jeu>\nams\_internal\nier_fsr.json, que le launcher YP modifie aussi.
@@ -59,5 +59,7 @@ bool empty_pads_enabled();
 // Contrôle des sauts comme à 60 FPS, et pas de mouvement réguliers (hooks/time_step.h). Off par défaut ; s'appliquent aussitôt.
 bool jump_control_enabled();
 bool even_steps_enabled();
+// Commandes répétées non envoyées à NAMS (hooks/state_filter.h). Off par défaut ; s'applique aussitôt.
+bool skip_repeats_enabled();
 
 }  // namespace menu

@@ -527,7 +527,8 @@ Rules that still apply to every one of them:
 - the **first** time each kind of write runs in game, it is tested in a launch the user agreed to (§ 0.3);
 - agreed on 2026-12-13, outside runs too, off by default: the pointer to `XInputGetState` in the game's import table
   (`hooks/pad_poll`); the player's horizontal speed in the air and the frame step, with two jumps in the code of `game.bin`
-  (`hooks/time_step`);
+  (`hooks/time_step`); NAMS's command queue, where commands that repeat a state are left out, with two jumps in the code of
+  `NAMS.exe` (`hooks/state_filter`);
 - anything outside this list still needs the user's agreement (§ 0.5).
 
 ---
@@ -828,6 +829,7 @@ Known `nier_fsr.json` keys **[VERIFIED]**:
 | `empty_pads` | `true`, `false` |
 | `jump_control` | `true`, `false` (acts above 60 FPS only) |
 | `even_steps` | `true`, `false` |
+| `skip_repeats` | `true`, `false` |
 
 Plus the new benchmark keys (§ 8.1). An unknown key stops with `E_CONFIG_KEY`.
 

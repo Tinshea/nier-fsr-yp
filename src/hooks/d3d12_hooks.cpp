@@ -29,6 +29,7 @@
 #include "menu/menu.h"
 #include "hooks/load_clear.h"
 #include "hooks/pad_poll.h"
+#include "hooks/state_filter.h"
 #include "hooks/time_step.h"
 #include "hooks/memory_pool.h"
 #include "hooks/spin_fix.h"
@@ -201,6 +202,7 @@ void report_resources() {
     hooks::load_clear::update(menu::smooth_loading_enabled());
     hooks::pad_poll::update(menu::empty_pads_enabled());
     hooks::time_step::update(menu::jump_control_enabled(), menu::even_steps_enabled());
+    hooks::state_filter::update(menu::skip_repeats_enabled());
     if (++frames < 1500) {
         return;
     }

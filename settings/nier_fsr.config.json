@@ -184,6 +184,15 @@
       "restart_required": false,
       "group": "graphics",
       "description": "Experimental. The game moves by a slightly different step every frame; this evens the steps out, for a steadier motion. Does not change the FPS. Applies right away."
+    },
+    {
+      "key": "skip_repeats",
+      "label": "Skip repeated commands",
+      "type": "bool",
+      "default": false,
+      "restart_required": false,
+      "group": "graphics",
+      "description": "Experimental. One in five commands the game sends to NAMS sets what is already set; this leaves them out, after a check of a few seconds. At best 1 to 2% more FPS, not measured yet. Applies right away."
     }
   ]
 }
