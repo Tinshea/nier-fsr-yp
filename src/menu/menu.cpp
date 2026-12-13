@@ -135,11 +135,11 @@ constexpr Setting kSettings[kOurRows] = {
      "Skip Unseen Shadow Objects soit activé. Appliqué tout de suite.",
      nullptr, 2, 0},
     {"nier_loading", "Smoother Map Loading",
-     "Experimental. Skips a useless clearing of memory when the game loads map files: about 15 hitches per benchmark "
+     "Skips a useless clearing of memory when the game loads map files: about 15 hitches per benchmark "
      "become 1. Average FPS hardly changes. Applied right away.",
-     "Expérimental. Évite un effacement de mémoire inutile quand le jeu charge les fichiers de la carte : environ 15 "
+     "Évite un effacement de mémoire inutile quand le jeu charge les fichiers de la carte : environ 15 "
      "à-coups par benchmark deviennent 1. Les FPS moyens ne changent presque pas. Appliqué tout de suite.",
-     nullptr, 2, 1},
+     nullptr, 2, 0},
 #if NIER_FSR_BENCH
     {"nier_bench", "Benchmark",
      "Press to start the benchmark (about five minutes, no save needed).",

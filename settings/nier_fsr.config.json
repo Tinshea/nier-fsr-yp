@@ -144,10 +144,10 @@
       "key": "smooth_loading",
       "label": "Smoother map loading",
       "type": "bool",
-      "default": false,
+      "default": true,
       "restart_required": false,
       "group": "graphics",
-      "description": "Experimental. Skips a useless clearing of memory when the game loads map files: about 15 hitches per benchmark become 1. Average FPS hardly changes. Applies right away."
+      "description": "Skips a useless clearing of memory when the game loads map files: about 15 hitches per benchmark become 1. Average FPS hardly changes. Applies right away."
     }
   ]
 }

@@ -23,7 +23,7 @@ Setting to use: FSR off, frame generation on, 2560x1440. Always compare with the
 8. **Motion blur and transparent draws.** One `passcost.txt` line for `4b724da8` (blur, should now be about 0) and one for
    `c9f0260b d86b4a2a 721e4f4a b2144b07` (effects), FSR off, in a place with smoke or fire.
 9. **Small hitches.** Keep AMD's metrics overlay off in every trial (`b4_s72`). Useless clearing of memory left out: 15 hitches per
-   show become 1 (`b4_s75`). Next: a menu setting, then a normal play session to look at the image and the stability.
+   show become 1 (`b4_s75`). "Smoother Map Loading", on by default (user's decision). Next: a play session seen in the log.
 10. **Asynchronous frame generation: done, stays off** (`b4_s68`: no gain, more slow frames).
 
 ## Open questions

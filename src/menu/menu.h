@@ -50,7 +50,7 @@ bool shadow_trim_enabled();
 bool fast_frame_generation_enabled();
 // Modèles allégés (fsr/shadow_trim.h). On par défaut ; s'applique aussitôt, seulement si le tri des ombres est actif.
 bool lean_meshes_enabled();
-// Chargement de la carte sans effacement inutile (hooks/load_clear.h). Off par défaut ; s'applique aussitôt.
+// Chargement de la carte sans effacement inutile (hooks/load_clear.h). On par défaut ; s'applique aussitôt.
 bool smooth_loading_enabled();
 
 }  // namespace menu

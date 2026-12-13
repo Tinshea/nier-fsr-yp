@@ -170,11 +170,11 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(write_store("{\n  \"lean_meshes\": false\n}"));
     menu::refresh();
     CHECK(!menu::lean_meshes_enabled());
-    // Chargement de la carte : coupé par défaut, et quand le fichier n'en parle pas.
-    CHECK(!menu::smooth_loading_enabled());
-    CHECK(write_store("{\n  \"smooth_loading\": true\n}"));
+    // Chargement de la carte : actif par défaut, et quand le fichier n'en parle pas.
+    CHECK(menu::smooth_loading_enabled());
+    CHECK(write_store("{\n  \"smooth_loading\": false\n}"));
     menu::refresh();
-    CHECK(menu::smooth_loading_enabled() && menu::lean_meshes_enabled());
+    CHECK(!menu::smooth_loading_enabled() && menu::lean_meshes_enabled());
     // Vitesse des objets : utile avec FSR ou la génération d'images, pas sans les deux.
     CHECK(write_store("{\n  \"fsr\": false,\n  \"frame_generation\": false\n}"));
     menu::refresh();
@@ -299,11 +299,11 @@ int wmain(int argc, wchar_t** argv) {
     reinterpret_cast<void (*)(const void*, std::uint32_t)>(list.items[16].vtable[7])(list.items[16].row, 1);
     menu::refresh();
     CHECK(!menu::lean_meshes_enabled() && written("\"lean_meshes\": false"));
-    CHECK(written("\"smooth_loading\": false"));
+    CHECK(written("\"smooth_loading\": true"));
     Sleep(20);
-    reinterpret_cast<void (*)(const void*, std::uint32_t)>(list.items[17].vtable[7])(list.items[17].row, 0);
+    reinterpret_cast<void (*)(const void*, std::uint32_t)>(list.items[17].vtable[7])(list.items[17].row, 1);
     menu::refresh();
-    CHECK(menu::smooth_loading_enabled() && !menu::lean_meshes_enabled() && written("\"smooth_loading\": true"));
+    CHECK(!menu::smooth_loading_enabled() && !menu::lean_meshes_enabled() && written("\"smooth_loading\": false"));
     DeleteFileA("menu_store.json");
     // La ligne de netteté est une liste de 5 choix, à 50 % par défaut.
     const std::uint8_t* sharp = list.items[6].row;

@@ -1,4 +1,4 @@
-// "Smoother Map Loading" (menu, Off by default; notes/bench/b4.md, "A useless clearing of memory").
+// "Smoother Map Loading" (menu, On by default; notes/bench/b4.md, "A useless clearing of memory").
 //
 // To load a file, the game takes its size, allocates a block of exactly that size, then reads the whole file into it. NAMS's
 // heap clears every block it gives: 10 to 15 ms on the Present thread for the large files of the map, for zeros that the
