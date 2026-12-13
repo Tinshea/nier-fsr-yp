@@ -5,7 +5,11 @@
 #include <cstring>
 #include <functional>
 
+#include <d3dcompiler.h>
+#include <wrl/client.h>
+
 #include "capture/shadow_mask_vs.inc"
+#include "fsr/motion_shader.h"
 
 namespace capture::shader_patch {
 namespace {
@@ -283,6 +287,17 @@ bool edit_motion_blur(std::vector<uint32_t>& tokens, const std::vector<Instructi
 
 bool signed_object_velocity(const void* code, size_t size, std::vector<uint8_t>& out) {
     return rewrite_code(code, size, 1, &edit_object_velocity, out);
+}
+
+bool marked_object_velocity(const void*, size_t, std::vector<uint8_t>& out) {
+    Microsoft::WRL::ComPtr<ID3DBlob> made, errors;
+    if (FAILED(D3DCompile(fsr::kObjectVelocityPixel, sizeof(fsr::kObjectVelocityPixel) - 1, nullptr, nullptr, nullptr, "main",
+                          "ps_5_0", 0, 0, &made, &errors))) {
+        return false;
+    }
+    const auto* bytes = static_cast<const uint8_t*>(made->GetBufferPointer());
+    out.assign(bytes, bytes + made->GetBufferSize());
+    return true;
 }
 
 bool neutral_camera_velocity(const void* code, size_t size, std::vector<uint8_t>& out) {

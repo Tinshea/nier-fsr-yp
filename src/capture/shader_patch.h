@@ -38,6 +38,10 @@ bool scale_mul_result(const void* code, size_t size, unsigned instruction, float
 // shader n'a pas la forme attendue (rien n'est alors modifié).
 bool signed_object_velocity(const void* code, size_t size, std::vector<uint8_t>& out);
 
+// P4 : pixel shader de la vitesse des objets (`f69e587412ba4850`) : remplacé par une version qui marque ses pixels
+// (voir fsr/motion_shader.h). `code` n'est pas lu : à n'appeler que pour ce shader.
+bool marked_object_velocity(const void* code, size_t size, std::vector<uint8_t>& out);
+
 // P4 : pixel shader de la vitesse de la caméra (`4f81d3c6a6ea2fae`) : écrit le neutre partout, pour que la cible de
 // vitesse ne contienne que celle des objets.
 bool neutral_camera_velocity(const void* code, size_t size, std::vector<uint8_t>& out);

@@ -284,6 +284,12 @@ add_executable(jitter_test tests/jitter_test.cpp src/fsr/jitter.cpp)
 target_include_directories(jitter_test PRIVATE src)
 add_test(NAME jitter COMMAND jitter_test)
 
+# Mouvements donnés à FSR et à la génération d'images : les vrais shaders, sur la carte logicielle.
+add_executable(motion_shader_test tests/motion_shader_test.cpp src/capture/shader_patch.cpp)
+target_include_directories(motion_shader_test PRIVATE src)
+target_link_libraries(motion_shader_test PRIVATE d3d11 d3dcompiler)
+add_test(NAME motion_shader COMMAND motion_shader_test)
+
 add_executable(blur_force_test tests/blur_force_test.cpp src/fsr/blur_force.cpp src/diag/log.cpp src/diag/file_watch.cpp)
 target_include_directories(blur_force_test PRIVATE src)
 target_link_libraries(blur_force_test PRIVATE shell32 ole32)

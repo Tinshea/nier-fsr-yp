@@ -269,6 +269,18 @@ bool is_scene(const void* color, const void* depth) {
     return true;
 }
 
+// Éclairage de la peau (voir jitter::is_skin_light).
+bool is_skin_light(const void* color, const void* depth) {
+    const std::shared_lock lock(g_registry_mutex);
+    const auto c = g_resources.find(color);
+    const auto d = g_resources.find(depth);
+    return c != g_resources.end() && d != g_resources.end() &&
+           jitter::is_skin_light(depth, g_main_depth.load(std::memory_order_relaxed),
+                                 c->second.role == dump::Role::None &&
+                                     c->second.desc.Format == DXGI_FORMAT_R11G11B10_FLOAT && full_size(c->second.desc),
+                                 full_size(d->second.desc));
+}
+
 bool is_scene_color(const void* color) {
     const std::shared_lock lock(g_registry_mutex);
     const auto found = g_resources.find(color);
@@ -797,6 +809,7 @@ void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT co
     diag::hook_cost::Scope cost;
     bool prepass = false;
     bool scene = false;
+    bool skin_light = false;
     if (depth && g_search.load(std::memory_order_relaxed)) {
         note_binding(count, targets, *depth);
     }
@@ -820,6 +833,7 @@ void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT co
             g_main_depth = depth_resource;
         } else {
             scene = is_scene(color, depth_resource);
+            skin_light = !scene && jitter::enabled() && is_skin_light(color, depth_resource);
         }
     }
     {
@@ -976,7 +990,7 @@ void STDMETHODCALLTYPE set_targets_hook(ID3D12GraphicsCommandList* self, UINT co
     }
 
     D3D12_VIEWPORT adjusted[D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
-    const UINT viewports = jitter::on_targets(self, prepass || scene, adjusted);
+    const UINT viewports = jitter::on_targets(self, prepass || scene || skin_light, adjusted);
     if (viewports) {
         ORIGINAL(ViewportsFn, slot::kListRSSetViewports)(self, viewports, adjusted);
         if (recording()) {
@@ -1274,17 +1288,19 @@ struct Made {
     ID3D12PipelineState* always = nullptr;
 };
 
-// P4 : les trois shaders du jeu qui font la vitesse et le flou de mouvement (voir notes/passes.md).
+// P4 : les shaders du jeu qui font la vitesse et le flou de mouvement (voir notes/passes.md).
 struct VelocityShader {
     uint64_t fingerprint;
     bool vertex;
     bool (*patch)(const void*, size_t, std::vector<uint8_t>&);
     const char* name;
+    bool reads_screen = false;  // lit l'écran par ses coordonnées d'entrée : à adapter aussi à la zone réduite
 };
+const uint64_t kObjectVelocityPixel = 0xf69e587412ba4850ull;
 const VelocityShader kVelocityShaders[] = {
     {0xa4f4147be50789eeull, true, &shader_patch::signed_object_velocity, "vitesse des objets (signe, sans seuil ni étirement)"},
-    {0x4f81d3c6a6ea2faeull, false, &shader_patch::neutral_camera_velocity, "vitesse de la caméra (neutre)"},
-    {0x4b724da853e48ecfull, false, &shader_patch::disable_motion_blur, "flou de mouvement (coupé)"},
+    {0x4f81d3c6a6ea2faeull, false, &shader_patch::neutral_camera_velocity, "vitesse de la caméra (neutre)", true},
+    {0x4b724da853e48ecfull, false, &shader_patch::disable_motion_blur, "flou de mouvement (coupé)", true},
 };
 
 uint64_t print_of(const D3D12_SHADER_BYTECODE& code) {
@@ -1400,6 +1416,13 @@ Made make_variants(ID3D12Device* self, const D3D12_GRAPHICS_PIPELINE_STATE_DESC*
                 continue;
             }
             D3D12_GRAPHICS_PIPELINE_STATE_DESC replaced = *desc;
+            // Objets : les pixels sont aussi marqués, seulement avec la vitesse corrigée (sinon un déplacement négatif,
+            // mis à zéro par le jeu, passerait pour un objet immobile).
+            std::vector<uint8_t> marked;
+            if (shader.vertex && print_of(desc->PS) == kObjectVelocityPixel &&
+                shader_patch::marked_object_velocity(desc->PS.pShaderBytecode, desc->PS.BytecodeLength, marked)) {
+                replaced.PS = {marked.data(), marked.size()};
+            }
             (shader.vertex ? replaced.VS : replaced.PS) = {patched.data(), patched.size()};
             const HRESULT made = create(replaced, out.always);
             if (!SUCCEEDED(made)) {
@@ -1407,10 +1430,10 @@ Made make_variants(ID3D12Device* self, const D3D12_GRAPHICS_PIPELINE_STATE_DESC*
                 diag::log("P4 : %s : version refusée (0x%08x)", shader.name, static_cast<unsigned>(made));
                 continue;
             }
-            diag::log("P4 : %s : version prête", shader.name);
+            diag::log("P4 : %s : version prête%s", shader.name, marked.empty() ? "" : ", pixels marqués");
             // Zone réduite (P2) : le flou lit l'écran par ses coordonnées d'entrée, comme les autres passes.
             std::vector<uint8_t> scaled;
-            if (!shader.vertex && reduced &&
+            if (shader.reads_screen && reduced &&
                 shader_patch::scale_input_uv(patched.data(), patched.size(), inverse, {}, scaled)) {
                 D3D12_GRAPHICS_PIPELINE_STATE_DESC in_region = *desc;
                 in_region.PS = {scaled.data(), scaled.size()};

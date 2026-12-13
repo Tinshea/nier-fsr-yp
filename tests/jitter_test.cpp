@@ -81,6 +81,16 @@ int main() {
     const jitter::Offset second = jitter::current(&list);
     CHECK(!near_to(first.x, second.x) || !near_to(first.y, second.y));
 
+    // Éclairage de la peau : seulement avec une autre profondeur, les deux textures en plein écran, et après la
+    // pré-passe (profondeur de la scène connue).
+    const int scene_depth = 0, skin_depth = 0;
+    CHECK(jitter::is_skin_light(&skin_depth, &scene_depth, true, true));
+    CHECK(!jitter::is_skin_light(&scene_depth, &scene_depth, true, true));
+    CHECK(!jitter::is_skin_light(&skin_depth, nullptr, true, true));
+    CHECK(!jitter::is_skin_light(nullptr, &scene_depth, true, true));
+    CHECK(!jitter::is_skin_light(&skin_depth, &scene_depth, false, true));
+    CHECK(!jitter::is_skin_light(&skin_depth, &scene_depth, true, false));
+
     jitter::set_enabled(false);
     CHECK(near_to(jitter::current(&list).x, 0));
     return 0;

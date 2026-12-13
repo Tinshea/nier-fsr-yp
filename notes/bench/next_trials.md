@@ -38,9 +38,10 @@ Setting to use: FSR off, frame generation on, 2560x1440. Always compare with the
 
 ## Open questions
 
-- Roller coaster of the park: 2B and the car blurred by frame generation (cause read in the code), rail shadows flickering (cause
+- Roller coaster of the park: 2B and the car blurred by frame generation (fix written, not seen in the game; unknown for the car), rail shadows flickering (cause
   open; first test: "Half-Rate Distant Shadows" off).
-- 2B shakes with FSR on. Likely cause found by reading: the skin light pass does not get FSR's shift (end of `b4.md`). Fix not written.
+- 2B shakes with FSR on. Likely cause found by reading: the skin light pass did not get FSR's shift (end of `b4.md`). Fix
+  written, not seen in the game.
 - The blue screen of `b4_s62` and the two freezes in the park (`b4_s51`, `b4_s54`): nothing to run on purpose, read the
   dump if one comes back. After a blue screen, turn "Skip Unseen Shadow Objects" off first.
 - README figures against the game without FSR.

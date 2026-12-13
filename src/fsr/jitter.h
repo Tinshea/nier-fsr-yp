@@ -37,6 +37,14 @@ void on_viewports(const void* list, UINT count, const D3D12_VIEWPORT* viewports,
 // Renvoie le nombre de viewports à redéfinir (0 : rien à faire).
 UINT on_targets(const void* list, bool scene, D3D12_VIEWPORT* out);
 
+// Éclairage de la peau : seule passe de géométrie de la scène dessinée avec sa propre profondeur. Le matériau de la peau
+// lit ensuite ce résultat à sa position à l'écran : il lui faut le même décalage, sinon la lumière glisse sur la peau.
+// `hdr_screen` : la cible est R11G11B10F en plein écran et n'est pas la couleur de la scène ; `depth_screen` : la
+// profondeur est en plein écran.
+inline bool is_skin_light(const void* depth, const void* scene_depth, bool hdr_screen, bool depth_screen) {
+    return depth && scene_depth && depth != scene_depth && hdr_screen && depth_screen;
+}
+
 // La scène est copiée au milieu de son dessin, puis relue par un dessin plein écran, profondeur encore
 // branchée. Décaler ce dessin-là déplacerait une seconde fois une image déjà décalée : plus de décalage
 // jusqu'au prochain changement de cibles. Renvoie le nombre de viewports à redéfinir (0 : rien à faire).

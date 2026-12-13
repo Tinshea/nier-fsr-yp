@@ -16,6 +16,7 @@
 #include <mutex>
 
 #include "diag/log.h"
+#include "fsr/motion_shader.h"
 
 namespace fsr {
 namespace {
@@ -24,56 +25,6 @@ namespace {
 std::atomic<const void*> g_upscaled_list{nullptr};
 std::atomic<ID3D12Resource*> g_upscaled_color{nullptr};
 std::atomic<D3D12_RESOURCE_STATES> g_upscaled_state{D3D12_RESOURCE_STATE_COMMON};
-
-// Recopie la profondeur en flottant et calcule d'où venait chaque pixel (mouvement de la caméra seul).
-constexpr char kShader[] = R"(
-cbuffer Constants : register(b0) {
-    row_major float4x4 reprojection;
-    float2 size;
-    float2 jitter;
-    uint moving;
-    float2 vel_extent;  // P4 : taille, en texels, de la zone de la cible de vitesse qui couvre la zone de rendu
-    uint use_velocity;
-    float vel_scale;    // P4 : durée de l'image / 1/60 s (la vitesse du jeu vaut pour un pas de 60 Hz)
-    float2 source;      // zone lue dans la profondeur ; égale à size, sauf préparation réduite (Inputs::coarse)
-};
-Texture2D<float> depth_in : register(t0);
-Texture2D<float4> velocity_in : register(t1);
-RWTexture2D<float> depth_out : register(u0);
-RWTexture2D<float2> motion_out : register(u1);
-
-[numthreads(8, 8, 1)]
-void main(uint3 id : SV_DispatchThreadID) {
-    if (any(id.xy >= uint2(size))) {
-        return;
-    }
-    const uint2 from = min(uint2((float2(id.xy) + 0.5) * (source / size)), uint2(source) - 1);
-    const float2 uv = (float2(from) + 0.5 - jitter) / source;
-    const float z = depth_in[from];
-    depth_out[id.xy] = z;
-    float2 motion = 0;
-    if (moving) {
-        // Le pixel jittéré montre le point qui, sans jitter, tomberait en (centre - jitter).
-        const float4 before = mul(reprojection, float4(uv.x * 2 - 1, 1 - uv.y * 2, z, 1));
-        if (before.w > 1e-6) {
-            motion = (float2(before.x, -before.y) / before.w * 0.5 + 0.5 - uv) * size;  // en pixels
-        }
-    }
-    if (use_velocity) {
-        // Vitesse des objets du jeu (RGBA8, neutre à 128) : position courante moins précédente, en NDC, multipliée
-        // par 10 puis codée 0,5 + 2 x. FSR veut l'inverse (précédente moins courante), en pixels, y vers le bas.
-        // La vitesse de la caméra n'est pas dans cette cible (shader neutralisé) : un pixel non neutre est un objet.
-        const uint2 extent = uint2(vel_extent);
-        const uint2 texel = min(uint2(max(uv, 0) * vel_extent), extent - 1);
-        const float2 delta = velocity_in[texel].xy * 255.0 - 128.0;
-        if (any(abs(delta) > 1.0)) {
-            const float2 ndc = delta / 255.0 / 20.0 * vel_scale;
-            motion = float2(-ndc.x * size.x * 0.5, ndc.y * size.y * 0.5);
-        }
-    }
-    motion_out[id.xy] = motion;
-}
-)";
 
 constexpr UINT kConstants = 27;
 constexpr int kMaxMessages = 20;
@@ -218,7 +169,7 @@ bool create_shared() {
     }
     release(blob);
     if (SUCCEEDED(result)) {
-        result = D3DCompile(kShader, sizeof(kShader) - 1, nullptr, nullptr, nullptr, "main", "cs_5_0", 0, 0, &blob,
+        result = D3DCompile(kMotionShader, sizeof(kMotionShader) - 1, nullptr, nullptr, nullptr, "main", "cs_5_0", 0, 0, &blob,
                             &errors);
         if (FAILED(result) && errors) {
             diag::log("shader : %s", static_cast<const char*>(errors->GetBufferPointer()));
