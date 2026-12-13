@@ -94,13 +94,14 @@ bool finish() {
 // « unseen » : s'arrête après la réécriture, non vue, d'un objet qui a un modèle allégé.
 int main(int argc, char** argv) {
     const bool unseen = argc > 1 && std::string(argv[1]) == "unseen";
+    const bool hardware = argc > 1 && std::string(argv[argc - 1]) == "hardware";  // à la main : la vraie carte
     diag::open_log();
     const std::wstring folder = diag::directory() + L"nier_fsr_bench\\";
     ComPtr<IDXGIFactory4> factory;
     ComPtr<IDXGIAdapter> warp;
     CHECK(SUCCEEDED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory))));
     CHECK(SUCCEEDED(factory->EnumWarpAdapter(IID_PPV_ARGS(&warp))));
-    CHECK(SUCCEEDED(D3D12CreateDevice(warp.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device))));
+    CHECK(SUCCEEDED(D3D12CreateDevice(hardware ? nullptr : warp.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device))));
     shadow_trim::on_device(device.Get(), false);
     CHECK(!shadow_trim::ready());  // réglage coupé : rien
     shadow_trim::on_device(device.Get(), true);

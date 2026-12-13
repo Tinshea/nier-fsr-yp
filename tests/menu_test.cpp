@@ -266,11 +266,24 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(opened == 1);
     // La génération rapide s'enregistre, puis se relit.
     const auto set_fast = reinterpret_cast<void (*)(const void*, std::uint32_t)>(list.items[15].vtable[7]);
+    const auto written = [](const char* text) {
+        char content[1024] = {};
+        std::FILE* in = nullptr;
+        if (fopen_s(&in, "menu_store.json", "rb") != 0) {
+            return false;
+        }
+        std::fread(content, 1, sizeof(content) - 1, in);
+        std::fclose(in);
+        return std::strstr(content, text) != nullptr;
+    };
     set_fast(list.items[15].row, 1);
-    CHECK(!menu::fast_frame_generation_enabled());
+    CHECK(!menu::fast_frame_generation_enabled() && written("\"fast_frame_generation\": false"));
+    menu::refresh();
+    CHECK(!menu::fast_frame_generation_enabled());  // relu dans le fichier
+    Sleep(20);
     set_fast(list.items[15].row, 0);
     menu::refresh();
-    CHECK(menu::fast_frame_generation_enabled() && GetFileAttributesA("menu_store.json") != INVALID_FILE_ATTRIBUTES);
+    CHECK(menu::fast_frame_generation_enabled() && written("\"fast_frame_generation\": true"));
     DeleteFileA("menu_store.json");
     // La ligne de netteté est une liste de 5 choix, à 50 % par défaut.
     const std::uint8_t* sharp = list.items[6].row;

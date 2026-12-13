@@ -10,13 +10,10 @@ Setting to use: FSR off, frame generation on, 2560x1440. Always compare with the
    (city ruins, park, desert camp), standing still: `gaps.txt` holding `600`, wait for `gaps_result.csv`, copy it, then
    `python -I tools/bench/gpu_gaps.py gaps_result.csv`. Same thing with frame generation off. Check in the log that few
    submissions are "not measured", and that the frame rate does not fall while it measures.
-2. **Lean meshes, picture.** `shadowtrim.txt` holding `lean`, then `nolean`, standing still: no difference to see in the
-   shadows nor on the scenery. **Look for small holes or flicker on the scenery**: the scene only accepts the exact depth of
-   the pre-pass. Walk, load another area, come back. Log: number ready, refused, video memory, and never
-   "tri coupé".
-3. **Lean meshes, gain.** `passcost.txt` with a `@lean` line, at the three places, two runs each. Expected 0.1 to 0.3 ms.
-   If the runs disagree or the gain is under 0.05 ms: leave it off and write it down.
-4. **Lean meshes, processor.** Cost of the hooks with `lean` and `nolean`, and one whole benchmark show of each.
+2. **Lean meshes: gain measured** (`b4_s69`: 0.3 to 0.5 ms standing still, +1.5 % over the show, same picture standing still).
+   First retry refused models when room comes back, then the user looks at it while moving: holes or flicker on the scenery.
+3. (done, see 2)
+4. **Lean meshes, processor.** Cost of the hooks with `lean` and `nolean`, in the park and above the sea.
 5. **Hidden objects, safety and picture.** `hiddenskip.txt` holding `on`, then `off`: nothing may disappear or flicker,
    standing still, in a fast flight, at a camera cut, in a fight. Log, every 1500 frames: about 140 conditional draws a
    frame expected; "sans réponse" and "en double" must stay small. Also once with FSR Quality on.

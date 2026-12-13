@@ -15,7 +15,8 @@ struct Entry {
 };
 
 std::shared_mutex g_mutex;
-std::unordered_map<std::wstring, std::unique_ptr<Entry>> g_entries;
+// Jamais détruite : le fil de surveillance la lit encore pendant la fermeture du programme.
+std::unordered_map<std::wstring, std::unique_ptr<Entry>>& g_entries = *new std::unordered_map<std::wstring, std::unique_ptr<Entry>>;
 std::atomic<bool> g_started{false};
 
 void check(const std::wstring& path, Entry& entry) {

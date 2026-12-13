@@ -324,7 +324,9 @@ void read_store() {
 void save_value() {
     const std::lock_guard lock(g_store_mutex);
     const std::wstring temporary = g_store + L".tmp";
-    CreateDirectoryW(g_store.substr(0, g_store.find_last_of(L"\\/")).c_str(), nullptr);
+    if (const std::size_t folder = g_store.find_last_of(L"\\/"); folder != std::wstring::npos) {
+        CreateDirectoryW(g_store.substr(0, folder).c_str(), nullptr);
+    }
     std::FILE* file = nullptr;
     if (_wfopen_s(&file, temporary.c_str(), L"wb") != 0 || file == nullptr) {
         diag::log("menu : impossible d'écrire les réglages");
