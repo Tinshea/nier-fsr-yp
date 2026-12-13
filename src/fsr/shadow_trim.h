@@ -14,8 +14,8 @@
 // que les dessins à sauter affichent vraiment, il doit y en avoir zéro ; résultat dans le journal). « view » et
 // « noview » : active ou coupe le tri de l'image ; « check » le vérifie aussi, à part.
 //
-// Modèles allégés (notes/bench/b4.md, « The game's models waste vertex work »), coupés par défaut : « lean » et
-// « nolean » dans le même fichier. Les dessins gardés dont les shaders ne lisent que la position (ombres et pré-passe du
+// Modèles allégés (notes/bench/b4.md, « The game's models waste vertex work ») : réglage « Lighter Shadow Models », coupé
+// par défaut ; « lean » et « nolean » dans le même fichier passent outre jusqu'à la fin de la partie. Les dessins gardés dont les shaders ne lisent que la position (ombres et pré-passe du
 // décor fixe) se font avec notre copie du modèle, sans sommets en double et mieux rangée. Le jeu retrouve ses tampons
 // aussitôt après chaque dessin. L'empreinte du modèle est revérifiée avec sa boîte.
 #pragma once
@@ -67,7 +67,8 @@ struct Measured {
     bool learn_view = false, learn_lean = false;  // à suivre aussi dans les fenêtres témoins
 };
 // À chaque Present. `wanted` : le réglage du menu, qui vaut pour les deux tris. `measured` : nul hors mesure.
-void on_present(ID3D12CommandQueue* queue, bool wanted, const Measured* measured);
+// `lean` : le réglage des modèles allégés, sans effet si `wanted` est faux.
+void on_present(ID3D12CommandQueue* queue, bool wanted, const Measured* measured, bool lean = false);
 
 // Dernière vérification finie, des ombres ou de l'image.
 struct Check {

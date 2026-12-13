@@ -480,6 +480,7 @@ void system_page(const report::Run& run) {
         row("Frame generation", !run.frame_generation ? "off" : !run.fsr && run.fast_frame_generation ? "on, fast" : "on");
         row("Reactive mask", run.reactive_mask ? "on" : "off");
         row("Object velocity", run.object_velocity ? "on" : "off");
+        row("Lighter shadow models", run.lean_meshes ? "on" : "off");
         number("NAMS render scale", "%.2fx", run.render_scale);
         row("NAMS version", run.nams_version);
         row("Plugin version", run.plugin_version);

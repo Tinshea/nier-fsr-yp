@@ -10,9 +10,8 @@ Setting to use: FSR off, frame generation on, 2560x1440. Always compare with the
    (city ruins, park, desert camp), standing still: `gaps.txt` holding `600`, wait for `gaps_result.csv`, copy it, then
    `python -I tools/bench/gpu_gaps.py gaps_result.csv`. Same thing with frame generation off. Check in the log that few
    submissions are "not measured", and that the frame rate does not fall while it measures.
-2. **Lean meshes: gain measured** (`b4_s69`: 0.3 to 0.5 ms standing still, +1.5 % over the show, same picture standing still).
-   Memory handling fixed since: run the show again (off, lean, lean, off), log "sans place" must fall back towards 0. Then
-   the user looks at it while moving: holes or flicker on the scenery.
+2. **Lean meshes: gain measured** (`b4_s70`: +2.2 % over the show, +3 to +4 % in the ruins and the desert). Left: the user
+   looks at it while moving, setting "Lighter Shadow Models": holes or flicker on the scenery and in the shadows.
 3. (done, see 2)
 4. **Lean meshes, processor.** Cost of the hooks with `lean` and `nolean`, in the park and above the sea.
 5. **Hidden objects, safety and picture.** `hiddenskip.txt` holding `on`, then `off`: nothing may disappear or flicker,

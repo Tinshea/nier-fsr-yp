@@ -819,6 +819,7 @@ Known `nier_fsr.json` keys **[VERIFIED]**:
 | `reactive_mask` | the menu's choice |
 | `object_velocity` | `true`, `false` |
 | `fast_frame_generation` | `true`, `false` (acts with FSR off only) |
+| `lean_meshes` | `true`, `false` |
 
 Plus the new benchmark keys (§ 8.1). An unknown key stops with `E_CONFIG_KEY`.
 

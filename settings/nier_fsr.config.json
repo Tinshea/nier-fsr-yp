@@ -130,6 +130,15 @@
       "restart_required": true,
       "group": "graphics",
       "description": "Does not draw scenery that lies entirely outside a shadow area, where it cannot be seen: about 2% more FPS, same image. Works with FSR or frame generation on. Off applies right away; On applies at the next launch if the game started with it off."
+    },
+    {
+      "key": "lean_meshes",
+      "label": "Lighter shadow models",
+      "type": "bool",
+      "default": false,
+      "restart_required": false,
+      "group": "graphics",
+      "description": "Draws the shadows and the depth of fixed scenery from lighter copies of the models, without duplicate points: same shapes, 0 to 4% more FPS measured depending on the place. Uses up to 192 MB of video memory. Needs Skip unseen shadow objects on. Applies right away."
     }
   ]
 }

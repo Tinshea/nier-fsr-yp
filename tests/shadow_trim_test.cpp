@@ -220,6 +220,7 @@ int main(int argc, char** argv) {
     bool wanted = true;  // le réglage du menu
     const shadow_trim::Measured* measured = nullptr;
     bool late = false;
+    bool lean_setting = false;  // le réglage des modèles allégés
     shadow_trim::Swap swaps[2];  // modèles allégés de la dernière image
     bool second_plain = false;   // le second dessin ne les accepte pas
     D3D12_PRIMITIVE_TOPOLOGY topology = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
@@ -274,7 +275,7 @@ int main(int argc, char** argv) {
         // Le jeu réécrit sa caméra entre l'enregistrement et l'envoi : la carte voit la dernière.
         if (late) eye[3] = -3;
         const bool sent = finish();
-        if (sent) shadow_trim::on_present(queue.Get(), wanted, measured);
+        if (sent) shadow_trim::on_present(queue.Get(), wanted, measured, lean_setting);
         if (late) eye[3] = 0;
         return sent;
     };
@@ -438,6 +439,10 @@ int main(int argc, char** argv) {
         list->CopyBufferRegion(second.Get(), 0, upload.Get(), 0, kSize);
         CHECK(finish());
         shadow_trim::on_buffer(second.Get(), second->GetDesc());
+        lean_setting = true;
+        CHECK(lean_ready());  // par le réglage ; le fichier de commande passe outre
+        CHECK(ask("nolean") && frame() && !swaps[0].count);
+        lean_setting = false;
         CHECK(ask("lean") && lean_ready());
         bool starved = false;
         unsigned evicted = 0;

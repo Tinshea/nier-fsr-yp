@@ -233,7 +233,8 @@ struct Questions {
     Check checks[2];  // ombres, image
 };
 Questions g_questions;
-bool g_on = true, g_view_on = false, g_lean_on = false;  // modes demandés par shadowtrim.txt
+bool g_on = true, g_view_on = false;  // modes demandés par shadowtrim.txt
+enum class Order { None, On, Off } g_lean_order = Order::None;  // de même ; None : le réglage du menu décide
 
 List& list_of(const void* list) {
     if (list != t_last_list) {
@@ -761,7 +762,7 @@ void read_command() {
     } else if (view) {
         g_view_on = word == "view";
     } else if (lean) {
-        g_lean_on = word == "lean";
+        g_lean_order = word == "lean" ? Order::On : Order::Off;
     } else {
         g_on = word == "on";
     }
@@ -1028,7 +1029,7 @@ void after_draw(ID3D12GraphicsCommandList* list) {
     t_query = kQueries;
 }
 
-void on_present(ID3D12CommandQueue* queue, bool wanted, const Measured* measured) {
+void on_present(ID3D12CommandQueue* queue, bool wanted, const Measured* measured, bool lean) {
     if (!g_ready || !queue) return;
     ++g_frame;
     advance_check(queue);
@@ -1038,8 +1039,9 @@ void on_present(ID3D12CommandQueue* queue, bool wanted, const Measured* measured
     g_active = (measured ? measured->shadows : wanted && g_on) && possible;
     g_view = (measured ? measured->view : wanted && g_view_on) && possible;
     g_learning = (measured ? measured->learn_view : wanted && g_view_on) || checking;
-    g_lean = (measured ? measured->lean : wanted && g_lean_on) && possible && !g_lean_failed;
-    g_lean_learning = (measured && measured->learn_lean || wanted && g_lean_on) && possible && !g_lean_failed;
+    const bool lean_on = wanted && (g_lean_order == Order::None ? lean : g_lean_order == Order::On);
+    g_lean = (measured ? measured->lean : lean_on) && possible && !g_lean_failed;
+    g_lean_learning = (measured && measured->learn_lean || lean_on) && possible && !g_lean_failed;
     {
         const std::unique_lock lock(g_mutex);
         const unsigned frame = g_frame.load(std::memory_order_relaxed);

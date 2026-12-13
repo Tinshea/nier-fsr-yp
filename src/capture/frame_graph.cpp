@@ -1839,7 +1839,8 @@ void on_present(IDXGISwapChain* chain) {
     hidden_census::on_present(g_queue);
     const pass_cost::Trims trims = pass_cost::trims();
     const shadow_trim::Measured trimming{trims.shadows, trims.view, trims.lean, trims.any_view, trims.any_lean};
-    shadow_trim::on_present(g_queue, menu::shadow_trim_enabled(), pass_cost::running() ? &trimming : nullptr);
+    shadow_trim::on_present(g_queue, menu::shadow_trim_enabled(), pass_cost::running() ? &trimming : nullptr,
+                            menu::lean_meshes_enabled());
     hidden_skip::on_present(pass_cost::running() ? &trims.hidden : nullptr);
     update_list_hooks();
     update_variants();
