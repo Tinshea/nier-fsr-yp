@@ -6,6 +6,7 @@
 
 #include "diag/log.h"
 #include "diag/hook_cost.h"
+#include "fsr/pipeline_memo.h"
 #include "fsr/region.h"
 #include "fsr/shadow_once.h"
 #include "hooks/patch.h"
@@ -44,13 +45,36 @@ std::atomic<bool> g_any_variant{false};
 std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*> g_always;
 std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*> g_window;
 std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*> g_measured;  // recherche (capture/pass_swap)
-// Pipeline que nous avons lié nous-mêmes (variante), par command list ; le jeu le remplace en liant le sien.
-thread_local std::unordered_map<List*, ID3D12PipelineState*> t_ours;
+std::atomic<unsigned> g_variants_version{1};  // change après chaque modification de ces quatre tableaux
+
+struct Variants {
+    ID3D12PipelineState* measured = nullptr;
+    ID3D12PipelineState* window = nullptr;
+    ID3D12PipelineState* region = nullptr;
+    ID3D12PipelineState* always = nullptr;
+};
+
+// Les versions de ce pipeline, sans verrou tant que les tableaux ne changent pas.
+Variants variants_of(const void* game) {
+    struct Tag;
+    const unsigned version = g_variants_version.load(std::memory_order_acquire);
+    return thread_memo<Variants, Tag>().get(game, version, [](const void* pipeline) {
+        auto* key = static_cast<ID3D12PipelineState*>(const_cast<void*>(pipeline));
+        const std::shared_lock lock(g_variants_mutex);
+        const auto in = [key](const auto& map) -> ID3D12PipelineState* {
+            const auto found = map.find(key);
+            return found != map.end() ? found->second : nullptr;
+        };
+        return Variants{in(g_measured), in(g_window), in(g_variant), in(g_always)};
+    });
+}
+
+void variants_changed() { g_variants_version.fetch_add(1, std::memory_order_release); }
 
 void STDMETHODCALLTYPE pipeline_hook(List* self, ID3D12PipelineState* pipeline) {
     diag::hook_cost::Scope cost;
     on_pipeline(self, pipeline);
-    t_ours.erase(self);
+    replaced_pipeline(self) = nullptr;  // le jeu remplace la version que nous avions branchée
     cost.stop();
     original<PipelineFn>(self, slot::kListSetPipelineState)(self, pipeline);
 }
@@ -144,18 +168,21 @@ void set_region_variant(ID3D12PipelineState* original, ID3D12PipelineState* vari
     const std::unique_lock lock(g_variants_mutex);
     g_variant[original] = variant;
     g_any_variant = true;
+    variants_changed();
 }
 
 void set_window_variant(ID3D12PipelineState* original, ID3D12PipelineState* variant) {
     const std::unique_lock lock(g_variants_mutex);
     g_window[original] = variant;
     g_any_variant = true;
+    variants_changed();
 }
 
 void set_always_variant(ID3D12PipelineState* original, ID3D12PipelineState* variant) {
     const std::unique_lock lock(g_variants_mutex);
     g_always[original] = variant;
     g_any_variant = true;
+    variants_changed();
 }
 
 void replace_variants(std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*> region,
@@ -166,6 +193,7 @@ void replace_variants(std::unordered_map<ID3D12PipelineState*, ID3D12PipelineSta
     g_window = std::move(window);
     g_always = std::move(always);
     g_any_variant = !g_variant.empty() || !g_window.empty() || !g_always.empty() || !g_measured.empty();
+    variants_changed();
 }
 
 void set_measured(std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*> measured) {
@@ -173,61 +201,56 @@ void set_measured(std::unordered_map<ID3D12PipelineState*, ID3D12PipelineState*>
     if (measured.empty() && g_measured.empty()) return;
     g_measured = std::move(measured);
     g_any_variant = true;  // le reste ensuite : une liste en cours doit pouvoir reprendre le pipeline du jeu
+    variants_changed();
 }
 
-void on_list_reset(ID3D12GraphicsCommandList* list) { t_ours.erase(list); }
+void on_list_reset(ID3D12GraphicsCommandList* list) { replaced_pipeline(list) = nullptr; }
 
 void choose_pipeline(ID3D12GraphicsCommandList* list) {
-    const bool once = shadow_once::active();
-    if ((!g_any_variant.load(std::memory_order_relaxed) && !once && t_ours.empty()) || ours_active()) {
+    if (ours_active()) {
         return;
     }
-    ID3D12PipelineState* game = current_pipeline(list);
-    ID3D12PipelineState* wanted = nullptr;
-    if (game) {
-        if (once) {
-            wanted = shadow_once::choose(list, game);
+    const bool once = shadow_once::active();
+    const bool variants = g_any_variant.load(std::memory_order_relaxed);
+    ID3D12PipelineState*& ours = replaced_pipeline(list);
+    if (!variants && !once && !ours) {
+        return;
+    }
+    ID3D12PipelineState* const game = current_pipeline(list);
+    if (!game) {
+        return;
+    }
+    ID3D12PipelineState* wanted = once ? shadow_once::choose(list, game) : nullptr;
+    if (variants) {
+        const Variants known = variants_of(game);
+        if (!wanted) {
+            wanted = known.measured;
         }
-        const bool reduced = region::reduced(list);
-        const bool active = region::active(list);
-        const std::shared_lock lock(g_variants_mutex);
-        const auto measured = g_measured.find(game);
-        if (!wanted && measured != g_measured.end()) {
-            wanted = measured->second;
-        }
-        const auto window = g_window.find(game);
-        if (!wanted && window != g_window.end()) {
+        if (!wanted && known.window) {
+            const bool active = region::active(list);
             static std::atomic<unsigned> seen{0};
             const unsigned n = seen++;
             if (n < 3 || n % 600 == 0) {
                 diag::log("P2 : brouillard local dessiné : zone %s, cible %s", active ? "active" : "inactive",
-                          reduced ? "réduite" : "fixe");
+                          region::reduced(list) ? "réduite" : "fixe");
             }
             if (active) {
-                wanted = window->second;
+                wanted = known.window;
             }
         }
-        if (!wanted && reduced) {
-            const auto found = g_variant.find(game);
-            if (found != g_variant.end()) {
-                wanted = found->second;
-            }
+        if (!wanted && known.region && region::reduced(list)) {
+            wanted = known.region;
         }
         if (!wanted) {
-            const auto always = g_always.find(game);
-            if (always != g_always.end()) {
-                wanted = always->second;
-            }
+            wanted = known.always;
         }
     }
-    const auto bound = t_ours.find(list);
-    ID3D12PipelineState* ours = bound != t_ours.end() ? bound->second : nullptr;
     if (wanted && ours != wanted) {
         original<PipelineFn>(list, slot::kListSetPipelineState)(list, wanted);
-        t_ours[list] = wanted;
-    } else if (!wanted && ours && game) {
+        ours = wanted;
+    } else if (!wanted && ours) {
         original<PipelineFn>(list, slot::kListSetPipelineState)(list, game);
-        t_ours.erase(list);
+        ours = nullptr;
     }
 }
 

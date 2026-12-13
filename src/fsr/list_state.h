@@ -45,6 +45,10 @@ void on_uav(const void* list, Bind bind, UINT root, D3D12_GPU_VIRTUAL_ADDRESS ad
 // Dernier pipeline branché par le jeu sur cette command list, ou nul.
 ID3D12PipelineState* current_pipeline(const void* list);
 
+// Pipeline que le plugin a branché à la place de celui du jeu (fsr/list_hooks), nul si aucun. Suivi même pendant nos
+// propres appels ; remis à nul par restore.
+ID3D12PipelineState*& replaced_pipeline(const void* list);
+
 // Lecture de ce qui est branché, pour les relevés. Sur le thread qui enregistre la command list.
 enum class Kind : unsigned char { None, Table, Constants, Cbv, Srv, Uav };
 

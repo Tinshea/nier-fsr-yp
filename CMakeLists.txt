@@ -56,6 +56,8 @@ target_include_directories(nier_fsr SYSTEM PRIVATE "${FFX_DIR}/ffx-api/include/f
 target_link_libraries(nier_fsr PRIVATE d3dcompiler d3d12 shell32 ole32)
 target_include_directories(nier_fsr PRIVATE src)
 target_compile_definitions(nier_fsr PRIVATE NIER_FSR_VERSION="${PROJECT_VERSION}")
+# Les interceptions appellent beaucoup de petites fonctions d'autres fichiers, des milliers de fois par image.
+set_target_properties(nier_fsr PROPERTIES INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
 
 # Test hors jeu : charge la DLL et appelle son entrée comme le ferait NAMS.
 enable_testing()
@@ -69,6 +71,10 @@ target_link_libraries(hooks_test PRIVATE d3d12 dxgi user32)
 add_test(NAME hooks COMMAND hooks_test $<TARGET_FILE:nier_fsr>)
 # Les deux tests écrivent le même journal.
 set_tests_properties(entry hooks PROPERTIES RESOURCE_LOCK log)
+# Coût des interceptions, à lancer à la main avec des shaders relevés : pas un test.
+add_executable(hook_bench tests/hook_bench.cpp)
+target_include_directories(hook_bench PRIVATE src)
+target_link_libraries(hook_bench PRIVATE d3d12 dxgi user32)
 
 add_executable(constants_test tests/constants_test.cpp src/capture/constants.cpp src/diag/log.cpp src/diag/file_watch.cpp)
 target_include_directories(constants_test PRIVATE src)
@@ -207,6 +213,23 @@ target_include_directories(hidden_skip_test PRIVATE src)
 target_link_libraries(hidden_skip_test PRIVATE d3d12 dxgi d3dcompiler)
 add_test(NAME hidden_skip COMMAND hidden_skip_test)
 set_tests_properties(hidden_skip PROPERTIES RESOURCE_LOCK log)
+
+# Ombres lointaines à tour de rôle : dessins sautés et constantes branchées, d'une image à l'autre.
+add_executable(shadow_cache_test tests/shadow_cache_test.cpp src/fsr/shadow_cache.cpp src/capture/constants.cpp
+               src/diag/log.cpp src/diag/file_watch.cpp)
+target_include_directories(shadow_cache_test PRIVATE src)
+target_link_libraries(shadow_cache_test PRIVATE d3d12 dxgi)
+add_test(NAME shadow_cache COMMAND shadow_cache_test)
+set_tests_properties(shadow_cache PROPERTIES RESOURCE_LOCK log)
+
+# Versions des pipelines branchées à la place de celles du jeu.
+add_executable(list_hooks_test tests/list_hooks_test.cpp src/fsr/list_hooks.cpp src/fsr/list_state.cpp
+               src/fsr/region.cpp src/fsr/shadow_once.cpp src/capture/shader_patch.cpp src/hooks/patch.cpp
+               src/diag/hook_cost.cpp src/diag/log.cpp src/diag/file_watch.cpp)
+target_include_directories(list_hooks_test PRIVATE src)
+target_link_libraries(list_hooks_test PRIVATE d3d12 d3dcompiler)
+add_test(NAME list_hooks COMMAND list_hooks_test)
+set_tests_properties(list_hooks PROPERTIES RESOURCE_LOCK log)
 
 # Ombres écrites une seule fois : vrais dessins sur la carte logicielle, même image, copie laissée intacte.
 add_executable(shadow_once_test tests/shadow_once_test.cpp src/fsr/shadow_once.cpp src/capture/shader_patch.cpp

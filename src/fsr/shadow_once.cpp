@@ -14,6 +14,7 @@
 #include "capture/shader_patch.h"
 #include "diag/file_watch.h"
 #include "diag/log.h"
+#include "fsr/pipeline_memo.h"
 #include "hooks/patch.h"
 #include "hooks/slots.h"
 
@@ -82,19 +83,25 @@ struct List {
     unsigned period = 0;
 };
 thread_local std::unordered_map<const void*, List> t_lists;
+thread_local const void* t_last_list = nullptr;  // la dernière servie est gardée sous la main
+thread_local List* t_last = nullptr;
+
+List& list_of(const void* list) {
+    if (list != t_last_list) {
+        t_last = &t_lists[list];
+        t_last_list = list;
+    }
+    return *t_last;
+}
 
 Pipeline pipeline_of(const void* game) {
-    thread_local const void* last = nullptr;
-    thread_local unsigned version = 0;
-    thread_local Pipeline found;
-    if (const unsigned now = g_pipelines_version.load(std::memory_order_acquire); last != game || version != now) {
+    struct Tag;
+    const unsigned version = g_pipelines_version.load(std::memory_order_acquire);
+    return thread_memo<Pipeline, Tag>().get(game, version, [](const void* pipeline) {
         const std::shared_lock lock(g_pipelines_mutex);
-        const auto at = g_pipelines.find(game);
-        found = at != g_pipelines.end() ? at->second : Pipeline{};
-        last = game;
-        version = now;
-    }
-    return found;
+        const auto at = g_pipelines.find(pipeline);
+        return at != g_pipelines.end() ? at->second : Pipeline{};
+    });
 }
 
 bool is_copy(ID3D12Resource* resource) {
@@ -251,13 +258,12 @@ bool active() {
            g_opened.load(std::memory_order_relaxed);
 }
 
-void on_list_reset(const void* list) {
-    if (!t_lists.empty()) t_lists.erase(list);
-}
+void on_list_reset(const void* list) { list_of(list) = List{}; }
 
 bool on_targets(const void* list, ID3D12Resource* color, ID3D12Resource* depth,
                 const D3D12_CPU_DESCRIPTOR_HANDLE* color_view, const D3D12_CPU_DESCRIPTOR_HANDLE* depth_view) {
-    if (!t_lists.empty()) t_lists.erase(list);
+    List& state = list_of(list);
+    state = List{};
     if (!color_view || !depth_view) return false;
     const bool same = color && color == g_now_color.load() && depth == g_now_depth.load();
     if (!same && !is_atlas(color, depth)) return false;
@@ -276,7 +282,6 @@ bool on_targets(const void* list, ID3D12Resource* color, ID3D12Resource* depth,
         if (const bool wanted = g_want_redirect.load(); wanted != g_redirected) redirect_locked(wanted);
     }
     if (!g_skipping.load()) return false;
-    List& state = t_lists[list];
     state = {true, false, *color_view, *depth_view, g_period.load()};
     return true;
 }
@@ -352,13 +357,12 @@ const std::vector<D3D12_RESOURCE_BARRIER>* on_barriers(UINT count, const D3D12_R
 
 ID3D12PipelineState* choose(ID3D12GraphicsCommandList* list, ID3D12PipelineState* game) {
     const Pipeline known = pipeline_of(game);
-    const auto found = t_lists.empty() ? t_lists.end() : t_lists.find(list);
-    if (found == t_lists.end() || !found->second.atlas || found->second.period != g_period.load(std::memory_order_relaxed)) {
+    List& state = list_of(list);
+    if (!state.atlas || state.period != g_period.load(std::memory_order_relaxed)) {
         if (!known.reader || !g_now_redirected.load(std::memory_order_relaxed)) return nullptr;
         g_readers.fetch_add(1, std::memory_order_relaxed);
         return known.reader;
     }
-    List& state = found->second;
     const bool color = known.alone == nullptr;
     if (color != state.color_bound) {
         const auto original = hooks::original_cached<TargetsFn>(list, slot::kListOMSetRenderTargets);

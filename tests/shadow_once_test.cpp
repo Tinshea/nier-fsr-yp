@@ -191,6 +191,7 @@ int main(int argc, char** argv) {
     CHECK(capture::shader_patch::bias_shadow_compare(read->GetBufferPointer(), read->GetBufferSize(), 0.0001f, patched));
     CHECK(!capture::shader_patch::bias_shadow_compare(solid->GetBufferPointer(), solid->GetBufferSize(), 0.0001f, patched));
     ComPtr<ID3D12PipelineState> pipelines[4];
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC reader_desc{};
     for (int i = 0; i < 4; ++i) {
         const ComPtr<ID3DBlob>& v = i == 3 ? vs_read : vs;
         const ComPtr<ID3DBlob>& p = i == 1 ? cutout : i == 3 ? read : solid;
@@ -214,6 +215,7 @@ int main(int argc, char** argv) {
         CHECK(SUCCEEDED(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&pipelines[i]))));
         constexpr uint64_t prints[] = {kSolid, kCutout, 0x1234, kReader};
         shadow_once::on_pipeline(device.Get(), pipelines[i].Get(), desc, prints[i]);
+        reader_desc = desc;  // le dernier
     }
 
     constexpr auto kSrv = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
@@ -466,6 +468,11 @@ int main(int argc, char** argv) {
     color_state = depth_state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
     CHECK(install() && frame() && picture == plain && !shadow_once::take().skipping);
     CHECK(run(on, 20) && shadow_once::take().skipping && run(off, 20) && !shadow_once::active());
+
+    // Un pipeline retenu comme inconnu, puis annoncé : suivi dès le dessin suivant.
+    CHECK(run(on, 20) && shadow_once::choose(list.Get(), pipelines[2].Get()) == nullptr);
+    shadow_once::on_pipeline(device.Get(), pipelines[2].Get(), reader_desc, kReader);
+    CHECK(shadow_once::choose(list.Get(), pipelines[2].Get()) != nullptr);
 
     // Profondeur encore écrite quand la copie devient lisible : tout revient au jeu dans la même image.
     late_depth = true;

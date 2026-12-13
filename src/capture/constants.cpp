@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <iterator>
 #include <string_view>
@@ -30,6 +31,7 @@ struct Buffer {
 // Lu par tous les fils du jeu à la fois (tri et tour de rôle des ombres) : lecture partagée.
 std::shared_mutex g_buffers_mutex;
 std::map<D3D12_GPU_VIRTUAL_ADDRESS, Buffer> g_buffers;
+std::atomic<unsigned> g_buffers_version{1};  // change après chaque modification de g_buffers
 std::mutex g_mutex;  // protège le relevé ; pris avant g_buffers_mutex
 std::set<size_t> g_seen;
 std::vector<char> g_output;
@@ -69,11 +71,26 @@ void track(D3D12_GPU_VIRTUAL_ADDRESS address, UINT64 size, const void* data) {
     }
     g_buffers.erase(first, g_buffers.lower_bound(address + size));
     g_buffers[address] = {size, static_cast<const unsigned char*>(data)};
+    g_buffers_version.fetch_add(1, std::memory_order_release);
 }
 
 bool read(D3D12_GPU_VIRTUAL_ADDRESS address, void* out, size_t size) {
+    // Les lectures d'un fil tombent presque toutes dans le même tampon : le dernier trouvé est gardé sous la main.
+    struct Last {
+        unsigned version;
+        D3D12_GPU_VIRTUAL_ADDRESS begin;
+        Buffer buffer;
+    };
+    static thread_local Last last{};
     const unsigned char* data = nullptr;
-    {
+    const unsigned version = g_buffers_version.load(std::memory_order_acquire);
+    if (last.version == version && address >= last.begin && address - last.begin < last.buffer.size) {
+        const UINT64 offset = address - last.begin;
+        if (offset + size > last.buffer.size) {
+            return false;
+        }
+        data = last.buffer.data + offset;
+    } else {
         const std::shared_lock lock(g_buffers_mutex);
         auto found = g_buffers.upper_bound(address);
         if (found == g_buffers.begin()) {
@@ -85,6 +102,7 @@ bool read(D3D12_GPU_VIRTUAL_ADDRESS address, void* out, size_t size) {
             return false;
         }
         data = found->second.data + offset;
+        last = {version, found->first, found->second};
     }
     // Hors du verrou : la copie est la partie lente, et elle supporte un tampon libéré entre-temps.
     return safe_copy(out, data, size);

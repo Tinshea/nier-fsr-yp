@@ -324,6 +324,11 @@ int main(int argc, char** argv) {
 
     used = other.Get();  // shader inconnu
     CHECK(frame() && !skipped[0] && !skipped[1]);
+    // Ce que chaque fil a retenu d'un pipeline suit les changements : la même adresse resservie à un shader connu, puis non.
+    shadow_trim::on_pipeline(other.Get(), desc, kShader, 0);
+    CHECK(frame() && !skipped[0] && skipped[1]);
+    shadow_trim::on_pipeline(other.Get(), desc, 0x1234, 0);
+    CHECK(frame() && !skipped[0] && !skipped[1]);
     used = pipeline.Get();
     side = 2048;  // pas un quart de la texture
     CHECK(frame() && !skipped[0] && !skipped[1]);

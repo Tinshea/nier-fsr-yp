@@ -26,6 +26,7 @@
 #include "fsr/lean_store.h"
 #include "fsr/list_state.h"
 #include "fsr/mesh_weld.h"
+#include "fsr/pipeline_memo.h"
 
 namespace shadow_trim {
 namespace {
@@ -139,6 +140,7 @@ struct Pipeline {
     uint64_t print = 0;
 };
 std::unordered_map<const void*, Pipeline> g_pipelines;  // shaders retenus
+std::atomic<unsigned> g_pipelines_version{1};           // change après chaque modification de g_pipelines
 std::unordered_map<Key, Mesh, Hash> g_meshes;
 std::unordered_map<Address, std::vector<Key>> g_users;  // début d'un tampon -> objets qui s'en servent
 std::vector<Key> g_waiting;
@@ -242,6 +244,20 @@ List& list_of(const void* list) {
         t_last_list = list;
     }
     return *t_last;
+}
+
+// Ce qu'on sait de ce pipeline, sans verrou tant que g_pipelines ne change pas. Slot kSlots : pas retenu.
+const Pipeline& pipeline_of(const void* pipeline) {
+    struct Tag;
+    const unsigned version = g_pipelines_version.load(std::memory_order_acquire);
+    return thread_memo<Pipeline, Tag>().get(pipeline, version, [](const void* key) {
+        const std::shared_lock lock(g_mutex);
+        const auto found = g_pipelines.find(key);
+        if (found != g_pipelines.end()) return found->second;
+        Pipeline none;
+        none.position.slot = kSlots;
+        return none;
+    });
 }
 
 // Les fonctions « _locked » : g_mutex est tenu en écriture.
@@ -833,9 +849,10 @@ void on_pipeline(const void* pipeline, const D3D12_GRAPHICS_PIPELINE_STATE_DESC&
     const std::unique_lock lock(g_mutex);
     if (position.slot < kSlots && capture::mesh_bounds::known_position(position.format)) {
         g_pipelines[pipeline] = {position, view, lean, vertex_print};
-    } else {
-        g_pipelines.erase(pipeline);  // une adresse peut resservir
+    } else if (!g_pipelines.erase(pipeline)) {  // une adresse peut resservir
+        return;
     }
+    g_pipelines_version.fetch_add(1, std::memory_order_release);
 }
 
 void forget_all() {
@@ -900,6 +917,8 @@ bool skip_draw(ID3D12GraphicsCommandList* list, const void* pipeline, UINT count
     const bool learning = g_learning.load(std::memory_order_relaxed);
     const bool lean_learning = g_lean_learning.load(std::memory_order_relaxed);
     if (!now.tested && !learning && !checking && !lean_learning) return false;
+    const Pipeline& shader = pipeline_of(pipeline);
+    if (shader.position.slot >= kSlots) return false;
     const unsigned frame = g_frame.load(std::memory_order_relaxed);
     Key key;
     UINT vertex_bytes = 0;
@@ -910,15 +929,11 @@ bool skip_draw(ID3D12GraphicsCommandList* list, const void* pipeline, UINT count
     uint64_t print = 0;
     unsigned age = 0;
     {
-        const std::shared_lock lock(g_mutex);
-        const auto position = g_pipelines.find(pipeline);
-        if (position == g_pipelines.end()) return false;
-        view = position->second.view;
-        print = position->second.print;
-        lean_possible =
-            lean_learning && position->second.lean && now.topology == D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+        view = shader.view;
+        print = shader.print;
+        lean_possible = lean_learning && shader.lean && now.topology == D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
         if (!lean_possible && (view ? !learning && !checking : !now.tested)) return false;
-        const Element& element = position->second.position;
+        const Element& element = shader.position;
         slot = element.slot;
         const D3D12_VERTEX_BUFFER_VIEW& vertices = now.vertices[slot];
         vertex_bytes = vertices.SizeInBytes;
@@ -935,6 +950,7 @@ bool skip_draw(ID3D12GraphicsCommandList* list, const void* pipeline, UINT count
         key.offset = element.offset;
         key.format = element.format;
         key.base = base;
+        const std::shared_lock lock(g_mutex);
         const auto mesh = g_meshes.find(key);
         if (mesh == g_meshes.end()) {
             ask = true;

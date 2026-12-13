@@ -18,14 +18,19 @@ struct PerThread {
 std::mutex g_mutex;
 std::vector<PerThread*> g_threads;  // never freed: one small block per thread that ever called a hook
 
+PerThread& create() {
+    auto* p = new PerThread;
+    const std::lock_guard lock(g_mutex);
+    g_threads.push_back(p);
+    return *p;
+}
+
+// A plain pointer: no initialisation check on each call.
+thread_local PerThread* t_mine = nullptr;
+
 PerThread& mine() {
-    thread_local PerThread* t = [] {
-        auto* p = new PerThread;
-        const std::lock_guard lock(g_mutex);
-        g_threads.push_back(p);
-        return p;
-    }();
-    return *t;
+    if (!t_mine) t_mine = &create();
+    return *t_mine;
 }
 
 double qpc_per_ms() {

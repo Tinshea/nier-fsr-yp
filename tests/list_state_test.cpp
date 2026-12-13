@@ -114,5 +114,19 @@ int main() {
     on_reset(list, nullptr);
     restore(list, calls);
     CHECK(g_log.empty());
+
+    // Après un Reset, les constantes d'avant ne ressortent pas : seuls les mots écrits depuis.
+    on_signature(list, kGraphics, fake<ID3D12RootSignature>(2));
+    on_constants(list, kGraphics, 2, 1, &last, 1);
+    restore(list, calls);
+    CHECK(g_log == "G.signature 2 0;G.const 2 1;mot 9 0;");
+
+    // Pipeline branché par nous : gardé par command list, oublié quand celui du jeu est rebranché.
+    List* other = fake<List>(0x2000);
+    replaced_pipeline(list) = fake<ID3D12PipelineState>(70);
+    CHECK(replaced_pipeline(other) == nullptr && current_pipeline(other) == nullptr);
+    CHECK(replaced_pipeline(list) == fake<ID3D12PipelineState>(70));
+    restore(list, calls);
+    CHECK(replaced_pipeline(list) == nullptr);
     return 0;
 }

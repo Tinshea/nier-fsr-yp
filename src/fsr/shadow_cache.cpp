@@ -36,7 +36,7 @@ static_assert(kSlot >= kFloats * sizeof(float));
 
 std::mutex g_mutex;  // protège ce qui suit
 shadow_schedule::Schedule g_schedule;
-unsigned g_spared = 0;  // effacements de l'image qui ont épargné la cascade : 1 couleur, 2 profondeur
+std::atomic<unsigned> g_spared{0};  // écrit sous le verrou, lu sans : effacements de l'image qui ont épargné la cascade : 1 couleur, 2 profondeur
 struct Seen {
     D3D12_GPU_VIRTUAL_ADDRESS from, to;
 };
@@ -47,8 +47,12 @@ unsigned char* g_copies_data = nullptr;
 bool g_copies_failed = false;
 UINT g_next_copy = 0;
 Counts g_counts;
-bool g_kept = false;      // des dessins ont été sautés dans l'image en cours
+std::atomic<bool> g_kept{false};  // écrit sans le verrou : des dessins ont été sautés dans l'image en cours
 bool g_replaced = false;  // et le bloc a été remplacé
+
+std::atomic<unsigned> g_skipped_draws{0};
+// Change à chaque image, sous le verrou : ce qu'un fil a gardé pour lui ne vaut que pour la même.
+std::atomic<unsigned> g_generation{1};
 
 // Cascade gardée dans l'image en cours, 0 si aucune : lu à chaque dessin sans verrou.
 std::atomic<unsigned> g_skip{0};
@@ -56,8 +60,27 @@ std::atomic<unsigned> g_skip{0};
 struct List {
     bool atlas = false;
     unsigned cascade = kCascades;  // kCascades : aucune
+    unsigned drawn = 0;            // cascades déjà signalées comme dessinées...
+    unsigned generation = 0;       // ... dans cette image
 };
 thread_local std::unordered_map<const void*, List> t_lists;
+thread_local const void* t_last_list = nullptr;  // la dernière servie est gardée sous la main
+thread_local List* t_last = nullptr;
+
+List& list_of(const void* list) {
+    if (list != t_last_list) {
+        t_last = &t_lists[list];
+        t_last_list = list;
+    }
+    return *t_last;
+}
+
+// Dernière réponse de on_cbv à ce fil, par emplacement.
+struct Answer {
+    unsigned generation = 0;
+    D3D12_GPU_VIRTUAL_ADDRESS from = 0, to = 0;
+};
+thread_local Answer t_answers[2];
 
 bool is_atlas(ID3D12Resource* color, ID3D12Resource* depth, UINT& size) {
     if (!color || !depth) {
@@ -123,6 +146,7 @@ void on_present(bool wanted) {
     g_skip = g_schedule.skip();
     g_spared = 0;
     g_seen_count = 0;
+    g_generation.fetch_add(1);
     if (g_schedule.skip()) {
         ++g_counts.skipped_frames;
     } else if (on && g_schedule.moving()) {
@@ -135,7 +159,7 @@ void on_targets(const void* list, ID3D12Resource* color, ID3D12Resource* depth) 
         return;
     }
     UINT size = 0;
-    List& state = t_lists[list];
+    List& state = list_of(list);
     state.atlas = is_atlas(color, depth, size);
     state.cascade = kCascades;
     if (state.atlas) {
@@ -151,34 +175,41 @@ void on_viewport(const void* list, const D3D12_VIEWPORT& viewport) {
     if (!enabled()) {
         return;
     }
-    const auto found = t_lists.find(list);
-    if (found == t_lists.end() || !found->second.atlas) {
+    List& state = list_of(list);
+    if (!state.atlas) {
         return;
     }
     const float half = static_cast<float>(g_size.load()) / 2.0f;
     const bool right = viewport.TopLeftX == half, low = viewport.TopLeftY == half;
     const bool quarter = viewport.Width == half && viewport.Height == half && (right || viewport.TopLeftX == 0) &&
                          (low || viewport.TopLeftY == 0);
-    found->second.cascade = quarter ? (right ? 1u : 0u) + (low ? 2u : 0u) : kCascades;
+    state.cascade = quarter ? (right ? 1u : 0u) + (low ? 2u : 0u) : kCascades;
 }
 
 bool skip_draw(const void* list) {
     if (!enabled()) {
         return false;
     }
-    const auto found = t_lists.find(list);
-    if (found == t_lists.end() || found->second.cascade < shadow_schedule::kFirst ||
-        found->second.cascade >= kCascades) {
+    List& state = list_of(list);
+    if (state.cascade < shadow_schedule::kFirst || state.cascade >= kCascades) {
         return false;
     }
-    const std::lock_guard lock(g_mutex);
+    const unsigned bit = 1u << state.cascade;
     // Seulement si l'effacement a épargné la couleur et la profondeur : sinon l'ombre gardée n'existe plus.
-    if ((g_schedule.skip() & (1u << found->second.cascade)) && g_spared == 3) {
-        ++g_counts.skipped_draws;
-        g_kept = true;
+    if ((g_skip.load(std::memory_order_relaxed) & bit) && g_spared.load(std::memory_order_relaxed) == 3) {
+        g_skipped_draws.fetch_add(1, std::memory_order_relaxed);
+        if (!g_kept.load(std::memory_order_relaxed)) g_kept = true;
         return true;
     }
-    g_schedule.on_drawn(found->second.cascade);
+    // Le verrou une fois par cascade et par image, pas à chaque dessin.
+    if (state.generation != g_generation.load() || !(state.drawn & bit)) {
+        const std::lock_guard lock(g_mutex);
+        const unsigned now = g_generation.load();
+        if (state.generation != now) state.drawn = 0;
+        state.generation = now;
+        state.drawn |= bit;
+        g_schedule.on_drawn(state.cascade);
+    }
     return false;
 }
 
@@ -210,9 +241,15 @@ D3D12_GPU_VIRTUAL_ADDRESS on_cbv(ID3D12GraphicsCommandList* list, UINT root, D3D
     if ((root != kRoots[0] && root != kRoots[1]) || !enabled() || !address) {
         return address;
     }
+    // Branché des centaines de fois par image avec la même adresse : la réponse ne change pas pendant une image.
+    Answer& answer = t_answers[root == kRoots[0] ? 0 : 1];
+    if (answer.from == address && answer.generation == g_generation.load()) {
+        return answer.to;
+    }
     const std::lock_guard lock(g_mutex);
     for (unsigned i = 0; i < g_seen_count; ++i) {
         if (g_seen[i].from == address) {
+            answer = {g_generation.load(), address, g_seen[i].to};
             return g_seen[i].to;
         }
     }
@@ -231,14 +268,16 @@ D3D12_GPU_VIRTUAL_ADDRESS on_cbv(ID3D12GraphicsCommandList* list, UINT root, D3D
         to = g_copies->GetGPUVirtualAddress() + offset;
     }
     g_seen[g_seen_count++] = {address, to};
+    answer = {g_generation.load(), address, to};
     return to;
 }
 
-void on_list_reset(const void* list) { t_lists.erase(list); }
+void on_list_reset(const void* list) { list_of(list) = List{}; }
 
 Counts take() {
     const std::lock_guard lock(g_mutex);
-    const Counts counts = g_counts;
+    Counts counts = g_counts;
+    counts.skipped_draws = g_skipped_draws.exchange(0);
     g_counts = {};
     return counts;
 }

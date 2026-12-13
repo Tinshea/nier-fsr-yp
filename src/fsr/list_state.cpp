@@ -22,12 +22,22 @@ struct Bindings {
     UINT used = 0;            // paramètres : indices < used
     UINT words[kRoots * 2]{};  // constantes, par tranches de 64 mots attribuées à la demande
     UINT word_blocks = 0;
+
+    // Les mots ne sont lus que là où Root::set le dit : pas besoin de les effacer.
+    void clear() {
+        for (UINT i = 0; i < used; ++i) {
+            roots[i] = Root{};
+        }
+        signature = nullptr;
+        used = word_blocks = 0;
+    }
 };
 
 struct State {
     ID3D12DescriptorHeap* heaps[2]{};
     UINT heap_count = 0;
     ID3D12PipelineState* pipeline = nullptr;
+    ID3D12PipelineState* replaced = nullptr;
     Bindings bindings[2];
 };
 
@@ -37,16 +47,24 @@ thread_local const void* t_last_list = nullptr;
 thread_local State* t_last_state = nullptr;
 thread_local int t_ours = 0;
 
-// Appelé des milliers de fois par image : la dernière command list est gardée sous la main.
-State* state_of(const void* list) {
-    if (t_ours) {
-        return nullptr;
-    }
+// Appelé des milliers de fois par image : la dernière command list est gardée sous la main (rien n'est jamais retiré de
+// t_states, et ses éléments ne bougent pas).
+State* any_state_of(const void* list) {
     if (list != t_last_list) {
-        t_last_list = list;
         t_last_state = &t_states[list];
+        t_last_list = list;
     }
     return t_last_state;
+}
+
+State* state_of(const void* list) { return t_ours ? nullptr : any_state_of(list); }
+
+const State* find_state(const void* list) {
+    if (list == t_last_list) {
+        return t_last_state;
+    }
+    const auto found = t_states.find(list);
+    return found == t_states.end() ? nullptr : &found->second;
 }
 
 Root* root_of(const void* list, Bind bind, UINT root) {
@@ -76,8 +94,12 @@ Ours::~Ours() { --t_ours; }
 
 void on_reset(const void* list, ID3D12PipelineState* pipeline) {
     if (State* state = state_of(list)) {
-        *state = State{};
+        state->heaps[0] = state->heaps[1] = nullptr;
+        state->heap_count = 0;
         state->pipeline = pipeline;
+        for (Bindings& bindings : state->bindings) {
+            bindings.clear();
+        }
     }
 }
 
@@ -104,7 +126,7 @@ void on_signature(const void* list, Bind bind, ID3D12RootSignature* signature) {
     Bindings& bindings = state->bindings[bind];
     // Redéfinir la même signature conserve les paramètres ; une autre les efface.
     if (bindings.signature != signature) {
-        bindings = Bindings{};
+        bindings.clear();
         bindings.signature = signature;
     }
 }
@@ -147,13 +169,15 @@ void on_constants(const void* list, Bind bind, UINT root, UINT count, const void
 }
 
 ID3D12PipelineState* current_pipeline(const void* list) {
-    const auto found = t_states.find(list);
-    return found == t_states.end() ? nullptr : found->second.pipeline;
+    const State* state = find_state(list);
+    return state ? state->pipeline : nullptr;
 }
 
+ID3D12PipelineState*& replaced_pipeline(const void* list) { return any_state_of(list)->replaced; }
+
 ID3D12RootSignature* current_signature(const void* list, Bind bind) {
-    const auto found = t_states.find(list);
-    return found == t_states.end() ? nullptr : found->second.bindings[bind].signature;
+    const State* state = find_state(list);
+    return state ? state->bindings[bind].signature : nullptr;
 }
 
 void for_each_root(const void* list, Bind bind, const std::function<void(const Param&)>& action) {
@@ -197,6 +221,7 @@ void restore(ID3D12GraphicsCommandList* list, const Calls& calls) {
         return;
     }
     const State& state = found->second;
+    found->second.replaced = nullptr;  // le pipeline du jeu est rebranché ci-dessous
     const Ours ours;
     // Les tas d'abord : en changer invalide toutes les tables.
     if (state.heap_count) {

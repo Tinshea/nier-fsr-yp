@@ -417,9 +417,8 @@ void draw_measured(ID3D12GraphicsCommandList* list, uint64_t indices, const Draw
 
 // Dessin ou calcul du jeu écarté par un outil de mesure. Jamais les nôtres : pendant FSR, le pipeline suivi reste le
 // dernier du jeu, et l'écarter sautait FSR avec lui (b4_s59).
-bool left_out(const void* list) {
+bool left_out(const ID3D12PipelineState* pipeline) {
     if (list_state::ours_active()) return false;
-    const ID3D12PipelineState* pipeline = list_state::current_pipeline(list);
     return inventory::skipped(pipeline) || pass_cost::skip(pipeline);
 }
 
@@ -428,12 +427,12 @@ void STDMETHODCALLTYPE draw_hook(ID3D12GraphicsCommandList* self, UINT a, UINT b
     if (shadow_census::enabled()) {
         shadow_census::on_draw(self, list_state::current_pipeline(self), false, a, b, 0, static_cast<INT>(c));
     }
-    if (left_out(self) ||
-        shadow_cache::skip_draw(self)) {
+    ID3D12PipelineState* const pipeline = list_state::current_pipeline(self);
+    if (left_out(pipeline) || shadow_cache::skip_draw(self)) {
         return;
     }
     list_state::choose_pipeline(self);
-    fsr_control::on_draw(self, list_state::current_pipeline(self));
+    fsr_control::on_draw(self, pipeline);
     if (recording()) {
         with_list(self, [](ListLog& list) { ++list.draws; });
         note_shader(self);
@@ -461,15 +460,14 @@ void STDMETHODCALLTYPE draw_indexed_hook(ID3D12GraphicsCommandList* self, UINT a
         shadow_census::on_draw(self, list_state::current_pipeline(self), true, a, b, c, d);
     }
     const bool counted = hidden_census::busy();
+    ID3D12PipelineState* const pipeline = list_state::current_pipeline(self);
     shadow_trim::Swap swap;
-    if (left_out(self) ||
-        shadow_cache::skip_draw(self) ||
-        (shadow_trim::ready() &&
-         shadow_trim::skip_draw(self, list_state::current_pipeline(self), a, b, c, d, counted ? nullptr : &swap))) {
+    if (left_out(pipeline) || shadow_cache::skip_draw(self) ||
+        (shadow_trim::ready() && shadow_trim::skip_draw(self, pipeline, a, b, c, d, counted ? nullptr : &swap))) {
         return;
     }
     list_state::choose_pipeline(self);
-    fsr_control::on_draw(self, list_state::current_pipeline(self));
+    fsr_control::on_draw(self, pipeline);
     if (recording()) {
         with_list(self, [](ListLog& list) { ++list.draws; });
         note_shader(self);
@@ -537,7 +535,7 @@ HRESULT STDMETHODCALLTYPE compute_pipeline_hook(ID3D12Device* self, const D3D12_
 
 void STDMETHODCALLTYPE dispatch_hook(ID3D12GraphicsCommandList* self, UINT x, UINT y, UINT z) {
     diag::hook_cost::Scope cost;
-    if (left_out(self)) {
+    if (left_out(list_state::current_pipeline(self))) {
         return;
     }
     if (t_prepass_list == self && !list_state::ours_active()) {

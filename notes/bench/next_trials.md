@@ -31,7 +31,8 @@ Setting to use: FSR off, frame generation on, 2560x1440. Always compare with the
 12. **Empty controller slots asked once a second.** Not written. Small (1 % at best at the park and with Eve).
 13. **Shadows written once.** Done: `b4_s77`, +2.9 % over the show, never cut. Left: transparent surfaces looked at in play, and the log of
     real sessions read for "ouverte à une lecture de plus" and "COUPÉ".
-14. **Our hooks' processor cost.** To cut first: the park and Eve are limited by the processor (`b4_s77`), the hooks cost 2.1 to 2.5 ms there.
+14. **Our hooks' processor cost.** Cut by 27 to 37 % out of game. To run: the whole show, old plugin against new (two launches, the DLL
+    changes), FPS in the park and with Eve, and the log line "coût du plugin".
 
 ## Open questions
 

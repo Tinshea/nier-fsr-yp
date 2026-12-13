@@ -47,6 +47,28 @@ int main() {
         return 1;
     }
 
+    // Chaque fil garde le dernier tampon trouvé : un remplacement doit se voir dès la lecture suivante, une lecture qui
+    // dépasse reste refusée, et le voisin n'est pas masqué.
+    static unsigned char newer_data[4096], neighbour[256];
+    std::memset(newer_data, 8, sizeof(newer_data));
+    std::memset(neighbour, 9, sizeof(neighbour));
+    capture::constants::track(0x20000000, sizeof(newer_data), newer_data);
+    if (!capture::constants::read(0x20000180, out, sizeof(out)) || out[0] != 8) {
+        std::printf("ECHEC : lecture de l'ancien tampon apres son remplacement\n");
+        return 1;
+    }
+    capture::constants::track(0x20001000, sizeof(neighbour), neighbour);
+    if (capture::constants::read(0x20000FF0, out, sizeof(out)) || !capture::constants::read(0x20001000, out, 64) ||
+        out[0] != 9 || capture::constants::read(0x20001100, out, 1) || !capture::constants::read(0x20000FC0, out, 64) ||
+        out[0] != 8) {
+        std::printf("ECHEC : limites d'un tampon\n");
+        return 1;
+    }
+    if (!capture::constants::read(0x20001000, out, 64) || out[0] != 9) {  // juste après une lecture dans le voisin
+        std::printf("ECHEC : le dernier tampon trouve cache son voisin\n");
+        return 1;
+    }
+
     if (g_access_violations != 0) {
         std::printf("ECHEC : %d violation(s) d'acces\n", g_access_violations.load());
         return 1;
