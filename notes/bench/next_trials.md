@@ -31,9 +31,12 @@ Setting to use: FSR off, frame generation on, 2560x1440. Always compare with the
 12. **Empty controller slots asked once a second.** Not written. Small (1 % at best at the park and with Eve).
 13. **Shadows written once.** Done: `b4_s77`, +2.9 % over the show, never cut. Left: transparent surfaces looked at in play, and the log of
     real sessions read for "ouverte à une lecture de plus" and "COUPÉ".
+14. **Our hooks' processor cost.** To cut first: the park and Eve are limited by the processor (`b4_s77`), the hooks cost 2.1 to 2.5 ms there.
 
 ## Open questions
 
+- Roller coaster of the park: 2B and the car blurred by frame generation (cause read in the code), rail shadows flickering (cause
+  open; first test: "Half-Rate Distant Shadows" off).
 - 2B shakes with FSR on. Cause not found.
 - The blue screen of `b4_s62` and the two freezes in the park (`b4_s51`, `b4_s54`): nothing to run on purpose, read the
   dump if one comes back. After a blue screen, turn "Skip Unseen Shadow Objects" off first.
