@@ -48,7 +48,7 @@ bool half_rate_shadows_enabled();
 bool shadow_trim_enabled();
 // Génération d'images sans FSR préparée 1,5 fois plus petit par côté (fsr/control.cpp). On par défaut ; s'applique aussitôt.
 bool fast_frame_generation_enabled();
-// Modèles allégés (fsr/shadow_trim.h). Off par défaut ; s'applique aussitôt, seulement si le tri des ombres est actif.
+// Modèles allégés (fsr/shadow_trim.h). On par défaut ; s'applique aussitôt, seulement si le tri des ombres est actif.
 bool lean_meshes_enabled();
 
 }  // namespace menu

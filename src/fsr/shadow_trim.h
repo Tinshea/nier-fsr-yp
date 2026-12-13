@@ -14,7 +14,7 @@
 // que les dessins à sauter affichent vraiment, il doit y en avoir zéro ; résultat dans le journal). « view » et
 // « noview » : active ou coupe le tri de l'image ; « check » le vérifie aussi, à part.
 //
-// Modèles allégés (notes/bench/b4.md, « The game's models waste vertex work ») : réglage « Lighter Shadow Models », coupé
+// Modèles allégés (notes/bench/b4.md, « The game's models waste vertex work ») : réglage « Lighter Shadow Models », On
 // par défaut ; « lean » et « nolean » dans le même fichier passent outre jusqu'à la fin de la partie. Les dessins gardés dont les shaders ne lisent que la position (ombres et pré-passe du
 // décor fixe) se font avec notre copie du modèle, sans sommets en double et mieux rangée. Le jeu retrouve ses tampons
 // aussitôt après chaque dessin. L'empreinte du modèle est revérifiée avec sa boîte.

@@ -133,7 +133,7 @@ constexpr Setting kSettings[kOurRows] = {
      "Dessine les ombres et la profondeur du décor fixe avec des copies allégées des modèles, sans points en double : "
      "mêmes formes, 0 à 4 % de FPS en plus mesurés selon le lieu. Utilise jusqu'à 192 Mo de mémoire vidéo. Demande que "
      "Skip Unseen Shadow Objects soit activé. Appliqué tout de suite.",
-     nullptr, 2, 1},
+     nullptr, 2, 0},
 #if NIER_FSR_BENCH
     {"nier_bench", "Benchmark",
      "Press to start the benchmark (about five minutes, no save needed).",

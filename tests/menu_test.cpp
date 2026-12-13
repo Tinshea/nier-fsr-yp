@@ -163,13 +163,13 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(!menu::shadow_trim_enabled() && menu::half_rate_shadows_enabled());
     // Génération rapide : active par défaut, et sa clé ne se confond pas avec « frame_generation ».
     CHECK(menu::fast_frame_generation_enabled() && !menu::frame_generation_enabled());
-    CHECK(!menu::lean_meshes_enabled());  // coupés par défaut
+    CHECK(menu::lean_meshes_enabled());  // actifs par défaut
     CHECK(write_store("{\n  \"fast_frame_generation\": false,\n  \"frame_generation\": true\n}"));
     menu::refresh();
     CHECK(!menu::fast_frame_generation_enabled() && menu::frame_generation_enabled());
-    CHECK(write_store("{\n  \"lean_meshes\": true\n}"));
+    CHECK(write_store("{\n  \"lean_meshes\": false\n}"));
     menu::refresh();
-    CHECK(menu::lean_meshes_enabled());
+    CHECK(!menu::lean_meshes_enabled());
     // Vitesse des objets : utile avec FSR ou la génération d'images, pas sans les deux.
     CHECK(write_store("{\n  \"fsr\": false,\n  \"frame_generation\": false\n}"));
     menu::refresh();
@@ -290,9 +290,9 @@ int wmain(int argc, wchar_t** argv) {
     menu::refresh();
     CHECK(menu::fast_frame_generation_enabled() && written("\"fast_frame_generation\": true"));
     Sleep(20);
-    reinterpret_cast<void (*)(const void*, std::uint32_t)>(list.items[16].vtable[7])(list.items[16].row, 0);
+    reinterpret_cast<void (*)(const void*, std::uint32_t)>(list.items[16].vtable[7])(list.items[16].row, 1);
     menu::refresh();
-    CHECK(menu::lean_meshes_enabled() && written("\"lean_meshes\": true"));
+    CHECK(!menu::lean_meshes_enabled() && written("\"lean_meshes\": false"));
     DeleteFileA("menu_store.json");
     // La ligne de netteté est une liste de 5 choix, à 50 % par défaut.
     const std::uint8_t* sharp = list.items[6].row;

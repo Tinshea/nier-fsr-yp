@@ -135,7 +135,7 @@
       "key": "lean_meshes",
       "label": "Lighter shadow models",
       "type": "bool",
-      "default": false,
+      "default": true,
       "restart_required": false,
       "group": "graphics",
       "description": "Draws the shadows and the depth of fixed scenery from lighter copies of the models, without duplicate points: same shapes, 0 to 4% more FPS measured depending on the place. Uses up to 192 MB of video memory. Needs Skip unseen shadow objects on. Applies right away."

@@ -10,8 +10,8 @@ Setting to use: FSR off, frame generation on, 2560x1440. Always compare with the
    (city ruins, park, desert camp), standing still: `gaps.txt` holding `600`, wait for `gaps_result.csv`, copy it, then
    `python -I tools/bench/gpu_gaps.py gaps_result.csv`. Same thing with frame generation off. Check in the log that few
    submissions are "not measured", and that the frame rate does not fall while it measures.
-2. **Lean meshes: gain measured** (`b4_s70`: +2.2 % over the show, +3 to +4 % in the ruins and the desert). Left: the user
-   looks at it while moving, setting "Lighter Shadow Models": holes or flicker on the scenery and in the shadows.
+2. **Lean meshes: done** (`b4_s70`, +2.2 % over the show). On by default since
+   2026-12-13, at the user's request. Left: a normal play session, ruins and desert, looking for holes or flicker.
 3. (done, see 2)
 4. **Lean meshes, processor.** Cost of the hooks with `lean` and `nolean`, in the park and above the sea.
 5. **Hidden objects, safety and picture.** `hiddenskip.txt` holding `on`, then `off`: nothing may disappear or flicker,
@@ -19,7 +19,8 @@ Setting to use: FSR off, frame generation on, 2560x1440. Always compare with the
    frame expected; "sans réponse" and "en double" must stay small. Also once with FSR Quality on.
 6. **Hidden objects, gain.** `passcost.txt` with a `@hidden` line, three places, two runs. Expected 0.1 to 0.2 ms. Then one
    line with `@trim @lean @hidden` against `@trim` alone, to see whether the gains add up.
-7. **Frame generation prepared smaller: done** (`b4_s68`, +9 to +15 %; the user accepted the picture on 2026-12-13). Now the
+7. **Frame generation prepared smaller: done** (`b4_s68`, +9 to +15 %; the user accepted the picture on 2026-12-13, no
+   play session logged). Now the
    setting "Fast Frame Generation", on by default; the flag is gone.
 8. **Motion blur and transparent draws.** One `passcost.txt` line for `4b724da8` (blur, should now be about 0) and one for
    `c9f0260b d86b4a2a 721e4f4a b2144b07` (effects), FSR off, in a place with smoke or fire.
