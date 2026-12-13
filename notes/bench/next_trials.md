@@ -28,7 +28,8 @@ Setting to use: FSR off, frame generation on, 2560x1440. Always compare with the
 11. **Two settings of `lodmod.toml`, cost only.** `disable_manual_culling` false, and `lod_multiplier` 1.0 then 2.0, against the user's file.
     They need a restart: one launch each, two shows per launch, the file put back byte for byte. With screenshots, since the
     picture changes. The user decides afterwards.
-12. **Empty controller slots asked once a second.** Not written. Small (1 % at best at the park and with Eve).
+12. **Empty controller slots asked once a second.** Written (`hooks/pad_poll`), installed, off by default. Trial ready: `b4_s81`, two launches, six
+    shows.
 13. **Shadows written once.** Done: `b4_s77`, +2.9 % over the show, never cut. Left: transparent surfaces looked at in play, and the log of
     real sessions read for "ouverte à une lecture de plus" and "COUPÉ".
 14. **Our hooks' processor cost.** Done (`b4_s79`): a quarter less in game, +1.2 % in the park, nothing sure elsewhere. The limit
@@ -39,7 +40,7 @@ Setting to use: FSR off, frame generation on, 2560x1440. Always compare with the
 
 - Roller coaster of the park: 2B and the car blurred by frame generation (cause read in the code), rail shadows flickering (cause
   open; first test: "Half-Rate Distant Shadows" off).
-- 2B shakes with FSR on. Cause not found.
+- 2B shakes with FSR on. Likely cause found by reading: the skin light pass does not get FSR's shift (end of `b4.md`). Fix not written.
 - The blue screen of `b4_s62` and the two freezes in the park (`b4_s51`, `b4_s54`): nothing to run on purpose, read the
   dump if one comes back. After a blue screen, turn "Skip Unseen Shadow Objects" off first.
 - README figures against the game without FSR.
