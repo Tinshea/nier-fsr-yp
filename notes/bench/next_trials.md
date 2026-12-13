@@ -25,6 +25,10 @@ Setting to use: FSR off, frame generation on, 2560x1440. Always compare with the
 9. **Small hitches.** Keep AMD's metrics overlay off in every trial (`b4_s72`). Useless clearing of memory left out: 15 hitches per
    show become 1 (`b4_s75`). "Smoother Map Loading", on by default (user's decision). Next: a play session seen in the log.
 10. **Asynchronous frame generation: done, stays off** (`b4_s68`: no gain, more slow frames).
+11. **Two settings of `lodmod.toml`, cost only.** `disable_manual_culling` false, and `lod_multiplier` 1.0 then 2.0, against the user's file.
+    They need a restart: one launch each, two shows per launch, the file put back byte for byte. With screenshots, since the
+    picture changes. The user decides afterwards.
+12. **Empty controller slots asked once a second.** Not written. Small (1 % at best at the park and with Eve).
 
 ## Open questions
 
