@@ -98,6 +98,10 @@ int main() {
         return state() == 2 && block() == g_memory.data();
     };
 
+    // The setting is on but the game is not loaded yet: nothing is touched.
+    for (int i = 0; i < 100; ++i) load_clear::update(true);
+    CHECK(load_clear::mode() == Mode::Off);
+    load_clear::update(false);
     // Not found: nothing can be turned on.
     CHECK(!load_clear::find_loader(page, 8192));
     load_clear::set_mode(Mode::On);

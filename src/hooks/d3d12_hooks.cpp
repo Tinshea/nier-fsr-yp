@@ -196,7 +196,7 @@ void report_resources() {
     capture::resource_clock::not_zeroed.store(flag.read(), std::memory_order_relaxed);
     hooks::memory_pool::update_flag();
     hooks::spin_fix::update();
-    hooks::load_clear::update();
+    hooks::load_clear::update(menu::smooth_loading_enabled());
     if (++frames < 1500) {
         return;
     }

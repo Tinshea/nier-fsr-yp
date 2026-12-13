@@ -15,7 +15,7 @@ bool install(std::uint8_t* base);
 // bench/menu_press.h. `open` n'est qu'un repli, appelé si la liste de la ligne Benchmark est validée.
 void set_benchmark_action(void (*open)());
 // Sa place dans la page et le nombre de lignes de la page, et si NAMS a déjà lu la ligne (page affichée).
-constexpr std::uint32_t kBenchRowIndex = 17, kResultsRowIndex = 18, kBenchPageRows = 20;
+constexpr std::uint32_t kBenchRowIndex = 18, kResultsRowIndex = 19, kBenchPageRows = 21;
 bool bench_row_seen();
 
 // Valeurs des réglages, enregistrées dans <jeu>\nams\_internal\nier_fsr.json, que le launcher YP modifie aussi.
@@ -50,5 +50,7 @@ bool shadow_trim_enabled();
 bool fast_frame_generation_enabled();
 // Modèles allégés (fsr/shadow_trim.h). On par défaut ; s'applique aussitôt, seulement si le tri des ombres est actif.
 bool lean_meshes_enabled();
+// Chargement de la carte sans effacement inutile (hooks/load_clear.h). Off par défaut ; s'applique aussitôt.
+bool smooth_loading_enabled();
 
 }  // namespace menu

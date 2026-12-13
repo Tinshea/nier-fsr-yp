@@ -102,17 +102,18 @@ void each_mark(unsigned char* block, size_t size, Action action) {
 }
 uint64_t mark_at(const unsigned char* at) { return kMark ^ reinterpret_cast<uintptr_t>(at) * 0x9E3779B97F4A7C15ull; }
 
-int read_command() {  // 2: check, 1: on, 0: off, -1: nothing
+constexpr int kNothing = -1, kOff = 0, kOn = 1, kCheck = 2, kMenu = 3;
+int read_command() {
     static const std::wstring path = diag::directory() + L"nier_fsr_bench\\loadclear.txt";
     static unsigned frames = 0;
-    if (++frames % 30 != 0 || !diag::file_watch::exists(path)) return -1;
+    if (++frames % 30 != 0 || !diag::file_watch::exists(path)) return kNothing;
     std::string word;
     {
         std::ifstream file(path);
         file >> word;
     }
-    if (!DeleteFileW(path.c_str())) return -1;  // already taken: the watch answers a little late
-    return word == "check" ? 2 : word == "on" ? 1 : word == "off" ? 0 : -1;
+    if (!DeleteFileW(path.c_str())) return kNothing;  // already taken: the watch answers a little late
+    return word == "check" ? kCheck : word == "on" ? kOn : word == "off" ? kOff : word == "menu" ? kMenu : kNothing;
 }
 
 bool find_in_game() {
@@ -224,17 +225,23 @@ Counts take() {
     return std::exchange(g_counts, {});
 }
 
-void update() {
+void update(bool setting) {
     static bool patched = false, refused = false;
     static unsigned frames = 0;
     static Counts total;
-    if (const int asked = read_command(); asked >= 0) {
-        Mode wanted = asked == 2 ? Mode::Check : asked == 1 ? Mode::On : Mode::Off;
-        if (wanted != Mode::Off && !refused && !g_return && !find_in_game()) {
+    static int order = kMenu;
+    static Mode applied = Mode::Off;
+    const int asked = read_command();
+    if (asked != kNothing) order = asked;
+    Mode wanted = order == kCheck ? Mode::Check : order == kOn || (order == kMenu && setting) ? Mode::On : Mode::Off;
+    if (refused) wanted = Mode::Off;
+    // The game is loaded after us: wait for it.
+    if (wanted != applied && (wanted == Mode::Off || GetModuleHandleW(L"game.bin"))) {
+        if (wanted != Mode::Off && !g_return && !find_in_game()) {
             refused = true;
+            wanted = Mode::Off;
             diag::log("load clearing: the game's file loader was not found in exactly one place, nothing is changed");
         }
-        if (refused) wanted = Mode::Off;
         void* previous = nullptr;
         if (wanted != Mode::Off && !patched) {
             // g_memset already holds a memset that works if another thread calls us at once.
@@ -251,7 +258,12 @@ void update() {
         if (wanted == Mode::Off && patched) {
             patched = !patch_import("VCRUNTIME140.dll", "memset", reinterpret_cast<void*>(g_memset.load()), &previous);
         }
-        diag::log("load clearing: asked « %s », now « %s »", asked == 2 ? "check" : asked == 1 ? "on" : "off", name(mode()));
+        applied = wanted;
+        if (asked == kNothing) diag::log("load clearing: now « %s »", name(mode()));
+    }
+    if (asked != kNothing) {
+        constexpr const char* kWords[] = {"off", "on", "check", "menu"};
+        diag::log("load clearing: asked « %s », now « %s »", kWords[asked], name(mode()));
     }
     if (mode() == Mode::Check) verify();
     if (mode() == Mode::Off && frames == 0) return;

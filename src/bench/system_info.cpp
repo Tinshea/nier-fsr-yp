@@ -238,6 +238,7 @@ Settings settings() {
     s.frame_generation = menu::frame_generation_enabled();
     s.fast_frame_generation = menu::fast_frame_generation_enabled();
     s.lean_meshes = menu::lean_meshes_enabled();
+    s.smooth_loading = menu::smooth_loading_enabled();
     s.reactive_mask = menu::reactive_mask_wanted();
     s.object_velocity = menu::object_velocity_enabled();
     const std::wstring store = menu::store();
