@@ -193,6 +193,15 @@
       "restart_required": false,
       "group": "graphics",
       "description": "Experimental. One in five commands the game sends to NAMS sets what is already set; this leaves them out, after a check of a few seconds. At best 1 to 2% more FPS, not measured yet. Applies right away."
+    },
+    {
+      "key": "press_memory",
+      "label": "60 FPS button memory",
+      "type": "bool",
+      "default": false,
+      "restart_required": false,
+      "group": "graphics",
+      "description": "Experimental. The game remembers a button pressed a little early, but forgets it faster as the FPS rise; this keeps it as long as at 60 FPS, for dodges and attacks. Does not change the FPS. Applies right away."
     }
   ]
 }

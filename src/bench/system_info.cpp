@@ -244,6 +244,7 @@ Settings settings() {
     s.jump_control = menu::jump_control_enabled();
     s.even_steps = menu::even_steps_enabled();
     s.skip_repeats = menu::skip_repeats_enabled();
+    s.press_memory = menu::press_memory_enabled();
     s.reactive_mask = menu::reactive_mask_wanted();
     s.object_velocity = menu::object_velocity_enabled();
     const std::wstring store = menu::store();

@@ -52,11 +52,11 @@ struct Setting {
 };
 
 #if NIER_FSR_BENCH
-constexpr std::size_t kOurRows = 21;
+constexpr std::size_t kOurRows = 22;
 #else
-constexpr std::size_t kOurRows = 19;
+constexpr std::size_t kOurRows = 20;
 #endif
-constexpr std::size_t kBenchRow = 19;
+constexpr std::size_t kBenchRow = 20;
 static_assert(kBenchRowIndex == kOriginalRows + kBenchRow);
 constexpr Setting kSettings[kOurRows] = {
     {"nier_fsr", "FSR", "AMD FSR anti-aliasing and upscaling from the nier_fsr plugin.",
@@ -173,6 +173,12 @@ constexpr Setting kSettings[kOurRows] = {
      "Expérimental. Une commande sur cinq envoyée par le jeu à NAMS règle ce qui l'est déjà ; ceci les supprime, après une "
      "vérification de quelques secondes. Au mieux 1 à 2 % de FPS en plus, pas encore mesuré. Appliqué tout de suite.",
      nullptr, 2, 1},
+    {"nier_press", "60 FPS Button Memory",
+     "Experimental. The game remembers a button pressed a little early, but forgets it faster as the FPS rise; this keeps "
+     "it as long as at 60 FPS, for dodges and attacks. Does not change the FPS. Applied right away.",
+     "Expérimental. Le jeu retient un bouton pressé un peu en avance, mais l'oublie plus vite quand les FPS montent ; ceci "
+     "le garde aussi longtemps qu'à 60 FPS, pour les esquives et les attaques. Ne change pas les FPS. Appliqué tout de suite.",
+     nullptr, 2, 1},
 #if NIER_FSR_BENCH
     {"nier_bench", "Benchmark",
      "Press to start the benchmark (about five minutes, no save needed).",
@@ -187,7 +193,7 @@ constexpr Setting kSettings[kOurRows] = {
 // Dernière ligne de la page : l'« Échelle de rendu » de NAMS elle-même (qualité de l'agrandissement FSR).
 constexpr std::size_t kRenderScaleRow = 0x8048d0;
 constexpr std::size_t kPageRows = kOriginalRows + kOurRows + 1;
-static_assert(kOurRows != 21 || kBenchPageRows == kPageRows);
+static_assert(kOurRows != 22 || kBenchPageRows == kPageRows);
 
 struct RowList {
     std::size_t capacity;
@@ -234,10 +240,10 @@ std::atomic<std::uint32_t> g_values[kOurRows] = {kSettings[0].standard, kSetting
                                                kSettings[9].standard, kSettings[10].standard, kSettings[11].standard,
                                                kSettings[12].standard, kSettings[13].standard, kSettings[14].standard,
                                                kSettings[15].standard, kSettings[16].standard, kSettings[17].standard,
-                                               kSettings[18].standard
+                                               kSettings[18].standard, kSettings[19].standard
 #if NIER_FSR_BENCH
                                                ,
-                                               kSettings[19].standard, kSettings[20].standard
+                                               kSettings[20].standard, kSettings[21].standard
 #endif
 };
 void (*g_benchmark_action)() = nullptr;
@@ -366,6 +372,9 @@ void apply(const char* text) {
     if (const char* v = value_of(text, "skip_repeats")) {
         values[18] = std::strncmp(v, "true", 4) == 0 ? 0u : 1u;
     }
+    if (const char* v = value_of(text, "press_memory")) {
+        values[19] = std::strncmp(v, "true", 4) == 0 ? 0u : 1u;
+    }
     for (std::size_t i = 0; i < kOurRows; ++i) {
         g_values[i] = values[i];
     }
@@ -404,7 +413,7 @@ void save_value() {
         return;
     }
     std::fprintf(file,
-                 "{\n  \"fsr\": %s,\n  \"upscaler\": \"%s\",\n  \"sharpness\": \"%u\",\n  \"frame_generation\": %s,\n  \"mode\": \"%s\",\n  \"reactive_mask\": \"%s\",\n  \"object_velocity\": %s,\n  \"memory_pool\": %s,\n  \"worker_sleep\": %s,\n  \"half_rate_shadows\": %s,\n  \"shadow_trim\": %s,\n  \"fast_frame_generation\": %s,\n  \"lean_meshes\": %s,\n  \"smooth_loading\": %s,\n  \"shadow_once\": %s,\n  \"empty_pads\": %s,\n  \"jump_control\": %s,\n  \"even_steps\": %s,\n  \"skip_repeats\": %s\n}\n",
+                 "{\n  \"fsr\": %s,\n  \"upscaler\": \"%s\",\n  \"sharpness\": \"%u\",\n  \"frame_generation\": %s,\n  \"mode\": \"%s\",\n  \"reactive_mask\": \"%s\",\n  \"object_velocity\": %s,\n  \"memory_pool\": %s,\n  \"worker_sleep\": %s,\n  \"half_rate_shadows\": %s,\n  \"shadow_trim\": %s,\n  \"fast_frame_generation\": %s,\n  \"lean_meshes\": %s,\n  \"smooth_loading\": %s,\n  \"shadow_once\": %s,\n  \"empty_pads\": %s,\n  \"jump_control\": %s,\n  \"even_steps\": %s,\n  \"skip_repeats\": %s,\n  \"press_memory\": %s\n}\n",
                  g_values[0] == 0 ? "true" : "false", g_values[1] == 0 ? "4" : "3.1", g_values[2].load() * 25,
                  g_values[3] == 0 ? "true" : "false", kModeNames[g_values[4].load() < kModeCount ? g_values[4].load() : 0],
                  kMaskNames[g_values[5].load() < kMaskCount ? g_values[5].load() : 0],
@@ -414,7 +423,7 @@ void save_value() {
                  g_values[12] == 0 ? "true" : "false", g_values[13] == 0 ? "true" : "false",
                  g_values[14] == 0 ? "true" : "false", g_values[15] == 0 ? "true" : "false",
                  g_values[16] == 0 ? "true" : "false", g_values[17] == 0 ? "true" : "false",
-                 g_values[18] == 0 ? "true" : "false");
+                 g_values[18] == 0 ? "true" : "false", g_values[19] == 0 ? "true" : "false");
     std::fclose(file);
     // Un autre programme (antivirus, launcher) peut tenir l'ancien fichier un court instant : sans nouvel essai, le réglage
     // serait perdu à la relecture.
@@ -679,19 +688,19 @@ bool install(std::uint8_t* base) {
     using Set = void (*)(const void*, std::uint32_t);
     const Get gets[] = {&row_get<0>, &row_get<1>, &row_get<2>, &row_get<3>, &row_get<4>, &row_get<5>, &row_get<6>,
                                 &row_get<7>, &row_get<8>, &row_get<9>, &row_get<10>, &row_get<11>, &row_get<12>,
-                                &row_get<13>, &row_get<14>, &row_get<15>, &row_get<16>, &row_get<17>, &row_get<18>
+                                &row_get<13>, &row_get<14>, &row_get<15>, &row_get<16>, &row_get<17>, &row_get<18>, &row_get<19>
 #if NIER_FSR_BENCH
                                 ,
-                                &row_get<19>, &row_get<20>
+                                &row_get<20>, &row_get<21>
 #endif
     };
     static_assert(std::size(gets) == kOurRows);  // une ligne oubliée aurait une fonction nulle
     const Set sets[] = {&row_set<0>, &row_set<1>, &row_set<2>, &row_set<3>, &row_set<4>, &row_set<5>, &row_set<6>,
                                 &row_set<7>, &row_set<8>, &row_set<9>, &row_set<10>, &row_set<11>, &row_set<12>,
-                                &row_set<13>, &row_set<14>, &row_set<15>, &row_set<16>, &row_set<17>, &row_set<18>
+                                &row_set<13>, &row_set<14>, &row_set<15>, &row_set<16>, &row_set<17>, &row_set<18>, &row_set<19>
 #if NIER_FSR_BENCH
                                 ,
-                                &row_set<19>, &row_set<20>
+                                &row_set<20>, &row_set<21>
 #endif
     };
     static_assert(std::size(sets) == kOurRows);  // une ligne oubliée aurait une fonction nulle
@@ -809,6 +818,10 @@ bool even_steps_enabled() {
 
 bool skip_repeats_enabled() {
     return g_values[18] == 0;
+}
+
+bool press_memory_enabled() {
+    return g_values[19] == 0;
 }
 
 bool object_velocity_enabled() {

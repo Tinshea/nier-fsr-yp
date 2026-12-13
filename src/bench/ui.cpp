@@ -487,6 +487,7 @@ void system_page(const report::Run& run) {
         row("60 FPS jump control", run.jump_control ? "on" : "off");
         row("Even motion steps", run.even_steps ? "on" : "off");
         row("Skip repeated commands", run.skip_repeats ? "on" : "off");
+        row("60 FPS button memory", run.press_memory ? "on" : "off");
         number("NAMS render scale", "%.2fx", run.render_scale);
         row("NAMS version", run.nams_version);
         row("Plugin version", run.plugin_version);

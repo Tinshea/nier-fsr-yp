@@ -254,7 +254,7 @@ target_link_libraries(pad_poll_test PRIVATE xinput)
 add_test(NAME pad_poll COMMAND pad_poll_test)
 set_tests_properties(pad_poll PROPERTIES RESOURCE_LOCK log)
 
-# Sauts et pas de temps au-dessus de 60 FPS. « time_step_test <game.bin> » : à la main, sur le vrai code du jeu.
+# Sauts, pas de temps et mémoire des boutons au-dessus de 60 FPS. « time_step_test game <game.bin> » : à la main, sur le vrai code du jeu.
 add_executable(time_step_test tests/time_step_test.cpp src/hooks/time_step.cpp src/diag/log.cpp src/diag/file_watch.cpp)
 target_include_directories(time_step_test PRIVATE src)
 add_test(NAME time_step COMMAND time_step_test ${CMAKE_SOURCE_DIR}/tests/data/bench/park_fsr31_quality_fg_frame_ms.txt)

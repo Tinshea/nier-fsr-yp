@@ -62,6 +62,7 @@ struct Settings {
     bool jump_control = false;
     bool even_steps = false;
     bool skip_repeats = false;
+    bool press_memory = false;
     bool reactive_mask = false;
     bool object_velocity = false;
     double render_scale = -1;   // lodmod.toml; < 0: unknown

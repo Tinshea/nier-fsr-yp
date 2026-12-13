@@ -42,8 +42,9 @@ Setting to use: FSR off, frame generation on, 2560x1440. Always compare with the
   recorded jump at 60 FPS and uncapped, with and without the fix; the three distances are compared. See `b4.md`, "What the engine does with time".
 - **Even motion step** ("Even Motion Steps", `step on`). Check: "written over by another" must be 0 in the log, cutscenes with sound stay in step, then the user's eye on a slow camera turn.
 
-- **Remembered button presses** (not written, needs the user's agreement: a new write in game code or data). Kept 20 frames instead of a fixed time (`b4.md`, "Other code that
-  counts frames"). Fix: 20 divided by the step, rounded up. First measure, read only, with the user pressing buttons: how long a press is really kept.
+- **Remembered button presses** ("60 FPS Button Memory", `press on`; agreed on 2026-12-13, never run in the game). Kept 20 frames instead of a fixed time (`b4.md`, "Other code that
+  counts frames"). First measure, read only and option off, with the user pressing buttons: how long a press is really kept. Then option on: the log must show about one countdown per
+  frame and player, and 60 ticks a second. Watch for an action that comes twice after one press.
 
 ## Skip repeated commands: first run (needs a launch approval)
 

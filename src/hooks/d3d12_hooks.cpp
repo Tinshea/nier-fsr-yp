@@ -201,7 +201,7 @@ void report_resources() {
     hooks::spin_fix::update();
     hooks::load_clear::update(menu::smooth_loading_enabled());
     hooks::pad_poll::update(menu::empty_pads_enabled());
-    hooks::time_step::update(menu::jump_control_enabled(), menu::even_steps_enabled());
+    hooks::time_step::update(menu::jump_control_enabled(), menu::even_steps_enabled(), menu::press_memory_enabled());
     hooks::state_filter::update(menu::skip_repeats_enabled());
     if (++frames < 1500) {
         return;

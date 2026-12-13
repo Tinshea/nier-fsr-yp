@@ -170,6 +170,7 @@ bool parse_run(const std::string& input, Run& out, std::string& error) {
     out.jump_control = boolean(fsr, "jump_control");                    // likewise
     out.even_steps = boolean(fsr, "even_steps");                        // likewise
     out.skip_repeats = boolean(fsr, "skip_repeats");                    // likewise
+    out.press_memory = boolean(fsr, "press_memory");                    // likewise
     out.reactive_mask = boolean(fsr, "reactive_mask");
     out.object_velocity = boolean(fsr, "object_velocity");
     for (const Value& scene : scenes->array) {

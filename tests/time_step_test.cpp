@@ -1,8 +1,8 @@
-// Jump control and motion steps above 60 FPS, without the game: a function with the arithmetic of game.bin+0x471960, jumps put in
+// Jump control, motion steps and button memory above 60 FPS, without the game: a function with the arithmetic of game.bin+0x471960, jumps put in
 // machine code written here, and the recorded frame times of a real run.
 //
 // "time_step_test <recorded frame times>": the test. "time_step_test game <game.bin>": by hand, also runs the game's own
-// function, from the file, with both jumps in place.
+// function, from the file, with the jumps in place.
 #include <windows.h>
 
 #include <cmath>
@@ -133,6 +133,28 @@ int check_steps(const char* path) {
     return 0;
 }
 
+// How long a press is remembered, in ms: the game takes 1 off 20 on every tick.
+int check_presses() {
+    for (const unsigned rate : {30u, 60u, 75u, 136u, 161u, 240u, 360u}) {
+        time_step::SixtyClock clock;
+        const float step = 60.0f / static_cast<float>(rate);
+        for (unsigned start = 0; start < 7; ++start) {
+            clock.next(step);
+            int left = 20;
+            unsigned frames = 0;
+            for (; left > 0; ++frames) left -= clock.next(step);
+            const double kept = 1000.0 * frames / rate;
+            CHECK(rate <= 60 ? frames == 20 : std::fabs(kept - 333.3) < 17.0);  // within one 60th
+        }
+    }
+    time_step::SixtyClock clock;
+    for (const float odd : {1.0f, 2.0f, 0.0f, -1.0f, std::nanf("")}) CHECK(clock.next(odd));  // the game as it is
+    unsigned ticks = 0;
+    for (int i = 0; i < 14400; ++i) ticks += clock.next(i % 2 ? 0.3f : 0.2f);
+    CHECK(ticks >= 3598 && ticks <= 3600);
+    return 0;
+}
+
 int g_seen = 0;
 using Sum = int (*)(int, int);
 Sum g_sum = nullptr;
@@ -194,6 +216,8 @@ int check_game(const char* path) {
     }
     const auto air = reinterpret_cast<time_step::AirControl>(game + 0x471960);
     if (const int line = check_air(air)) return line;
+    // What the main loop calls at the hooked place would run the game: in this copy, it returns at once.
+    game[0x75eed1 + 5 + *reinterpret_cast<int32_t*>(game + 0x75eed1 + 1)] = 0xC3;
     CHECK(time_step::install(game) && game[0x471960] == 0xE9 && game[0x75eed1] == 0xE8);
     const auto mix = [&](float step) {
         *reinterpret_cast<float*>(game + 0x102a310) = step;
@@ -204,10 +228,32 @@ int check_game(const char* path) {
         return field(0x1490) / 0.2f;
     };
     CHECK(std::fabs(mix(0.5f) - 0.93f) < 1e-5f);  // off
-    time_step::set_on(true, false);
+    time_step::set_on(true, false, false);
     CHECK(std::fabs(mix(0.5f) - std::sqrt(0.93f)) < 1e-5f && std::fabs(mix(1.0f) - 0.93f) < 1e-5f);
-    time_step::set_on(false, false);
+    time_step::set_on(false, false, false);
     CHECK(std::fabs(mix(0.5f) - 0.93f) < 1e-5f);
+
+    // The game's own countdown of the eight remembered presses.
+    CHECK(game[0x52b220] == 0xE9);
+    alignas(16) static unsigned char buttons[0x800];
+    const auto countdown = reinterpret_cast<void (*)(unsigned char*)>(game + 0x52b220);
+    const auto frame = reinterpret_cast<void* (*)(void*)>(game + 0x75eed1 + 5 + *reinterpret_cast<int32_t*>(game + 0x75eed1 + 1));
+    const auto kept = [&](float step) {
+        *reinterpret_cast<float*>(game + 0x102a310) = step;
+        for (int i = 0; i < 8; ++i) *reinterpret_cast<int*>(buttons + 0x770 + 4 * i) = 20 - i;
+        int frames = 0;
+        for (; *reinterpret_cast<int*>(buttons + 0x770) > 0 && frames < 1000; ++frames) {
+            frame(nullptr);
+            countdown(buttons);
+        }
+        for (int i = 0; i < 8; ++i) if (*reinterpret_cast<int*>(buttons + 0x770 + 4 * i) != 0) return -1;
+        return frames;
+    };
+    CHECK(kept(0.5f) == 20);  // off
+    time_step::set_on(false, false, true);
+    CHECK(kept(0.5f) == 40 && kept(0.25f) == 80 && kept(1.0f) == 20 && kept(2.0f) == 20);
+    time_step::set_on(false, false, false);
+    CHECK(kept(0.25f) == 20);
     std::printf("game.bin: the game's own function, corrected\n");
     return 0;
 }
@@ -217,7 +263,7 @@ int check_game(const char* path) {
 int main(int count, char** arguments) {
     CHECK(count >= 2);
     if (std::strcmp(arguments[1], "game") == 0) return count == 3 ? check_game(arguments[2]) : 1;
-    if (check_air(&control) || check_steps(arguments[1]) || check_redirect()) return 1;
+    if (check_air(&control) || check_steps(arguments[1]) || check_presses() || check_redirect()) return 1;
     std::printf("OK\n");
     return 0;
 }
