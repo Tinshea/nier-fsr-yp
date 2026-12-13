@@ -167,6 +167,8 @@ bool parse_run(const std::string& input, Run& out, std::string& error) {
     out.smooth_loading = boolean(fsr, "smooth_loading");                // likewise
     out.shadow_once = boolean(fsr, "shadow_once");                      // likewise
     out.empty_pads = boolean(fsr, "empty_pads");                        // likewise
+    out.jump_control = boolean(fsr, "jump_control");                    // likewise
+    out.even_steps = boolean(fsr, "even_steps");                        // likewise
     out.reactive_mask = boolean(fsr, "reactive_mask");
     out.object_velocity = boolean(fsr, "object_velocity");
     for (const Value& scene : scenes->array) {

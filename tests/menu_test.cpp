@@ -185,6 +185,14 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(write_store("{\n  \"empty_pads\": true\n}"));
     menu::refresh();
     CHECK(menu::empty_pads_enabled());
+    // Sauts et pas de mouvement : coupés par défaut, chacun a sa clé.
+    CHECK(!menu::jump_control_enabled() && !menu::even_steps_enabled());
+    CHECK(write_store("{\n  \"jump_control\": true\n}"));
+    menu::refresh();
+    CHECK(menu::jump_control_enabled() && !menu::even_steps_enabled() && !menu::empty_pads_enabled());
+    CHECK(write_store("{\n  \"even_steps\": true\n}"));
+    menu::refresh();
+    CHECK(!menu::jump_control_enabled() && menu::even_steps_enabled());
     // Vitesse des objets : utile avec FSR ou la génération d'images, pas sans les deux.
     CHECK(write_store("{\n  \"fsr\": false,\n  \"frame_generation\": false\n}"));
     menu::refresh();
@@ -225,7 +233,7 @@ int wmain(int argc, wchar_t** argv) {
     const std::uint16_t ids_before = *reinterpret_cast<const std::uint16_t*>(base + 0x930b60);
 
     CHECK(menu::install(base));
-    CHECK(*reinterpret_cast<const std::uint16_t*>(base + 0x930b60) == ids_before + 18);
+    CHECK(*reinterpret_cast<const std::uint16_t*>(base + 0x930b60) == ids_before + 20);
     CHECK(find_text(base, "nier_fsr") != nullptr);
     CHECK(find_text(base, "nier_fsr4") != nullptr);
     CHECK(find_text(base, "nier_sharpness") != nullptr);
@@ -239,6 +247,8 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(find_text(base, "nier_loading") != nullptr);
     CHECK(find_text(base, "nier_once") != nullptr);
     CHECK(find_text(base, "nier_pads") != nullptr);
+    CHECK(find_text(base, "nier_air") != nullptr);
+    CHECK(find_text(base, "nier_even") != nullptr);
     CHECK(find_text(base, "nier_bench") != nullptr);
     CHECK(!menu::frame_generation_enabled());
     CHECK(find_text(base, "fxaa") != nullptr);
@@ -259,7 +269,7 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(added.find("name.fr = \"FSR 4\"") != std::string::npos);
     CHECK(added.find("[nier_sharpness.labels]\nall = [\"0%\"") != std::string::npos);
 
-    // La page contient les 4 lignes de NAMS, les 18 nôtres et son échelle de rendu.
+    // La page contient les 4 lignes de NAMS, les 20 nôtres et son échelle de rendu.
     struct Item {
         const std::uint8_t* row;
         const void* const* vtable;
@@ -270,14 +280,14 @@ int wmain(int argc, wchar_t** argv) {
         std::size_t count;
     } list{};
     (*reinterpret_cast<void* (**)(RowList*)>(base + 0x808590))(&list);
-    CHECK(list.count == 23);
+    CHECK(list.count == 25);
     CHECK(list.items[0].row == base + 0x804be8);
-    CHECK(list.items[22].row == base + 0x8048d0);
+    CHECK(list.items[24].row == base + 0x8048d0);
     // La ligne Benchmark est un bouton, jamais enregistré.
     static int opened = 0;
     menu::set_benchmark_action([] { ++opened; });
-    const std::uint8_t* bench = list.items[20].row;
-    const auto set = reinterpret_cast<void (*)(const void*, std::uint32_t)>(list.items[20].vtable[7]);
+    const std::uint8_t* bench = list.items[22].row;
+    const auto set = reinterpret_cast<void (*)(const void*, std::uint32_t)>(list.items[22].vtable[7]);
     const auto read = *reinterpret_cast<std::uint32_t (* const*)(const void*)>(bench + 0x20);
     CHECK(*reinterpret_cast<const std::uint64_t*>(bench + 8) == 2);
     CHECK(read(nullptr) == 0);
@@ -327,6 +337,34 @@ int wmain(int argc, wchar_t** argv) {
     menu::refresh();
     CHECK(menu::empty_pads_enabled() != pads_before && !menu::shadow_once_enabled());
     CHECK(written(pads_before ? "\"empty_pads\": false" : "\"empty_pads\": true"));
+    // Fichier tenu par un autre programme au moment d'enregistrer : le réglage est gardé.
+    {
+        const HANDLE held = CreateFileA("menu_store.json", GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        CHECK(held != INVALID_HANDLE_VALUE);
+        Sleep(20);
+        const HANDLE release = CreateThread(nullptr, 0, [](void* file) -> DWORD {
+            Sleep(15);
+            CloseHandle(file);
+            return 0;
+        }, held, 0, nullptr);
+        reinterpret_cast<void (*)(const void*, std::uint32_t)>(list.items[19].vtable[7])(list.items[19].row, pads_before ? 0 : 1);
+        WaitForSingleObject(release, INFINITE);
+        CloseHandle(release);
+        menu::refresh();
+        CHECK(menu::empty_pads_enabled() == pads_before);
+        CHECK(written(pads_before ? "\"empty_pads\": true" : "\"empty_pads\": false"));
+    }
+    const bool jump_before = menu::jump_control_enabled(), even_before = menu::even_steps_enabled();
+    Sleep(20);
+    reinterpret_cast<void (*)(const void*, std::uint32_t)>(list.items[20].vtable[7])(list.items[20].row, jump_before ? 1 : 0);
+    menu::refresh();
+    CHECK(menu::jump_control_enabled() != jump_before && menu::even_steps_enabled() == even_before);
+    CHECK(written(jump_before ? "\"jump_control\": false" : "\"jump_control\": true"));
+    Sleep(20);
+    reinterpret_cast<void (*)(const void*, std::uint32_t)>(list.items[21].vtable[7])(list.items[21].row, even_before ? 1 : 0);
+    menu::refresh();
+    CHECK(menu::even_steps_enabled() != even_before && menu::jump_control_enabled() != jump_before);
+    CHECK(written(even_before ? "\"even_steps\": false" : "\"even_steps\": true"));
     DeleteFileA("menu_store.json");
     // La ligne de netteté est une liste de 5 choix, à 50 % par défaut.
     const std::uint8_t* sharp = list.items[6].row;

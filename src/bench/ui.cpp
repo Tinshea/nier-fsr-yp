@@ -484,6 +484,8 @@ void system_page(const report::Run& run) {
         row("Smoother map loading", run.smooth_loading ? "on" : "off");
         row("Single-pass shadows", run.shadow_once ? "on" : "off");
         row("Skip empty controller slots", run.empty_pads ? "on" : "off");
+        row("60 FPS jump control", run.jump_control ? "on" : "off");
+        row("Even motion steps", run.even_steps ? "on" : "off");
         number("NAMS render scale", "%.2fx", run.render_scale);
         row("NAMS version", run.nams_version);
         row("Plugin version", run.plugin_version);

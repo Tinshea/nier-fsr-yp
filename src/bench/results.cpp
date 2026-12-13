@@ -200,7 +200,9 @@ std::string to_json(const RunResult& run) {
         .boolean("lean_meshes", s.lean_meshes)
         .boolean("smooth_loading", s.smooth_loading)
         .boolean("shadow_once", s.shadow_once)
-        .boolean("empty_pads", s.empty_pads);
+        .boolean("empty_pads", s.empty_pads)
+        .boolean("jump_control", s.jump_control)
+        .boolean("even_steps", s.even_steps);
     w.end_object();
     w.begin_object("lodmod");
     optional_number(w, "render_scale", s.render_scale);

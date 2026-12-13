@@ -59,6 +59,8 @@ struct Settings {
     bool smooth_loading = false;
     bool shadow_once = false;
     bool empty_pads = false;
+    bool jump_control = false;
+    bool even_steps = false;
     bool reactive_mask = false;
     bool object_velocity = false;
     double render_scale = -1;   // lodmod.toml; < 0: unknown

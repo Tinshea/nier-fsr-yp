@@ -166,6 +166,24 @@
       "restart_required": false,
       "group": "graphics",
       "description": "Experimental. Every frame, the game searches for four controllers, even unplugged ones; this searches for the missing ones once a second. At best 1 to 2% more FPS, not measured yet. A controller plugged in while playing is seen within a second. Applies right away."
+    },
+    {
+      "key": "jump_control",
+      "label": "60 FPS jump control",
+      "type": "bool",
+      "default": false,
+      "restart_required": false,
+      "group": "graphics",
+      "description": "Experimental. Above 60 FPS, the game slows your jumps down too fast, and some may become too short; this gives them back the control they have at 60 FPS. Does not change the FPS. Applies right away."
+    },
+    {
+      "key": "even_steps",
+      "label": "Even motion steps",
+      "type": "bool",
+      "default": false,
+      "restart_required": false,
+      "group": "graphics",
+      "description": "Experimental. The game moves by a slightly different step every frame; this evens the steps out, for a steadier motion. Does not change the FPS. Applies right away."
     }
   ]
 }
