@@ -10,6 +10,7 @@
 #include <ffx_api_loader.h>
 #include <ffx_upscale.h>
 
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -34,6 +35,7 @@ cbuffer Constants : register(b0) {
     float2 vel_extent;  // P4 : taille, en texels, de la zone de la cible de vitesse qui couvre la zone de rendu
     uint use_velocity;
     float vel_scale;    // P4 : durée de l'image / 1/60 s (la vitesse du jeu vaut pour un pas de 60 Hz)
+    float2 source;      // zone lue dans la profondeur ; égale à size, sauf préparation réduite (Inputs::coarse)
 };
 Texture2D<float> depth_in : register(t0);
 Texture2D<float4> velocity_in : register(t1);
@@ -45,12 +47,13 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= uint2(size))) {
         return;
     }
-    const float z = depth_in[id.xy];
+    const uint2 from = min(uint2((float2(id.xy) + 0.5) * (source / size)), uint2(source) - 1);
+    const float2 uv = (float2(from) + 0.5 - jitter) / source;
+    const float z = depth_in[from];
     depth_out[id.xy] = z;
     float2 motion = 0;
     if (moving) {
         // Le pixel jittéré montre le point qui, sans jitter, tomberait en (centre - jitter).
-        const float2 uv = (float2(id.xy) + 0.5 - jitter) / size;
         const float4 before = mul(reprojection, float4(uv.x * 2 - 1, 1 - uv.y * 2, z, 1));
         if (before.w > 1e-6) {
             motion = (float2(before.x, -before.y) / before.w * 0.5 + 0.5 - uv) * size;  // en pixels
@@ -60,7 +63,6 @@ void main(uint3 id : SV_DispatchThreadID) {
         // Vitesse des objets du jeu (RGBA8, neutre à 128) : position courante moins précédente, en NDC, multipliée
         // par 10 puis codée 0,5 + 2 x. FSR veut l'inverse (précédente moins courante), en pixels, y vers le bas.
         // La vitesse de la caméra n'est pas dans cette cible (shader neutralisé) : un pixel non neutre est un objet.
-        const float2 uv = (float2(id.xy) + 0.5 - jitter) / size;
         const uint2 extent = uint2(vel_extent);
         const uint2 texel = min(uint2(max(uv, 0) * vel_extent), extent - 1);
         const float2 delta = velocity_in[texel].xy * 255.0 - 128.0;
@@ -73,7 +75,7 @@ void main(uint3 id : SV_DispatchThreadID) {
 }
 )";
 
-constexpr UINT kConstants = 25;
+constexpr UINT kConstants = 27;
 constexpr int kMaxMessages = 20;
 
 struct Constants {
@@ -84,6 +86,7 @@ struct Constants {
     float vel_extent[2];
     UINT use_velocity;
     float vel_scale;
+    float source[2];
 };
 static_assert(sizeof(Constants) == kConstants * sizeof(UINT));
 
@@ -603,8 +606,14 @@ void prepare_inputs(const Inputs& in, Sized& sized) {
     if (in.camera.continuous) {
         std::memcpy(constants.reprojection, in.camera.reprojection, sizeof(constants.reprojection));
     }
-    const UINT render_width = in.render_width ? in.render_width : sized.width;
-    const UINT render_height = in.render_height ? in.render_height : sized.height;
+    const UINT source_width = in.render_width ? in.render_width : sized.width;
+    const UINT source_height = in.render_height ? in.render_height : sized.height;
+    const auto reduced = [&](UINT side) {
+        return in.coarse > 1 ? (std::max)(1u, static_cast<UINT>(std::lround(static_cast<float>(side) / in.coarse))) : side;
+    };
+    const UINT render_width = reduced(source_width), render_height = reduced(source_height);
+    constants.source[0] = static_cast<float>(source_width);
+    constants.source[1] = static_cast<float>(source_height);
     constants.size[0] = static_cast<float>(render_width);
     constants.size[1] = static_cast<float>(render_height);
     constants.jitter[0] = in.jitter_x;
@@ -613,8 +622,8 @@ void prepare_inputs(const Inputs& in, Sized& sized) {
     if (velocity) {
         // La cible de vitesse suit la zone de rendu comme la scène (zone réduite, P2).
         const D3D12_RESOURCE_DESC desc = in.velocity->GetDesc();
-        constants.vel_extent[0] = static_cast<float>(desc.Width) * static_cast<float>(render_width) / static_cast<float>(sized.width);
-        constants.vel_extent[1] = static_cast<float>(desc.Height) * static_cast<float>(render_height) / static_cast<float>(sized.height);
+        constants.vel_extent[0] = static_cast<float>(desc.Width) * static_cast<float>(source_width) / static_cast<float>(sized.width);
+        constants.vel_extent[1] = static_cast<float>(desc.Height) * static_cast<float>(source_height) / static_cast<float>(sized.height);
         constants.use_velocity = 1;
         // Calibration P4 (notes/rendu.md) : le déplacement décodé est 2 à 4 fois plus grand que celui mesuré entre deux
         // images à environ 150 images par seconde, soit le rapport 6,7 ms / 16,7 ms. La vitesse du jeu est donc ramenée à
@@ -660,7 +669,9 @@ void set_library(const std::wstring& path) {
 
 bool dispatch(const Inputs& in) {
     const std::lock_guard lock(g_mutex);
-    return record(in, true);
+    Inputs full = in;
+    full.coarse = 1;  // FSR lit la scène et la profondeur à la même taille
+    return record(full, true);
 }
 
 bool prepare_only(const Inputs& in) {

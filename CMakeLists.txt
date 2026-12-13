@@ -102,6 +102,14 @@ add_executable(upscaler_test tests/upscaler_test.cpp src/fsr/upscaler.cpp src/di
 target_include_directories(upscaler_test PRIVATE src)
 target_include_directories(upscaler_test SYSTEM PRIVATE "${FFX_DIR}/ffx-api/include/ffx_api")
 target_link_libraries(upscaler_test PRIVATE d3d12 dxgi d3dcompiler)
+# Préparation seule (génération d'images sans FSR), en entier et réduite, sur la carte logicielle.
+add_executable(prepare_test tests/prepare_test.cpp src/fsr/upscaler.cpp src/diag/log.cpp src/diag/file_watch.cpp)
+target_include_directories(prepare_test PRIVATE src)
+target_include_directories(prepare_test SYSTEM PRIVATE "${FFX_DIR}/ffx-api/include/ffx_api")
+target_link_libraries(prepare_test PRIVATE d3d12 dxgi d3dcompiler)
+add_test(NAME prepare COMMAND prepare_test "${FFX_DIR}/PrebuiltSignedDLL/amd_fidelityfx_dx12.dll")
+set_tests_properties(prepare PROPERTIES RESOURCE_LOCK log)
+
 add_test(NAME upscaler COMMAND upscaler_test "${FFX_DIR}/PrebuiltSignedDLL/amd_fidelityfx_dx12.dll")
 set_tests_properties(upscaler PROPERTIES RESOURCE_LOCK log)
 

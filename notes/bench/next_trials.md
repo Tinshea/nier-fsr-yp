@@ -22,6 +22,11 @@ Setting to use: FSR off, frame generation on, 2560x1440. Always compare with the
    frame expected; "sans réponse" and "en double" must stay small. Also once with FSR Quality on.
 6. **Hidden objects, gain.** `passcost.txt` with a `@hidden` line, three places, two runs. Expected 0.1 to 0.2 ms. Then one
    line with `@trim @lean @hidden` against `@trim` alone, to see whether the gains add up.
+7. **Frame generation prepared smaller.** `nier_fsr_fgcoarse.flag` put and removed live, FSR off. Gain: the "préparation"
+   time in the log (0.36 to 0.40 ms now), then the frame rate, alternating. Picture: `nier_fsr_fgonly.flag` shows the
+   generated frames alone; look at thin edges and at 2B while turning. The user judges.
+8. **Motion blur and transparent draws.** One `passcost.txt` line for `4b724da8` (blur, should now be about 0) and one for
+   `c9f0260b d86b4a2a 721e4f4a b2144b07` (effects), FSR off, in a place with smoke or fire.
 
 ## Open questions
 

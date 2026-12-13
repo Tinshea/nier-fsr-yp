@@ -29,6 +29,9 @@ struct Inputs {
     // P4 : cible de vitesse des objets du jeu (RGBA8, neutre à 128) et son état ; nul : pas de vitesse d'objets.
     ID3D12Resource* velocity = nullptr;
     D3D12_RESOURCE_STATES velocity_state = D3D12_RESOURCE_STATE_COMMON;
+    // prepare_only() seulement : profondeur et mouvements donnés `coarse` fois plus petits par côté (1 : en entier). Un
+    // point lu sur ceux de la scène, sans moyenne ; mouvements en pixels de la taille réduite.
+    float coarse = 1;
 };
 
 // Profondeur et vecteurs de mouvement préparés pour l'image en cours, en lecture pour un shader de calcul.

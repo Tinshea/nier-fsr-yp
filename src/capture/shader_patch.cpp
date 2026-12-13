@@ -251,10 +251,21 @@ bool edit_camera_velocity(std::vector<uint32_t>& tokens, const std::vector<Instr
 }
 
 // Flou de mouvement : le décalage lu dans la vitesse (`mul r1.xy, r1.xyxx, cb12[0].xyxx`) devient zéro : les 32
-// lectures tombent toutes sur le même pixel et la moyenne rend la scène telle quelle.
+// lectures tombent toutes sur le même pixel et la moyenne rend la scène telle quelle. La dernière ligne utile (« mul
+// o0.xyz, r0.xyzx, 1/32 », somme des 32 lectures) prend à la place r1, somme des deux dernières, fois 1/2 : même
+// résultat, et le pilote retire les 30 autres lectures, qui ne servent plus à rien.
 bool edit_motion_blur(std::vector<uint32_t>& tokens, const std::vector<Instruction>& all) {
     int found = 0;
+    int averaged = 0;
     for (const Instruction& inst : all) {
+        const float share = 1.0f / 32, half = 0.5f;
+        if (inst.opcode == 0x38 && inst.length == 10 && tokens[inst.at + 1] == 0x102072 && tokens[inst.at + 2] == 0 &&
+            tokens[inst.at + 3] == 0x100246 && tokens[inst.at + 4] == 0 && tokens[inst.at + 5] == 0x4002 &&
+            std::memcmp(&tokens[inst.at + 6], &share, 4) == 0) {
+            tokens[inst.at + 4] = 1;
+            for (size_t k = 0; k < 3; ++k) std::memcpy(&tokens[inst.at + 6 + k], &half, 4);
+            ++averaged;
+        }
         if (inst.opcode == 0x38 && inst.length == 8 && tokens[inst.at + 1] == 0x100032 && tokens[inst.at + 5] == 0x208046 &&
             tokens[inst.at + 6] == 12) {
             const uint32_t dst[2] = {tokens[inst.at + 1], tokens[inst.at + 2]};
@@ -265,7 +276,7 @@ bool edit_motion_blur(std::vector<uint32_t>& tokens, const std::vector<Instructi
             ++found;
         }
     }
-    return found == 1;
+    return found == 1 && averaged == 1;
 }
 
 }  // namespace

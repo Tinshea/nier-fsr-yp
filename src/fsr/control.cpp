@@ -92,6 +92,9 @@ std::atomic<unsigned> g_velocity_runs{0};
 std::atomic<unsigned> g_blind{0};  // lancements sans la caméra de l'image (filet de sécurité)
 // P4 : tant que ce fichier existe, la vitesse des objets n'est plus envoyée à FSR (comparaison dans un même lancement).
 diag::Flag g_p4_pause{L"nier_fsr_p4_pause.flag"};
+// Génération d'images sans FSR : profondeur et mouvements préparés à la taille de FSR Qualité (1,5 fois plus petits par
+// côté) au lieu de la taille de l'écran. Essai (notes/bench/b4.md, « Frame generation prepared at a smaller size »).
+diag::Flag g_coarse{L"nier_fsr_fgcoarse.flag"};
 
 ID3D12Resource* resource(const void* pointer) {
     return static_cast<ID3D12Resource*>(const_cast<void*>(pointer));
@@ -155,6 +158,13 @@ void run(ID3D12GraphicsCommandList* list) {
         const D3D12_RESOURCE_DESC scene = t_scene.color->GetDesc();
         region::render_size(static_cast<UINT>(scene.Width), scene.Height, sized_inputs.render_width,
                             sized_inputs.render_height);
+    }
+    static float s_coarse = 1;
+    sized_inputs.coarse = !g_active.load() && g_coarse.read() ? 1.5f : 1.0f;
+    if (sized_inputs.coarse != s_coarse) {
+        s_coarse = sized_inputs.coarse;
+        sized_inputs.reset = true;  // les images gardées par la génération ont l'autre taille
+        diag::log("génération d'images : préparation %s", s_coarse > 1 ? "réduite (1,5 par côté)" : "en entier");
     }
     bool recorded;
     {
