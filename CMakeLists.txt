@@ -18,6 +18,7 @@ add_library(nier_fsr SHARED
     src/fsr/blur_force.cpp
     src/hooks/patch.cpp
     src/hooks/d3d12_hooks.cpp src/hooks/memory_pool.cpp src/hooks/spin_fix.cpp
+    src/hooks/load_clear.cpp
     src/hooks/slots_check.cpp
     src/capture/frame_graph.cpp
     src/capture/shader_patch.cpp
@@ -205,6 +206,13 @@ target_include_directories(hidden_skip_test PRIVATE src)
 target_link_libraries(hidden_skip_test PRIVATE d3d12 dxgi d3dcompiler)
 add_test(NAME hidden_skip COMMAND hidden_skip_test)
 set_tests_properties(hidden_skip PROPERTIES RESOURCE_LOCK log)
+
+# Effacement inutile au chargement : le chargeur du jeu refait avec les mêmes instructions.
+add_executable(load_clear_test tests/load_clear_test.cpp src/hooks/load_clear.cpp src/hooks/patch.cpp src/diag/log.cpp
+               src/diag/file_watch.cpp)
+target_include_directories(load_clear_test PRIVATE src)
+add_test(NAME load_clear COMMAND load_clear_test)
+set_tests_properties(load_clear PROPERTIES RESOURCE_LOCK log)
 
 # Petits à-coups : le rapport nomme la fonction qui attend et celle qui travaille.
 add_executable(hitch_sampler_test tests/hitch_sampler_test.cpp src/bench/hitch_sampler.cpp)

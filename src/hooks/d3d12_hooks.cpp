@@ -27,6 +27,7 @@
 #include "fsr/mip_bias.h"
 #include "fsr/region.h"
 #include "menu/menu.h"
+#include "hooks/load_clear.h"
 #include "hooks/memory_pool.h"
 #include "hooks/spin_fix.h"
 #include "hooks/patch.h"
@@ -195,6 +196,7 @@ void report_resources() {
     capture::resource_clock::not_zeroed.store(flag.read(), std::memory_order_relaxed);
     hooks::memory_pool::update_flag();
     hooks::spin_fix::update();
+    hooks::load_clear::update();
     if (++frames < 1500) {
         return;
     }
