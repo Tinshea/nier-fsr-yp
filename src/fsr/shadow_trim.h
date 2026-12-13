@@ -90,8 +90,13 @@ struct Counts {
     bool broken = false;
     uint64_t lean_draws = 0, lean_before = 0, lean_after = 0;  // indices du jeu, et ceux dessinés à la place
     size_t lean_ready = 0, lean_refused = 0;
+    size_t lean_starved = 0;  // sans modèle allégé faute de place, à réessayer
+    unsigned lean_evicted = 0;  // places reprises à des modèles qui ne servaient plus
     UINT64 lean_bytes = 0;
 };
 Counts take();
+
+// Tests seulement, avant tout dessin : autre taille de la mémoire des modèles allégés.
+void limit_lean_memory(uint64_t block_size, size_t blocks);
 
 }  // namespace shadow_trim

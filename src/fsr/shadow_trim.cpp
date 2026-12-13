@@ -56,6 +56,11 @@ constexpr unsigned kWait = 3;             // images entre le premier dessin d'un
 constexpr unsigned kRecheckEvery = 10;    // images entre deux remesures
 constexpr unsigned kRecheckAfter = 1800;  // images avant de remesurer un objet
 constexpr size_t kMaxMeshes = 20000;
+// Modèles allégés, quand leur mémoire est pleine (b4_s69 : 1500 refusés en traversant les ruines, pour 500 dessinés par
+// image) : la place de ceux qui ne servent plus est reprise, et les autres sont réessayés.
+constexpr unsigned kLeanIdle = 600;    // images sans servir avant de perdre sa place
+constexpr unsigned kEvictEvery = 120;  // images entre deux reprises
+constexpr unsigned kLeanRetry = 300;   // images avant de réessayer un modèle qui n'a pas trouvé de place
 constexpr UINT64 kReadback = 32ull << 20;
 constexpr UINT64 kPerJob = 4ull << 20;  // visé par recopie, sauf un objet plus gros à lui seul
 constexpr UINT64 kUpload = 16ull << 20;  // modèles allégés envoyés à la carte en une fois
@@ -69,6 +74,8 @@ std::atomic<bool> g_view{false};      // saute ceux de l'image
 std::atomic<bool> g_lean{false};      // dessine les modèles allégés
 std::atomic<bool> g_lean_learning{false};  // les prépare
 std::atomic<bool> g_lean_failed{false};
+std::atomic<bool> g_lean_room{true};      // il reste de la place
+std::atomic<bool> g_lean_starved{false};  // un modèle en a manqué
 std::atomic<bool> g_learning{false};  // suit les objets de l'image, pour les sauter ou s'y préparer
 std::atomic<bool> g_checking{false};  // les compte sans les sauter
 std::atomic<bool> g_broken{false};
@@ -98,7 +105,8 @@ struct Hash {
 };
 
 struct Lean {
-    enum class State { None, Coming, Ready, Refused } state = State::None;  // Coming : prêt, pas encore dans la carte
+    // Coming : prêt, pas encore dans la carte ; Full : réponse de prepare() seulement, jamais gardé.
+    enum class State { None, Coming, Ready, Refused, Full } state = State::None;
     UINT count = 0;
     lean_store::Place place;  // positions, puis indices
     D3D12_VERTEX_BUFFER_VIEW vertices{};
@@ -110,6 +118,8 @@ struct Mesh {
     Box box;
     uint64_t content = 0;  // empreinte des indices et des positions
     Lean lean;
+    unsigned lean_retry = 0;  // image où le réessayer, s'il a manqué de place
+    std::atomic<unsigned> lean_used{0};  // dernière image qui l'aurait dessiné ; écrit sous le verrou partagé
     uint64_t id = 0;        // change quand l'objet est oublié puis revu
     unsigned asked = 0;     // image de la demande de mesure
     unsigned measured = 0;  // image de la dernière mesure
@@ -133,7 +143,7 @@ std::unordered_map<Key, Mesh, Hash> g_meshes;
 std::unordered_map<Address, std::vector<Key>> g_users;  // début d'un tampon -> objets qui s'en servent
 std::vector<Key> g_waiting;
 uint64_t g_next_id = 1;
-unsigned g_forgotten = 0, g_rechecked = 0;
+unsigned g_forgotten = 0, g_rechecked = 0, g_evicted = 0, g_last_evict = 0;
 lean_store::Store g_store;
 Check g_last_checks[2];  // ombres, image
 
@@ -369,14 +379,14 @@ bool make_upload() {
 }
 
 // Prépare le modèle allégé d'un objet et l'écrit à `at` dans le tampon d'envoi. Fil de calcul, sans verrou.
-// None : plus de place cette fois, à redemander.
+// None : plus de place dans l'envoi cette fois, à redemander. Full : plus de place dans la carte.
 Lean::State prepare(const Want& want, const capture::mesh_bounds::Mesh& mesh, UINT64& at) {
     mesh_weld::Result lean;
     if (!mesh_weld::build(mesh, lean)) return Lean::State::Refused;
     const bool wide = lean.positions.size() > 0xFFFF;
     const UINT64 vertex_size = lean.positions.size() * 12, index_size = lean.indices.size() * (wide ? 4 : 2);
     const UINT64 size = vertex_size + index_size;
-    if (size > kUpload) return Lean::State::Refused;
+    if (size > kUpload || size > g_store.block_size) return Lean::State::Refused;
     if (at + size > kUpload) return Lean::State::None;
     lean_store::Place place;
     bool full = false;
@@ -386,7 +396,8 @@ Lean::State prepare(const Want& want, const capture::mesh_bounds::Mesh& mesh, UI
         full = g_store.full();
     }
     if (place.block < 0) {
-        auto block = full ? nullptr : lean_store::Store::make_block(g_device.Get());
+        if (full) return Lean::State::Full;
+        auto block = lean_store::Store::make_block(g_device.Get(), g_store.block_size);
         if (!block) return Lean::State::Refused;
         const std::unique_lock lock(g_mutex);
         g_store.add_block(std::move(block));
@@ -465,7 +476,12 @@ void measure() {
         mesh.state = known ? Mesh::State::Known : Mesh::State::Refused;
         mesh.box = box;
         mesh.content = content;
-        if (lean != Lean::State::None) mesh.lean.state = lean;
+        if (lean == Lean::State::Full) {
+            mesh.lean_retry = frame + kLeanRetry;
+            g_lean_starved = true;
+        } else if (lean != Lean::State::None) {
+            mesh.lean.state = lean;
+        }
         mesh.measured = frame;
         mesh.queued = false;
     }
@@ -499,6 +515,21 @@ void place_built(ID3D12CommandQueue* queue) {
         lean = b.lean;
         lean.vertices.BufferLocation = g_store.buffer(lean.place)->GetGPUVirtualAddress() + lean.place.offset;
         lean.indices.BufferLocation = lean.vertices.BufferLocation + lean.vertices.SizeInBytes;
+    }
+}
+
+// Reprend la place des modèles qui ne servent plus ; redessinés un jour, ils seront préparés de nouveau.
+void evict_locked(unsigned frame) {
+    if (!g_lean_starved || frame - g_last_evict < kEvictEvery) return;
+    g_lean_starved = false;
+    g_last_evict = frame;
+    for (auto& [key, mesh] : g_meshes) {
+        if (mesh.lean.state != Lean::State::Ready || frame - mesh.lean_used.load(std::memory_order_relaxed) < kLeanIdle) {
+            continue;
+        }
+        g_store.retire(mesh.lean.place, frame);  // les images en route peuvent encore la lire
+        mesh.lean = {};
+        ++g_evicted;
     }
 }
 
@@ -551,7 +582,8 @@ void start_job(ID3D12CommandQueue* queue) {
                                         : place(mesh.vertex_buffer.Get(), mesh.vertex_at, mesh.vertex_bytes);
             placed[{key.vertices, mesh.vertex_bytes}] = vertices;
             const UINT64 indices = place(mesh.index_buffer.Get(), mesh.index_at, key.index_bytes());
-            const bool lean = g_lean_learning && mesh.lean.state == Lean::State::None;
+            const bool lean = g_lean_learning && g_lean_room && mesh.lean.state == Lean::State::None &&
+                              frame >= mesh.lean_retry;
             g_job.wants.push_back({key, mesh.id, vertices, indices, mesh.vertex_bytes, lean});
             g_job.held.push_back(std::move(mesh.vertex_buffer));
             g_job.held.push_back(std::move(mesh.index_buffer));
@@ -755,6 +787,11 @@ void on_device(ID3D12Device* device, bool wanted) {
 
 bool ready() { return g_ready; }
 
+void limit_lean_memory(uint64_t block_size, size_t blocks) {
+    g_store.block_size = block_size;
+    g_store.block_count = blocks;
+}
+
 void on_buffer(ID3D12Resource* buffer, const D3D12_RESOURCE_DESC& desc) {
     if (!g_ready || list_state::ours_active()) return;
     std::vector<Address> replaced;
@@ -909,7 +946,16 @@ bool skip_draw(ID3D12GraphicsCommandList* list, const void* pipeline, UINT count
                   g_next_recheck.compare_exchange_strong(next, frame + kRecheckEvery);
             if (lean_possible) {
                 lean = mesh->second.lean;
-                ask = ask || (lean.state == Lean::State::None && !mesh->second.queued);
+                if (mesh->second.lean_used.load(std::memory_order_relaxed) != frame) {
+                    mesh->second.lean_used.store(frame, std::memory_order_relaxed);
+                }
+                if (lean.state == Lean::State::None) {
+                    if (!g_lean_room.load(std::memory_order_relaxed)) {
+                        g_lean_starved.store(true, std::memory_order_relaxed);
+                    } else if (!mesh->second.queued && frame >= mesh->second.lean_retry) {
+                        ask = true;
+                    }
+                }
             }
         }
     }
@@ -996,7 +1042,10 @@ void on_present(ID3D12CommandQueue* queue, bool wanted, const Measured* measured
     g_lean_learning = (measured && measured->learn_lean || wanted && g_lean_on) && possible && !g_lean_failed;
     {
         const std::unique_lock lock(g_mutex);
-        g_store.tick(g_frame.load(std::memory_order_relaxed));
+        const unsigned frame = g_frame.load(std::memory_order_relaxed);
+        g_store.tick(frame);
+        evict_locked(frame);
+        g_lean_room = g_store.room();
     }
     if (g_job.failed || g_busy) return;
     if (g_job.pending) {
@@ -1033,9 +1082,12 @@ Counts take() {
     counts.lean_bytes = g_store.used();
     counts.forgotten = std::exchange(g_forgotten, 0);
     counts.rechecked = std::exchange(g_rechecked, 0);
+    counts.lean_evicted = std::exchange(g_evicted, 0);
+    const bool room = g_store.room();
     for (const auto& [key, mesh] : g_meshes) {
         counts.lean_ready += mesh.lean.state == Lean::State::Ready;
         counts.lean_refused += mesh.lean.state == Lean::State::Refused;
+        counts.lean_starved += mesh.lean.state == Lean::State::None && mesh.lean_used && (mesh.lean_retry || !room);
         ++(mesh.state == Mesh::State::Known     ? counts.known
            : mesh.state == Mesh::State::Refused ? counts.refused
                                                 : counts.waiting);

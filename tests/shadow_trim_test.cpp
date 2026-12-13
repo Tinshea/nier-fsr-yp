@@ -91,9 +91,11 @@ bool finish() {
 
 }  // namespace
 
+// « memory » : la place des modèles allégés n'en contient qu'un, pour deux objets vus tour à tour.
 // « unseen » : s'arrête après la réécriture, non vue, d'un objet qui a un modèle allégé.
 int main(int argc, char** argv) {
     const bool unseen = argc > 1 && std::string(argv[1]) == "unseen";
+    const bool memory = argc > 1 && std::string(argv[1]) == "memory";
     const bool hardware = argc > 1 && std::string(argv[argc - 1]) == "hardware";  // à la main : la vraie carte
     diag::open_log();
     const std::wstring folder = diag::directory() + L"nier_fsr_bench\\";
@@ -429,6 +431,35 @@ int main(int argc, char** argv) {
     std::vector<UINT> plain, lean;
     CHECK(frame() && !skipped[0] && !skipped[1] && swaps[0].count == 0 && picture(plain));
     CHECK(std::count_if(plain.begin(), plain.end(), [&](UINT v) { return v != plain.back(); }) > 10000);
+    if (memory) {
+        shadow_trim::limit_lean_memory(8192, 1);
+        const auto second = buffer(D3D12_HEAP_TYPE_DEFAULT);
+        CHECK(second && open());
+        list->CopyBufferRegion(second.Get(), 0, upload.Get(), 0, kSize);
+        CHECK(finish());
+        shadow_trim::on_buffer(second.Get(), second->GetDesc());
+        CHECK(ask("lean") && lean_ready());
+        bool starved = false;
+        unsigned evicted = 0;
+        for (ID3D12Resource* const next : {second.Get(), mesh.Get(), second.Get()}) {
+            source = next;
+            // Dessiné comme d'habitude tant qu'il attend, puis allégé : la même image dans les deux cas.
+            CHECK(frame() && !swaps[0].count && picture(lean) && plain == lean);
+            int waited = 0;
+            for (; waited < 3000 && !swaps[0].count; ++waited) {
+                CHECK(frame());
+                const shadow_trim::Counts counts = shadow_trim::take();
+                starved = starved || counts.lean_starved;
+                evicted += counts.lean_evicted;
+                CHECK(!counts.lean_refused && !counts.broken && counts.lean_bytes <= 8192);
+            }
+            std::printf("place reprise en %d images\n", waited);
+            CHECK(waited >= 300 && waited < 3000 && picture(lean) && plain == lean);
+        }
+        CHECK(starved && evicted == 3);
+        std::printf("ok\n");
+        return 0;
+    }
     CHECK(ask("lean") && lean_ready());
     CHECK(swaps[0].count == kIndices && swaps[1].count == kIndices && swaps[0].vertices.SizeInBytes == 4 * 12 &&
           swaps[0].indices.Format == DXGI_FORMAT_R16_UINT);

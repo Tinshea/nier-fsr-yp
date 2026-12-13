@@ -20,8 +20,8 @@ struct Place {
 
 class Store {
 public:
-    static constexpr UINT64 kBlock = 32ull << 20;
-    static constexpr size_t kBlocks = 6;   // 192 Mo au plus
+    UINT64 block_size = 32ull << 20;
+    size_t block_count = 6;  // 192 Mo au plus
     static constexpr unsigned kRest = 64;  // images avant de réutiliser une place : la carte a fini de la lire
 
     // Une place libre, ou block = -1 : il faut alors un bloc de plus (make_block puis add_block), ou c'est plein.
@@ -41,15 +41,17 @@ public:
         }
         return {};
     }
-    bool full() const { return blocks_.size() >= kBlocks; }
+    bool full() const { return blocks_.size() >= block_count; }
+    // Reste-t-il de quoi essayer de nouveau ?
+    bool room() const { return !full() || used_ + block_size * block_count / 24 <= block_size * block_count; }
 
     // Sans verrou : la création peut prendre plusieurs millisecondes.
-    static Microsoft::WRL::ComPtr<ID3D12Resource> make_block(ID3D12Device* device) {
+    static Microsoft::WRL::ComPtr<ID3D12Resource> make_block(ID3D12Device* device, UINT64 size) {
         D3D12_HEAP_PROPERTIES heap{};
         heap.Type = D3D12_HEAP_TYPE_DEFAULT;
         D3D12_RESOURCE_DESC desc{};
         desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-        desc.Width = kBlock;
+        desc.Width = size;
         desc.Height = desc.DepthOrArraySize = desc.MipLevels = 1;
         desc.SampleDesc.Count = 1;
         desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
@@ -59,7 +61,7 @@ public:
         return out;
     }
     void add_block(Microsoft::WRL::ComPtr<ID3D12Resource> buffer) {
-        blocks_.push_back({std::move(buffer), {{0, kBlock}}});
+        blocks_.push_back({std::move(buffer), {{0, block_size}}});
     }
 
     ID3D12Resource* buffer(const Place& place) const { return blocks_[static_cast<size_t>(place.block)].buffer.Get(); }

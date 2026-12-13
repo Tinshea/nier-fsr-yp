@@ -193,6 +193,8 @@ target_include_directories(shadow_trim_test PRIVATE src)
 target_link_libraries(shadow_trim_test PRIVATE d3d12 dxgi d3dcompiler)
 add_test(NAME shadow_trim COMMAND shadow_trim_test)
 add_test(NAME shadow_trim_unseen COMMAND shadow_trim_test unseen)
+add_test(NAME shadow_trim_memory COMMAND shadow_trim_test memory)
+set_tests_properties(shadow_trim_memory PROPERTIES RESOURCE_LOCK log)
 set_tests_properties(shadow_trim_unseen PROPERTIES RESOURCE_LOCK log)
 set_tests_properties(shadow_trim PROPERTIES RESOURCE_LOCK log)
 

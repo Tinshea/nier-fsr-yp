@@ -1817,9 +1817,10 @@ void update_list_hooks() {
                       trim.rechecked, trim.broken ? " ; TRI COUPÉ" : "");
             if (trim.lean_ready || trim.lean_draws) {
                 diag::log("modèles allégés sur 1500 images, par image : %.0f dessins, %.2f M indices au lieu de %.2f ; "
-                          "%zu prêts, %zu refusés, %.0f Mo",
+                          "%zu prêts, %zu refusés, %zu sans place, %u places reprises, %.0f Mo",
                           static_cast<double>(trim.lean_draws) / 1500.0, static_cast<double>(trim.lean_after) / 1.5e9,
                           static_cast<double>(trim.lean_before) / 1.5e9, trim.lean_ready, trim.lean_refused,
+                          trim.lean_starved, trim.lean_evicted,
                           static_cast<double>(trim.lean_bytes) / 1048576.0);
             }
         }
