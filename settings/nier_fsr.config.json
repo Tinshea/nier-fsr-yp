@@ -157,6 +157,15 @@
       "restart_required": false,
       "group": "graphics",
       "description": "The game writes its shadows into two textures; this writes them once. About 3% more FPS measured. Shadows on transparent surfaces may look slightly different. Needs FSR or Frame generation. Applies right away."
+    },
+    {
+      "key": "empty_pads",
+      "label": "Skip empty controller slots",
+      "type": "bool",
+      "default": false,
+      "restart_required": false,
+      "group": "graphics",
+      "description": "Experimental. Every frame, the game searches for four controllers, even unplugged ones; this searches for the missing ones once a second. At best 1 to 2% more FPS, not measured yet. A controller plugged in while playing is seen within a second. Applies right away."
     }
   ]
 }

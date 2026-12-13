@@ -240,6 +240,7 @@ Settings settings() {
     s.lean_meshes = menu::lean_meshes_enabled();
     s.smooth_loading = menu::smooth_loading_enabled();
     s.shadow_once = menu::shadow_once_enabled();
+    s.empty_pads = menu::empty_pads_enabled();
     s.reactive_mask = menu::reactive_mask_wanted();
     s.object_velocity = menu::object_velocity_enabled();
     const std::wstring store = menu::store();

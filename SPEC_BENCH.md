@@ -525,6 +525,8 @@ Rules that still apply to every one of them:
   `blur_force.cpp`);
 - every value changed is put back at the end of the run; nothing reaches a save file (hashes, § 6.3);
 - the **first** time each kind of write runs in game, it is tested in a launch the user agreed to (§ 0.3);
+- agreed on 2026-12-13, outside runs too, off by default: the pointer to `XInputGetState` in the game's import table
+  (`hooks/pad_poll`);
 - anything outside this list still needs the user's agreement (§ 0.5).
 
 ---
@@ -822,6 +824,7 @@ Known `nier_fsr.json` keys **[VERIFIED]**:
 | `lean_meshes` | `true`, `false` |
 | `smooth_loading` | `true`, `false` |
 | `shadow_once` | `true`, `false` (acts with FSR or frame generation on) |
+| `empty_pads` | `true`, `false` |
 
 Plus the new benchmark keys (§ 8.1). An unknown key stops with `E_CONFIG_KEY`.
 

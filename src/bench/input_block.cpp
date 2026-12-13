@@ -8,6 +8,7 @@
 #include <cstring>
 
 #include "diag/log.h"
+#include "hooks/pad_poll.h"
 #include "hooks/patch.h"
 
 namespace bench::input_block {
@@ -148,6 +149,7 @@ void install() {
     const bool cursor = import("USER32.dll", "SetCursorPos", reinterpret_cast<void*>(&set_cursor_pos_hook),
                                g_set_cursor_pos);
     const bool clip = import("USER32.dll", "ClipCursor", reinterpret_cast<void*>(&clip_cursor_hook), g_clip_cursor);
+    hooks::pad_poll::install(game);  // under ours: a fed controller must not be taken for an empty slot
     const bool pad = import("XINPUT1_4.dll", MAKEINTRESOURCEA(2), reinterpret_cast<void*>(&xinput_get_state_hook),
                             g_xinput_get_state);
     const bool direct_w = hook_direct_input<IDirectInput8W>(IID_IDirectInput8W);

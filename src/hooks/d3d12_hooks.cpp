@@ -28,6 +28,7 @@
 #include "fsr/region.h"
 #include "menu/menu.h"
 #include "hooks/load_clear.h"
+#include "hooks/pad_poll.h"
 #include "hooks/memory_pool.h"
 #include "hooks/spin_fix.h"
 #include "hooks/patch.h"
@@ -197,6 +198,7 @@ void report_resources() {
     hooks::memory_pool::update_flag();
     hooks::spin_fix::update();
     hooks::load_clear::update(menu::smooth_loading_enabled());
+    hooks::pad_poll::update(menu::empty_pads_enabled());
     if (++frames < 1500) {
         return;
     }

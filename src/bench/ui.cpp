@@ -483,6 +483,7 @@ void system_page(const report::Run& run) {
         row("Lighter shadow models", run.lean_meshes ? "on" : "off");
         row("Smoother map loading", run.smooth_loading ? "on" : "off");
         row("Single-pass shadows", run.shadow_once ? "on" : "off");
+        row("Skip empty controller slots", run.empty_pads ? "on" : "off");
         number("NAMS render scale", "%.2fx", run.render_scale);
         row("NAMS version", run.nams_version);
         row("Plugin version", run.plugin_version);

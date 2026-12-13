@@ -54,6 +54,7 @@ struct Run {
     std::string upscaler, mode;
     bool fsr = false, frame_generation = false, reactive_mask = false, object_velocity = false;
     bool fast_frame_generation = false, lean_meshes = false, smooth_loading = false, shadow_once = false;
+    bool empty_pads = false;
     int sharpness = 0;
     std::vector<Segment> segments;
     std::string aborted_code, aborted_message;
