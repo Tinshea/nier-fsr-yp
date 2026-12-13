@@ -52,7 +52,7 @@ bool fast_frame_generation_enabled();
 bool lean_meshes_enabled();
 // Chargement de la carte sans effacement inutile (hooks/load_clear.h). On par défaut ; s'applique aussitôt.
 bool smooth_loading_enabled();
-// Ombres écrites une seule fois (fsr/shadow_once.h). Off par défaut ; s'applique aussitôt.
+// Ombres écrites une seule fois (fsr/shadow_once.h). On par défaut ; s'applique aussitôt.
 bool shadow_once_enabled();
 
 }  // namespace menu

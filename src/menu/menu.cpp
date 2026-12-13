@@ -141,12 +141,12 @@ constexpr Setting kSettings[kOurRows] = {
      "à-coups par benchmark deviennent 1. Les FPS moyens ne changent presque pas. Appliqué tout de suite.",
      nullptr, 2, 0},
     {"nier_once", "Single-Pass Shadows",
-     "Experimental. The game writes its shadows into two textures; this writes them once. About 3% more FPS measured. "
+     "The game writes its shadows into two textures; this writes them once. About 3% more FPS measured. "
      "Shadows on transparent surfaces may look slightly different. Needs FSR or Frame Generation. Applied right away.",
-     "Expérimental. Le jeu écrit ses ombres dans deux textures ; ceci les écrit une seule fois. Environ 3 % de FPS en "
+     "Le jeu écrit ses ombres dans deux textures ; ceci les écrit une seule fois. Environ 3 % de FPS en "
      "plus mesurés. Les ombres sur les surfaces transparentes peuvent changer un peu. Demande FSR ou Frame Generation. "
      "Appliqué tout de suite.",
-     nullptr, 2, 1},
+     nullptr, 2, 0},
 #if NIER_FSR_BENCH
     {"nier_bench", "Benchmark",
      "Press to start the benchmark (about five minutes, no save needed).",

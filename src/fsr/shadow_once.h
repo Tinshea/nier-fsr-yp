@@ -1,5 +1,5 @@
 // Ombres écrites une seule fois (notes/bench/b4.md, « A trace of the port: every shadow is written twice »). Réglage
-// « Single-Pass Shadows » du menu, coupé par défaut.
+// « Single-Pass Shadows » du menu, actif par défaut.
 //
 // Le jeu dessine ses cascades d'ombres dans deux textures à la fois : la profondeur, et une copie R32F où un pixel
 // shader écrit la même profondeur moins un petit décalage. Presque toutes ses passes lisent la profondeur ; la copie ne

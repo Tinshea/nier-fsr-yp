@@ -175,11 +175,11 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(write_store("{\n  \"smooth_loading\": false\n}"));
     menu::refresh();
     CHECK(!menu::smooth_loading_enabled() && menu::lean_meshes_enabled());
-    // Ombres écrites une seule fois : coupé par défaut, et quand le fichier n'en parle pas.
-    CHECK(!menu::shadow_once_enabled());
-    CHECK(write_store("{\n  \"shadow_once\": true\n}"));
+    // Ombres écrites une seule fois : actif par défaut, et quand le fichier n'en parle pas.
+    CHECK(menu::shadow_once_enabled());
+    CHECK(write_store("{\n  \"shadow_once\": false\n}"));
     menu::refresh();
-    CHECK(menu::shadow_once_enabled() && menu::smooth_loading_enabled());
+    CHECK(!menu::shadow_once_enabled() && menu::smooth_loading_enabled());
     // Vitesse des objets : utile avec FSR ou la génération d'images, pas sans les deux.
     CHECK(write_store("{\n  \"fsr\": false,\n  \"frame_generation\": false\n}"));
     menu::refresh();
@@ -312,9 +312,9 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(!menu::smooth_loading_enabled() && !menu::lean_meshes_enabled() && written("\"smooth_loading\": false"));
     const bool once_before = menu::shadow_once_enabled();
     Sleep(20);
-    reinterpret_cast<void (*)(const void*, std::uint32_t)>(list.items[18].vtable[7])(list.items[18].row, 0);
+    reinterpret_cast<void (*)(const void*, std::uint32_t)>(list.items[18].vtable[7])(list.items[18].row, 1);
     menu::refresh();
-    CHECK(!once_before && menu::shadow_once_enabled() && !menu::smooth_loading_enabled() && written("\"shadow_once\": true"));
+    CHECK(once_before && !menu::shadow_once_enabled() && !menu::smooth_loading_enabled() && written("\"shadow_once\": false"));
     DeleteFileA("menu_store.json");
     // La ligne de netteté est une liste de 5 choix, à 50 % par défaut.
     const std::uint8_t* sharp = list.items[6].row;
