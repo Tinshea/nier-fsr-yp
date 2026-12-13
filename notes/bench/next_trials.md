@@ -22,17 +22,15 @@ Setting to use: FSR off, frame generation on, 2560x1440. Always compare with the
    frame expected; "sans réponse" and "en double" must stay small. Also once with FSR Quality on.
 6. **Hidden objects, gain.** `passcost.txt` with a `@hidden` line, three places, two runs. Expected 0.1 to 0.2 ms. Then one
    line with `@trim @lean @hidden` against `@trim` alone, to see whether the gains add up.
-7. **Frame generation prepared smaller.** `nier_fsr_fgcoarse.flag` put and removed live, FSR off. Gain: the "préparation"
-   time in the log (0.36 to 0.40 ms now), then the frame rate, alternating. Picture: `nier_fsr_fgonly.flag` shows the
-   generated frames alone; look at thin edges and at 2B while turning. The user judges.
+7. **Frame generation prepared smaller: picture only.** Gain measured in `b4_s68`: +9 to +15 %. `nier_fsr_fgcoarse.flag`
+   put and removed live, FSR off; `nier_fsr_fgonly.flag` shows the generated frames alone. Look at thin edges and at 2B
+   while turning. The user judges.
 8. **Motion blur and transparent draws.** One `passcost.txt` line for `4b724da8` (blur, should now be about 0) and one for
    `c9f0260b d86b4a2a 721e4f4a b2144b07` (effects), FSR off, in a place with smoke or fire.
 9. **Small hitches.** `nier_fsr_bench/hitches.flag` before the launch, one show, then read `stalls.txt` at the spots listed
    in b4.md (12.7, 19.4, 23.4, 46.1 s in the ruins; 12.1 s in the park). Not a frame rate reference. The same run checks
    the log line "warm-up ... longer" in the ruins.
-10. **Asynchronous frame generation, again.** `nier_fsr_p5_async.flag`, now live (the context is made again, the log says
-   "travail asynchrone"). FSR off, checker off, no capture: off, on, off, on over the show, or at a still place first.
-   First check that three switches in a row neither freeze nor flicker. Compare rendered FPS, 1 % low and screen pacing.
+10. **Asynchronous frame generation: done, stays off** (`b4_s68`: no gain, more slow frames).
 
 ## Open questions
 
